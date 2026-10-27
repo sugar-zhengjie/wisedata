@@ -1,0 +1,56 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: data-agent-server
+  datasource:
+    url: jdbc:mysql://172.18.20.185:3307/ai_agent?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
+    username: root
+    password: tg987123
+    driver-class-name: com.mysql.cj.jdbc.Driver
+
+data-agent:
+  security:
+    api-key-enabled: true
+    api-key: ${DATA_AGENT_API_KEY:dev-api-key-change-me}
+    encrypt-password: ai-agent-secret-key-32chars!!
+    encrypt-salt: deadbeef
+  warehouse:
+    url: jdbc:mysql://172.18.20.185:3307/ai_agent_dw?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
+    username: root
+    password: tg987123
+    dialect: MYSQL
+    batch-size: 1000
+  pgvector:
+    url: jdbc:postgresql://172.18.20.209:5432/ai_agent_vector
+    username: postgres
+    password: postgres
+    driver-class-name: org.postgresql.Driver
+  etl:
+    preview-max-rows: 100
+    temp-table-prefix: etl_tmp_
+  python-executor:
+    enabled: false
+    type: mock
+  context:
+    enabled: false
+  knowledge:
+    storage-path: ./data/knowledge
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+  global-config:
+    db-config:
+      id-type: auto
+
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+  swagger-ui:
+    path: /swagger-ui.html
+
+logging:
+  level:
+    com.dataagent: INFO

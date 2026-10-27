@@ -1,0 +1,151 @@
+package com.dataagent.server.controller;
+
+import com.dataagent.common.enums.RunMode;
+import com.dataagent.common.web.R;
+import com.dataagent.core.entity.EtlFlow;
+import com.dataagent.core.entity.EtlJobRun;
+import com.dataagent.core.entity.EtlNodeTemplate;
+import com.dataagent.etl.flow.FlowService;
+import com.dataagent.etl.flow.dto.FlowDetailResponse;
+import com.dataagent.etl.flow.dto.FlowSaveRequest;
+import com.dataagent.etl.flow.dto.JobDetailResponse;
+import com.dataagent.etl.flow.dto.PreviewResult;
+import lombok.RequiredArgsConstructor;
+import org.springframework.web.bind.annotation.*;
+
+import java.util.List;
+import java.util.Map;
+
+@RestController
+@RequiredArgsConstructor
+public class EtlFlowController {
+
+    private final FlowService flowService;
+
+    /**
+     * 查询全部 ETL 流程列表。
+     *
+     * @return 流程列表
+     */
+    @GetMapping("/api/etl/flows")
+    public R<List<EtlFlow>> listFlows() {
+        return R.ok(flowService.listFlows());
+    }
+
+    /**
+     * 获取 ETL 流程详情（含节点与连线）。
+     *
+     * @param id 流程 ID
+     * @return 流程详情
+     */
+    @GetMapping("/api/etl/flows/{id}")
+    public R<FlowDetailResponse> getFlow(@PathVariable Long id) {
+        return R.ok(flowService.getFlow(id));
+    }
+
+    /**
+     * 保存或更新 ETL 流程。
+     *
+     * @param request 流程保存请求体
+     * @return 保存后的流程
+     */
+    @PostMapping("/api/etl/flows")
+    public R<EtlFlow> saveFlow(@RequestBody FlowSaveRequest request) {
+        return R.ok(flowService.saveFlow(request));
+    }
+
+    /**
+     * 删除指定 ETL 流程。
+     *
+     * @param id 流程 ID
+     * @return 空成功响应
+     */
+    @DeleteMapping("/api/etl/flows/{id}")
+    public R<Void> deleteFlow(@PathVariable Long id) {
+        flowService.deleteFlow(id);
+        return R.ok();
+    }
+
+    /**
+     * 查询全部 ETL 节点模板。
+     *
+     * @return 节点模板列表
+     */
+    @GetMapping("/api/etl/templates")
+    public R<List<EtlNodeTemplate>> listTemplates() {
+        return R.ok(flowService.listTemplates());
+    }
+
+    /**
+     * 以全量模式运行 ETL 流程。
+     *
+     * @param id        流程 ID
+     * @param triggerBy 触发者标识，默认 system
+     * @return 作业运行记录
+     */
+    @PostMapping("/api/etl/flows/{id}/run")
+    public R<EtlJobRun> run(@PathVariable Long id, @RequestParam(defaultValue = "system") String triggerBy) {
+        return R.ok(flowService.runFlow(id, RunMode.FULL, triggerBy));
+    }
+
+    /**
+     * 预览整个 ETL 流程的执行结果。
+     *
+     * @param id 流程 ID
+     * @return 预览结果
+     */
+    @PostMapping("/api/etl/flows/{id}/preview")
+    public R<PreviewResult> preview(@PathVariable Long id) {
+        return R.ok(flowService.previewFlow(id));
+    }
+
+    /**
+     * 预览单个 ETL 节点的执行结果。
+     *
+     * @param id      流程 ID
+     * @param nodeKey 节点键
+     * @return 预览结果
+     */
+    @PostMapping("/api/etl/flows/{id}/nodes/{nodeKey}/preview")
+    public R<PreviewResult> previewNode(@PathVariable Long id, @PathVariable String nodeKey) {
+        return R.ok(flowService.previewNode(id, nodeKey));
+    }
+
+    /**
+     * 分页查询 ETL 作业运行记录。
+     *
+     * @param flowId 可选流程 ID 过滤
+     * @param page   页码，默认 1
+     * @param size   每页大小，默认 20
+     * @return 作业运行列表
+     */
+    @GetMapping("/api/etl/jobs")
+    public R<List<EtlJobRun>> listJobs(@RequestParam(required = false) Long flowId,
+                                       @RequestParam(defaultValue = "1") long page,
+                                       @RequestParam(defaultValue = "20") long size) {
+        return R.ok(flowService.listJobs(flowId, page, size));
+    }
+
+    /**
+     * 获取 ETL 作业运行详情。
+     *
+     * @param runId 运行记录 ID
+     * @return 作业详情
+     */
+    @GetMapping("/api/etl/jobs/{runId}")
+    public R<JobDetailResponse> getJob(@PathVariable Long runId) {
+        return R.ok(flowService.getJob(runId));
+    }
+
+    /**
+     * 取消正在运行的 ETL 作业。
+     *
+     * @param runId 运行记录 ID
+     * @return 取消状态
+     */
+    @PostMapping("/api/etl/jobs/{runId}/cancel")
+    public R<Map<String, String>> cancel(@PathVariable Long runId) {
+        flowService.cancelJob(runId);
+        return R.ok(Map.of("status", "cancelled"));
+    }
+}
