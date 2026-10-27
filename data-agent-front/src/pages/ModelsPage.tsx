@@ -1,0 +1,150 @@
+import { Button, Form, Input, Modal, Popconfirm, Select, Space, Switch, Table, Tag, message } from 'antd'
+import { useEffect, useState } from 'react'
+import { modelApi } from '../api'
+import type { AiModelConfig, ModelConfigRequest } from '../api/types'
+import { useAsyncAction } from '../hooks/useAsyncAction'
+
+export default function ModelsPage() {
+  const [list, setList] = useState<AiModelConfig[]>([])
+  const [loading, setLoading] = useState(false)
+  const [open, setOpen] = useState(false)
+  const [form] = Form.useForm<ModelConfigRequest & { extraParamsText?: string }>()
+  const { withLoading, isLoading } = useAsyncAction()
+
+  const load = async () => {
+    setLoading(true)
+    try {
+      setList(await modelApi.list())
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    load()
+  }, [])
+
+  const openEdit = (record?: AiModelConfig) => {
+    if (record) {
+      form.setFieldsValue({
+        id: record.id,
+        name: record.name,
+        modelType: record.modelType,
+        provider: record.provider,
+        baseUrl: record.baseUrl,
+        modelName: record.modelName,
+        isDefault: record.isDefault,
+        enabled: record.enabled,
+        apiKey: '',
+        extraParamsText: record.extraParams || '',
+      })
+    } else {
+      form.resetFields()
+      form.setFieldsValue({
+        modelType: 'CHAT',
+        provider: 'dashscope',
+        enabled: true,
+        isDefault: false,
+      })
+    }
+    setOpen(true)
+  }
+
+  const onSave = () => withLoading('modal-save', async () => {
+    const values = await form.validateFields()
+    const payload: ModelConfigRequest = {
+      id: values.id,
+      name: values.name,
+      modelType: values.modelType,
+      provider: values.provider,
+      baseUrl: values.baseUrl,
+      apiKey: values.apiKey,
+      modelName: values.modelName,
+      isDefault: values.isDefault,
+      enabled: values.enabled,
+    }
+    if (values.extraParamsText) {
+      try {
+        payload.extraParams = JSON.parse(values.extraParamsText)
+      } catch {
+        message.error('extraParams 必须是合法 JSON')
+        throw new Error('invalid extraParams')
+      }
+    }
+    await modelApi.save(payload)
+    setOpen(false)
+    await load()
+  }, { successMessage: '保存成功' })
+
+  const onDelete = (id: number) => withLoading(`delete-${id}`, async () => {
+    await modelApi.delete(id)
+    await load()
+  }, { successMessage: '删除成功' })
+
+  return (
+    <div>
+      <Space style={{ marginBottom: 16 }}>
+        <h2 style={{ margin: 0 }}>模型配置</h2>
+        <Button type="primary" onClick={() => openEdit()}>新建</Button>
+      </Space>
+
+      <Table
+        rowKey="id"
+        loading={loading}
+        dataSource={list}
+        scroll={{ x: 1100 }}
+        columns={[
+          { title: 'ID', dataIndex: 'id', width: 70 },
+          { title: '名称', dataIndex: 'name' },
+          { title: '类型', dataIndex: 'modelType', render: (v) => <Tag>{v}</Tag> },
+          { title: '提供商', dataIndex: 'provider' },
+          { title: '模型', dataIndex: 'modelName' },
+          { title: 'Base URL', dataIndex: 'baseUrl', ellipsis: true },
+          { title: '默认', dataIndex: 'isDefault', render: (v) => (v ? '是' : '否') },
+          { title: '启用', dataIndex: 'enabled', render: (v) => (v ? <Tag color="green">是</Tag> : <Tag>否</Tag>) },
+          {
+            title: '操作',
+            width: 140,
+            render: (_, record) => (
+              <Space>
+                <Button size="small" onClick={() => openEdit(record)}>编辑</Button>
+                <Popconfirm title="确认删除?" onConfirm={() => record.id && onDelete(record.id)}>
+                  <Button size="small" danger loading={isLoading(`delete-${record.id}`)}>删除</Button>
+                </Popconfirm>
+              </Space>
+            ),
+          },
+        ]}
+      />
+
+      <Modal
+        title="模型配置"
+        open={open}
+        onOk={onSave}
+        confirmLoading={isLoading('modal-save')}
+        onCancel={() => !isLoading('modal-save') && setOpen(false)}
+        maskClosable={!isLoading('modal-save')}
+        width={640}
+      >
+        <Form form={form} layout="vertical">
+          <Form.Item name="id" hidden><Input /></Form.Item>
+          <Form.Item name="name" label="配置名称" rules={[{ required: true }]}><Input /></Form.Item>
+          <Space style={{ width: '100%' }} align="start">
+            <Form.Item name="modelType" label="类型" rules={[{ required: true }]} style={{ flex: 1 }}>
+              <Select options={['CHAT', 'EMBEDDING', 'RERANK'].map((v) => ({ value: v, label: v }))} />
+            </Form.Item>
+            <Form.Item name="provider" label="提供商" rules={[{ required: true }]} style={{ flex: 1 }}><Input /></Form.Item>
+          </Space>
+          <Form.Item name="modelName" label="模型名称" rules={[{ required: true }]}><Input /></Form.Item>
+          <Form.Item name="baseUrl" label="Base URL"><Input /></Form.Item>
+          <Form.Item name="apiKey" label="API Key" extra="留空则不修改"><Input.Password /></Form.Item>
+          <Form.Item name="extraParamsText" label="扩展参数 (JSON)"><Input.TextArea rows={3} placeholder='{"temperature":0.7}' /></Form.Item>
+          <Space>
+            <Form.Item name="isDefault" label="默认" valuePropName="checked"><Switch /></Form.Item>
+            <Form.Item name="enabled" label="启用" valuePropName="checked"><Switch /></Form.Item>
+          </Space>
+        </Form>
+      </Modal>
+    </div>
+  )
+}
