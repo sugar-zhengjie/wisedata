@@ -2,10 +2,18 @@ import axios from 'axios'
 import { message } from 'antd'
 import type { ApiResponse } from './types'
 
-const API_KEY_STORAGE = 'data-agent-api-key'
+const API_KEY_STORAGE = 'wisedata-api-key'
+const API_KEY_STORAGE_LEGACY = 'shupilot-api-key'
+const API_KEY_STORAGE_LEGACY2 = 'data-agent-api-key'
 
 export function getApiKey(): string {
-  return localStorage.getItem(API_KEY_STORAGE) || import.meta.env.VITE_API_KEY || 'dev-api-key-change-me'
+  return (
+    localStorage.getItem(API_KEY_STORAGE) ||
+    localStorage.getItem(API_KEY_STORAGE_LEGACY) ||
+    localStorage.getItem(API_KEY_STORAGE_LEGACY2) ||
+    import.meta.env.VITE_API_KEY ||
+    'dev-api-key-change-me'
+  )
 }
 
 export function setApiKey(key: string) {

@@ -299,3 +299,119 @@ export interface PreviewResult {
   jobRunId: number
   chain: NodePreview[]
 }
+
+export interface ConversationSession {
+  id?: number
+  sessionKey: string
+  triggerBy?: string
+}
+
+export interface ConversationEvent {
+  type: string
+  payload?: Record<string, unknown>
+}
+
+export interface PlatformJobRef {
+  platformJobId?: number
+  jobType?: string
+  refType?: string
+  refId?: number
+  status?: string
+}
+
+export interface ChartSpec {
+  chartType?: string
+  title?: string
+  xField?: string[]
+  yField?: string[]
+  data?: Record<string, unknown>[]
+}
+
+export interface AgentResponse {
+  replyText?: string
+  agentUsed?: string
+  handoffAgent?: string
+  uiHints?: Record<string, unknown>
+  platformJobRefs?: PlatformJobRef[]
+  events?: ConversationEvent[]
+}
+
+export interface CatVolume {
+  id?: number
+  code: string
+  name: string
+  volumeType?: string
+  storageUri: string
+}
+
+export interface SemMetric {
+  id?: number
+  code: string
+  name: string
+  formula?: string
+  description?: string
+  origin?: string
+  confidence?: number
+  sourceDatasetId?: number
+  status?: string
+}
+
+export interface SemDimension {
+  id?: number
+  code: string
+  name: string
+  description?: string
+  origin?: string
+  confidence?: number
+  sourceDatasetId?: number
+  status?: string
+}
+
+export interface SemEntity {
+  id?: number
+  code: string
+  name: string
+  description?: string
+  origin?: string
+  confidence?: number
+  sourceDatasetId?: number
+  status?: string
+}
+
+export interface SemBinding {
+  id?: number
+  logicalType: string
+  logicalId: number
+  datasetId?: number
+  columnName?: string
+  status?: string
+  origin?: string
+  confidence?: number
+}
+
+export interface SemDiscoverRun {
+  id?: number
+  sourceType?: string
+  sourceId?: number
+  metricsCreated?: number
+  dimensionsCreated?: number
+  bindingsCreated?: number
+  triggeredBy?: string
+  createdAt?: string
+}
+
+export interface GovApproval {
+  id?: number
+  targetType?: string
+  targetId?: number
+  status?: string
+}
+
+export interface PlatformJob {
+  id?: number
+  jobType?: string
+  status?: string
+  refType?: string
+  refId?: number
+  sessionId?: string
+}

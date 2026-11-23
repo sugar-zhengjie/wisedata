@@ -5,8 +5,8 @@
     <modelVersion>4.0.0</modelVersion>
 
     <parent>
-        <groupId>com.dataagent</groupId>
-        <artifactId>data-agent</artifactId>
+        <groupId>com.wisedata</groupId>
+        <artifactId>wisedata</artifactId>
         <version>0.0.1-SNAPSHOT</version>
         <relativePath>../../pom.xml</relativePath>
     </parent>
@@ -17,12 +17,16 @@
 
     <dependencies>
         <dependency>
-            <groupId>com.dataagent</groupId>
-            <artifactId>data-agent-common</artifactId>
+            <groupId>com.wisedata</groupId>
+            <artifactId>wisedata-common</artifactId>
         </dependency>
         <dependency>
-            <groupId>com.dataagent</groupId>
-            <artifactId>data-agent-core</artifactId>
+            <groupId>com.wisedata</groupId>
+            <artifactId>wisedata-core</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.wisedata</groupId>
+            <artifactId>wisedata-harness</artifactId>
         </dependency>
         <dependency>
             <groupId>com.alibaba.cloud.ai</groupId>
@@ -36,6 +40,11 @@
             <groupId>org.projectlombok</groupId>
             <artifactId>lombok</artifactId>
             <optional>true</optional>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
         </dependency>
     </dependencies>
 </project>

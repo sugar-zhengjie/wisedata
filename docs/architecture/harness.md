@@ -1,0 +1,91 @@
+# Agent Harness 能力体系
+
+Harness 是 **工程 / 问数 / 治理** 三条业务线共享的控制面，支撑「对话即交付」。
+
+## 能力矩阵
+
+| 能力 | 模块 | 说明 |
+|------|------|------|
+| 知识库 | `harness.knowledge` | SOP表 + 术语检索 + 语义/资产计数注入 `knowledgePack` |
+| 上下文 | `harness.context` | Session slots + 跨会话 `harness_agent_memory` |
+| 记忆 | `harness.memory` | 按 `principalId` 持久化偏好与决策 |
+| Skill/Tools | `harness.skill` + `ToolGateway` | SkillRegistry 目录 + ToolHandler 统一网关 |
+| 安全 | `harness.security` | 输入/输出 Guardrails、SQL 安全、意图校验、OBO |
+| 评测 | `harness.eval` | `harness_agent_run` + `harness_token_usage`（API/ESTIMATE）+ Golden 语义相似度 |
+| LLM | `harness.llm` | `HarnessPromptComposer` 注入 `knowledgePack`；各 Facade 经 `AgentLlmSupport` 调用 |
+
+## 请求管线（`HarnessDispatchPipeline`）
+
+1. **输入护栏**（OWASP LLM01 提示注入等）
+2. **OBO** 解析 `principalId` 并绑定 session
+3. **上下文** 合并 slots + 长期记忆
+4. **意图路由** + **意图校验**
+5. **知识注入** `knowledgePack`
+6. Agent Facade 执行
+7. **输出护栏**（凭据样式打码）
+8. **记忆回写** + **Eval 记录** + **`harness_token_usage` 落库**
+
+## Tool 调用
+
+- `PolicyEngine`：Agent×Tool 权限
+- `SqlSafetyChecker`：DDL/DML/多语句拦截
+- `ObOService`：ToolContext.principalId 强绑定
+- `TraceService`：工具耗时轨迹
+
+## API
+
+| 路径 | 用途 |
+|------|------|
+| `GET /api/harness/knowledge/sops` | SOP 列表 |
+| `POST /api/harness/knowledge/sops` | 维护 SOP |
+| `GET /api/harness/skills` | Skill 目录 |
+| `GET /api/harness/memory?principalId=` | 长期记忆 |
+| `GET /api/harness/eval/summary` | 评测汇总（含 API/估计 Token、Golden 指标） |
+| `POST /api/harness/eval/golden/run` | 跑批语义 Golden Set |
+| `GET /api/harness/security/supply-chain` | 运行时 BOM 快照（CI 应用 OWASP Dependency-Check） |
+
+## 数据库
+
+在 `schema-platform-catalog.sql` 之后执行：
+
+- `schema-harness-capabilities.sql`
+- `schema-harness-eval-v2.sql`（`harness_token_usage`、`harness_eval_golden*`）
+
+## 配置（`wisedata.harness`）
+
+```yaml
+harness:
+  security:
+    input-guardrail-enabled: true
+    output-guardrail-enabled: true
+    sql-safety-enabled: true
+    intent-validation-enabled: true
+    obo-enforced: true
+    rate-limit-per-minute: 120
+    api-key-scopes:
+      your-api-key:
+        - read
+        - write
+        - admin
+        - etl:run
+        - semantic:publish
+  eval:
+    enabled: true
+    record-token-estimate: true
+```
+
+## OWASP LLM Top 10（MVP 覆盖映射）
+
+| 风险 | Harness 措施 |
+|------|----------------|
+| LLM01 注入 | InputGuardrailService |
+| LLM02 不安全输出 | OutputGuardrailService |
+| LLM06 敏感信息泄露 | 输出打码 + 现有 API 脱敏 |
+| 过度代理 | PolicyEngine + OBO + 只读问数 |
+| SQL 滥用 | SqlSafetyChecker + 行数限制（core） |
+
+| LLM04 模型 DoS | `HarnessRateLimitFilter`（按 API Key / IP 分钟配额） |
+| LLM05/授权 | `PolicyEngine` + `api-key-scopes` → `ApiKeyScopeHolder` → `constraints.apiKeyScopes` |
+| 供应链 | `SupplyChainReporter` + CI Dependency-Check |
+
+Token：`HarnessLlmService` 优先读 ChatResponse metadata 的 `usage`（`source=API`），否则用 `EvalRecorder.estimateTokens`（`source=ESTIMATE`）。

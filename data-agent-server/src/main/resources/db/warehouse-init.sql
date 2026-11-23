@@ -1,4 +1,0 @@
--- data-agent - MySQL Warehouse (physical data tables)
--- Create database: CREATE DATABASE IF NOT EXISTS ai_agent_dw DEFAULT CHARSET utf8mb4;
--- Physical tables are created automatically by the application using rule: {layer}_{code}
--- Examples: ods_order, dwd_order_clean, dws_order_daily

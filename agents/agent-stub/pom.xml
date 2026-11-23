@@ -12,9 +12,9 @@
 
     <parent>
 
-        <groupId>com.dataagent</groupId>
+        <groupId>com.wisedata</groupId>
 
-        <artifactId>data-agent</artifactId>
+        <artifactId>wisedata</artifactId>
 
         <version>0.0.1-SNAPSHOT</version>
 
@@ -36,9 +36,9 @@
 
         <dependency>
 
-            <groupId>com.dataagent</groupId>
+            <groupId>com.wisedata</groupId>
 
-            <artifactId>data-agent-core</artifactId>
+            <artifactId>wisedata-core</artifactId>
 
         </dependency>
 

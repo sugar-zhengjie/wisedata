@@ -11,30 +11,31 @@
         <relativePath/>
     </parent>
 
-    <groupId>com.dataagent</groupId>
-    <artifactId>data-agent</artifactId>
+    <groupId>com.wisedata</groupId>
+    <artifactId>wisedata</artifactId>
     <version>0.0.1-SNAPSHOT</version>
     <packaging>pom</packaging>
-    <name>data-agent</name>
-    <description>Multi-agent platform with ETL Agent</description>
+    <name>WiseData</name>
+    <description>慧数 WiseData — AI 原生多 Agent 智能数据中台</description>
 
     <!--
       Module dependency graph (top → bottom):
 
-        data-agent-server
-          ├── data-agent-core
-          │     └── data-agent-common
+        wisedata-server
+          ├── wisedata-core
+          │     └── wisedata-common
           ├── etl-agent
-          │     ├── data-agent-core
-          │     └── data-agent-common
+          │     ├── wisedata-core
+          │     └── wisedata-common
           └── agent-stub
-                └── data-agent-core
+                └── wisedata-core
     -->
     <modules>
-        <module>data-agent-common</module>
-        <module>data-agent-core</module>
+        <module>wisedata-common</module>
+        <module>wisedata-core</module>
+        <module>wisedata-harness</module>
         <module>agents</module>
-        <module>data-agent-server</module>
+        <module>wisedata-server</module>
     </modules>
 
     <properties>
@@ -46,27 +47,58 @@
         <poi.version>5.3.0</poi.version>
         <opencsv.version>5.9</opencsv.version>
         <swagger-annotations.version>1.6.14</swagger-annotations.version>
+        <jjwt.version>0.12.6</jjwt.version>
     </properties>
 
     <dependencyManagement>
         <dependencies>
             <dependency>
-                <groupId>com.dataagent</groupId>
-                <artifactId>data-agent-common</artifactId>
+                <groupId>com.wisedata</groupId>
+                <artifactId>wisedata-common</artifactId>
                 <version>${project.version}</version>
             </dependency>
             <dependency>
-                <groupId>com.dataagent</groupId>
-                <artifactId>data-agent-core</artifactId>
+                <groupId>com.wisedata</groupId>
+                <artifactId>wisedata-core</artifactId>
                 <version>${project.version}</version>
             </dependency>
             <dependency>
-                <groupId>com.dataagent</groupId>
+                <groupId>com.wisedata</groupId>
+                <artifactId>wisedata-harness</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.wisedata</groupId>
                 <artifactId>etl-agent</artifactId>
                 <version>${project.version}</version>
             </dependency>
             <dependency>
-                <groupId>com.dataagent</groupId>
+                <groupId>com.wisedata</groupId>
+                <artifactId>analytics-agent</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.wisedata</groupId>
+                <artifactId>semantic-agent</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.wisedata</groupId>
+                <artifactId>catalog-agent</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.wisedata</groupId>
+                <artifactId>governance-agent</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.wisedata</groupId>
+                <artifactId>multimodal-agent</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.wisedata</groupId>
                 <artifactId>agent-stub</artifactId>
                 <version>${project.version}</version>
             </dependency>
@@ -121,6 +153,21 @@
                 <groupId>com.opencsv</groupId>
                 <artifactId>opencsv</artifactId>
                 <version>${opencsv.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.jsonwebtoken</groupId>
+                <artifactId>jjwt-api</artifactId>
+                <version>${jjwt.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.jsonwebtoken</groupId>
+                <artifactId>jjwt-impl</artifactId>
+                <version>${jjwt.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.jsonwebtoken</groupId>
+                <artifactId>jjwt-jackson</artifactId>
+                <version>${jjwt.version}</version>
             </dependency>
             <dependency>
                 <groupId>io.swagger</groupId>

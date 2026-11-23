@@ -1,0 +1,393 @@
+package com.wisedata.etl.flow;
+
+import com.wisedata.common.auth.ProjectPermission;
+import com.wisedata.common.context.ProjectContextHolder;
+import com.wisedata.core.auth.ProjectAuthorizationService;
+import com.wisedata.common.enums.EtlFlowStatus;
+import com.wisedata.common.enums.JobRunStatus;
+import com.wisedata.common.enums.EtlNodeType;
+import com.wisedata.common.enums.RunMode;
+import com.wisedata.common.enums.SemanticStatus;
+import com.wisedata.common.exception.BizException;
+import com.wisedata.core.config.EtlProperties;
+import com.wisedata.core.entity.GovApproval;
+import com.wisedata.core.mapper.GovApprovalMapper;
+import com.wisedata.core.entity.*;
+import com.wisedata.core.mapper.*;
+import com.wisedata.etl.flow.dto.FlowDetailResponse;
+import com.wisedata.etl.flow.dto.FlowSaveRequest;
+import com.wisedata.etl.flow.dto.JobDetailResponse;
+import com.wisedata.etl.flow.dto.PreviewResult;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.LocalDateTime;
+import java.util.*;
+import java.util.stream.Collectors;
+
+@Service
+@RequiredArgsConstructor
+public class FlowService {
+
+    private final EtlFlowMapper flowMapper;
+    private final EtlFlowNodeMapper nodeMapper;
+    private final EtlFlowEdgeMapper edgeMapper;
+    private final EtlNodeTemplateMapper templateMapper;
+    private final EtlJobRunMapper jobRunMapper;
+    private final EtlNodeRunMapper nodeRunMapper;
+    private final EtlNodeDatasetMapper nodeDatasetMapper;
+    private final DagExecutionEngine dagExecutionEngine;
+    private final ObjectMapper objectMapper;
+    private final JobCancellationRegistry cancellationRegistry;
+    private final EtlProperties etlProperties;
+    private final GovApprovalMapper govApprovalMapper;
+    private final ProjectAuthorizationService projectAuthorizationService;
+
+    /**
+     * 查询所有 ETL 流程列表。
+     *
+     * @return 按 ID 降序排列的流程列表
+     */
+    public List<EtlFlow> listFlows() {
+        return flowMapper.selectList(new LambdaQueryWrapper<EtlFlow>()
+                .eq(EtlFlow::getProjectId, ProjectContextHolder.requireProjectId())
+                .orderByDesc(EtlFlow::getId));
+    }
+
+    /**
+     * 获取指定流程的详情，含节点与边。
+     *
+     * @param flowId 流程 ID
+     * @return 流程详情响应
+     */
+    public FlowDetailResponse getFlow(Long flowId) {
+        EtlFlow flow = requireFlow(flowId);
+        FlowDetailResponse resp = new FlowDetailResponse();
+        resp.setId(flow.getId());
+        resp.setName(flow.getName());
+        resp.setDescription(flow.getDescription());
+        resp.setOutputDatasetId(flow.getOutputDatasetId());
+        resp.setStatus(flow.getStatus());
+        resp.setNodes(nodeMapper.selectList(new LambdaQueryWrapper<EtlFlowNode>().eq(EtlFlowNode::getFlowId, flowId)));
+        resp.setEdges(edgeMapper.selectList(new LambdaQueryWrapper<EtlFlowEdge>().eq(EtlFlowEdge::getFlowId, flowId)));
+        return resp;
+    }
+
+    /**
+     * 保存或更新 ETL 流程及其节点、边。
+     *
+     * @param request 流程保存请求
+     * @return 保存后的流程实体
+     */
+    @Transactional
+    public EtlFlow saveFlow(FlowSaveRequest request) {
+        projectAuthorizationService.assertPermission(ProjectPermission.ETL_WRITE);
+        String newHash = FlowGraphLogicHasher.hash(request);
+        EtlFlow flow = new EtlFlow();
+        flow.setId(request.getId());
+        flow.setName(request.getName());
+        flow.setDescription(request.getDescription());
+        flow.setOutputDatasetId(request.getOutputDatasetId());
+        flow.setEnabled(true);
+        flow.setUpdatedAt(LocalDateTime.now());
+        flow.setProjectId(ProjectContextHolder.requireProjectId());
+        if (flow.getId() == null) {
+            flow.setVersion(1);
+            flow.setStatus(EtlFlowStatus.DRAFT.name());
+            flow.setLogicGraphHash(newHash);
+            flow.setCreatedAt(LocalDateTime.now());
+            flowMapper.insert(flow);
+        } else {
+            EtlFlow existing = requireFlow(flow.getId());
+            flow.setVersion(existing.getVersion());
+            flow.setCreatedAt(existing.getCreatedAt());
+            if (etlProperties.isReapprovalOnGraphChange()
+                    && existing.getLogicGraphHash() != null
+                    && !existing.getLogicGraphHash().equals(newHash)) {
+                flow.setStatus(EtlFlowStatus.DRAFT.name());
+                cancelPendingApprovals(flow.getId());
+            } else {
+                flow.setStatus(existing.getStatus());
+            }
+            flow.setLogicGraphHash(newHash);
+            flow.setProjectId(existing.getProjectId());
+            flowMapper.updateById(flow);
+            nodeMapper.delete(new LambdaQueryWrapper<EtlFlowNode>().eq(EtlFlowNode::getFlowId, flow.getId()));
+            edgeMapper.delete(new LambdaQueryWrapper<EtlFlowEdge>().eq(EtlFlowEdge::getFlowId, flow.getId()));
+        }
+        if (request.getNodes() != null) {
+            for (var n : request.getNodes()) {
+                EtlFlowNode node = new EtlFlowNode();
+                node.setFlowId(flow.getId());
+                node.setNodeKey(n.getNodeKey());
+                node.setNodeName(n.getNodeName());
+                node.setNodeType(n.getNodeType() != null ? EtlNodeType.from(n.getNodeType()).name() : EtlNodeType.CLEAN.name());
+                node.setPositionX(n.getPositionX());
+                node.setPositionY(n.getPositionY());
+                node.setInputDatasetRefs(n.getInputDatasetRefs());
+                if (n.getTemplateId() != null) {
+                    EtlNodeTemplate template = templateMapper.selectById(n.getTemplateId());
+                    if (template != null) {
+                        node.setPrompt(applyTemplate(template.getFixedPromptTemplate(), n));
+                    }
+                } else {
+                    node.setPrompt(n.getPrompt());
+                }
+                node.setTemplateId(n.getTemplateId());
+                node.setTargetLayer(n.getTargetLayer());
+                node.setOutputDatasetCode(n.getOutputDatasetCode());
+                node.setCreatedAt(LocalDateTime.now());
+                node.setUpdatedAt(LocalDateTime.now());
+                nodeMapper.insert(node);
+            }
+        }
+        if (request.getEdges() != null) {
+            Set<String> nodeKeys = request.getNodes() == null ? Set.of()
+                    : request.getNodes().stream().map(com.wisedata.etl.flow.dto.FlowNodeRequest::getNodeKey).collect(Collectors.toSet());
+            for (var e : request.getEdges()) {
+                if (request.getNodes() != null && (!nodeKeys.contains(e.getFromNodeKey()) || !nodeKeys.contains(e.getToNodeKey()))) {
+                    throw new BizException("edge references unknown node: " + e.getFromNodeKey() + " -> " + e.getToNodeKey());
+                }
+                EtlFlowEdge edge = new EtlFlowEdge();
+                edge.setFlowId(flow.getId());
+                edge.setFromNodeKey(e.getFromNodeKey());
+                edge.setToNodeKey(e.getToNodeKey());
+                edge.setCreatedAt(LocalDateTime.now());
+                edgeMapper.insert(edge);
+            }
+        }
+        return flow;
+    }
+
+    /**
+     * 删除指定流程及其节点、边。
+     *
+     * @param flowId 流程 ID
+     */
+    public void deleteFlow(Long flowId) {
+        projectAuthorizationService.assertPermission(ProjectPermission.ETL_WRITE);
+        nodeMapper.delete(new LambdaQueryWrapper<EtlFlowNode>().eq(EtlFlowNode::getFlowId, flowId));
+        edgeMapper.delete(new LambdaQueryWrapper<EtlFlowEdge>().eq(EtlFlowEdge::getFlowId, flowId));
+        flowMapper.deleteById(flowId);
+    }
+
+    /**
+     * 查询所有启用的节点模板。
+     *
+     * @return 节点模板列表
+     */
+    public List<EtlNodeTemplate> listTemplates() {
+        return templateMapper.selectList(new LambdaQueryWrapper<EtlNodeTemplate>()
+                .eq(EtlNodeTemplate::getEnabled, true));
+    }
+
+    /**
+     * 以指定模式运行整个流程。
+     *
+     * @param flowId    流程 ID
+     * @param mode      运行模式
+     * @param triggerBy 触发者标识
+     * @return 作业运行记录
+     */
+    public EtlJobRun runFlow(Long flowId, RunMode mode, String triggerBy) {
+        if (mode == RunMode.FULL) {
+            projectAuthorizationService.assertPermission(ProjectPermission.ETL_RUN_FULL);
+        } else {
+            projectAuthorizationService.assertPermission(ProjectPermission.ETL_RUN_PREVIEW);
+        }
+        EtlFlow flow = requireFlow(flowId);
+        if (mode == RunMode.FULL && etlProperties.isRequireApprovalForFull()) {
+            if (!EtlFlowStatus.APPROVED.name().equals(flow.getStatus())) {
+                throw new BizException("flow must be APPROVED before FULL run, current: " + flow.getStatus());
+            }
+        }
+        return dagExecutionEngine.execute(flowId, mode, triggerBy, null);
+    }
+
+    @Transactional
+    public EtlFlow submitForApproval(Long flowId, String submittedBy) {
+        projectAuthorizationService.assertPermission(ProjectPermission.ETL_SUBMIT);
+        EtlFlow flow = requireFlow(flowId);
+        if (!EtlFlowStatus.DRAFT.name().equals(flow.getStatus())
+                && !EtlFlowStatus.REJECTED.name().equals(flow.getStatus())) {
+            throw new BizException("only DRAFT/REJECTED flow can be submitted");
+        }
+        flow.setStatus(EtlFlowStatus.PENDING_APPROVAL.name());
+        flow.setSubmittedBy(submittedBy);
+        flow.setUpdatedAt(LocalDateTime.now());
+        flowMapper.updateById(flow);
+        GovApproval approval = new GovApproval();
+        approval.setTargetType("etl_flow");
+        approval.setTargetId(flowId);
+        approval.setStatus(SemanticStatus.PENDING_APPROVAL.name());
+        approval.setSubmittedBy(submittedBy);
+        approval.setCreatedAt(LocalDateTime.now());
+        approval.setProjectId(ProjectContextHolder.requireProjectId());
+        govApprovalMapper.insert(approval);
+        return flow;
+    }
+
+    private void cancelPendingApprovals(Long flowId) {
+        govApprovalMapper.selectList(new LambdaQueryWrapper<GovApproval>()
+                        .eq(GovApproval::getTargetType, "etl_flow")
+                        .eq(GovApproval::getTargetId, flowId)
+                        .eq(GovApproval::getStatus, SemanticStatus.PENDING_APPROVAL.name()))
+                .forEach(a -> {
+                    a.setStatus(SemanticStatus.REJECTED.name());
+                    a.setComment("cancelled: flow graph changed");
+                    a.setDecidedAt(LocalDateTime.now());
+                    govApprovalMapper.updateById(a);
+                });
+    }
+
+    /**
+     * 预览整个流程的执行结果。
+     *
+     * @param flowId 流程 ID
+     * @return 预览结果
+     */
+    public PreviewResult previewFlow(Long flowId) {
+        EtlJobRun job = dagExecutionEngine.execute(flowId, RunMode.PREVIEW, "preview", null);
+        return buildPreviewResult(job.getId());
+    }
+
+    /**
+     * 预览指定节点及其上游节点的执行结果。
+     *
+     * @param flowId  流程 ID
+     * @param nodeKey 目标节点键
+     * @return 预览结果
+     */
+    public PreviewResult previewNode(Long flowId, String nodeKey) {
+        EtlJobRun job = dagExecutionEngine.execute(flowId, RunMode.PREVIEW, "preview-node", nodeKey);
+        return buildPreviewResult(job.getId());
+    }
+
+    /**
+     * 分页查询作业运行记录。
+     *
+     * @param flowId 流程 ID，null 表示不限流程
+     * @param page   页码
+     * @param size   每页大小
+     * @return 作业运行记录列表
+     */
+    public List<EtlJobRun> listJobs(Long flowId, long page, long size) {
+        var wrapper = new LambdaQueryWrapper<EtlJobRun>().orderByDesc(EtlJobRun::getId);
+        if (flowId != null) {
+            wrapper.eq(EtlJobRun::getFlowId, flowId);
+        }
+        return jobRunMapper.selectPage(new com.baomidou.mybatisplus.extension.plugins.pagination.Page<>(page, size), wrapper).getRecords();
+    }
+
+    /**
+     * 获取作业运行详情，含各节点运行记录。
+     *
+     * @param runId 作业运行 ID
+     * @return 作业详情响应
+     */
+    public JobDetailResponse getJob(Long runId) {
+        EtlJobRun job = jobRunMapper.selectById(runId);
+        if (job == null) {
+            throw new BizException("job not found");
+        }
+        JobDetailResponse resp = new JobDetailResponse();
+        resp.setJobRun(job);
+        resp.setNodeRuns(nodeRunMapper.selectList(new LambdaQueryWrapper<EtlNodeRun>()
+                .eq(EtlNodeRun::getJobRunId, runId)
+                .orderByAsc(EtlNodeRun::getId)));
+        return resp;
+    }
+
+    /**
+     * 取消正在运行的作业。
+     *
+     * @param runId 作业运行 ID
+     */
+    public void cancelJob(Long runId) {
+        EtlJobRun job = jobRunMapper.selectById(runId);
+        if (job == null) {
+            throw new BizException("job not found");
+        }
+        if (JobRunStatus.RUNNING.name().equals(job.getStatus())) {
+            cancellationRegistry.cancel(runId);
+            job.setStatus(JobRunStatus.CANCELLED.name());
+            job.setFinishedAt(LocalDateTime.now());
+            jobRunMapper.updateById(job);
+        }
+    }
+
+    /**
+     * 根据作业运行 ID 构建预览结果链。
+     *
+     * @param jobRunId 作业运行 ID
+     * @return 预览结果
+     */
+    private PreviewResult buildPreviewResult(Long jobRunId) {
+        List<EtlNodeRun> nodeRuns = nodeRunMapper.selectList(new LambdaQueryWrapper<EtlNodeRun>()
+                .eq(EtlNodeRun::getJobRunId, jobRunId));
+        List<PreviewResult.NodePreview> chain = new ArrayList<>();
+        for (EtlNodeRun nr : nodeRuns) {
+            EtlNodeDataset nd = nodeDatasetMapper.selectOne(new LambdaQueryWrapper<EtlNodeDataset>()
+                    .eq(EtlNodeDataset::getJobRunId, jobRunId)
+                    .eq(EtlNodeDataset::getNodeId, nr.getNodeId())
+                    .last("LIMIT 1"));
+            List<String> columns = List.of();
+            List<Map<String, Object>> sample = List.of();
+            if (nd != null && nd.getSchemaJson() != null) {
+                try {
+                    columns = objectMapper.readValue(nd.getSchemaJson(), new TypeReference<List<String>>() {});
+                } catch (Exception ignored) {
+                }
+            }
+            if (nd != null && nd.getSampleJson() != null) {
+                try {
+                    sample = objectMapper.readValue(nd.getSampleJson(), new TypeReference<List<Map<String, Object>>>() {});
+                } catch (Exception ignored) {
+                }
+            }
+            chain.add(PreviewResult.NodePreview.builder()
+                    .nodeKey(nr.getNodeKey())
+                    .columns(columns)
+                    .sample(sample)
+                    .rowCount(nr.getRowCount())
+                    .status(nr.getStatus())
+                    .build());
+        }
+        return PreviewResult.builder().jobRunId(jobRunId).chain(chain).build();
+    }
+
+    /**
+     * 将模板占位符替换为节点实际值。
+     *
+     * @param template 模板字符串
+     * @param node     节点请求
+     * @return 替换后的 prompt 文本
+     */
+    private String applyTemplate(String template, com.wisedata.etl.flow.dto.FlowNodeRequest node) {
+        return template
+                .replace("{inputDatasets}", node.getInputDatasetRefs() != null ? node.getInputDatasetRefs() : "")
+                .replace("{userPrompt}", node.getPrompt() != null ? node.getPrompt() : "");
+    }
+
+    /**
+     * 获取流程实体，不存在时抛出业务异常。
+     *
+     * @param flowId 流程 ID
+     * @return 流程实体
+     */
+    private EtlFlow requireFlow(Long flowId) {
+        EtlFlow flow = flowMapper.selectById(flowId);
+        if (flow == null) {
+            throw new BizException("flow not found");
+        }
+        Long projectId = flow.getProjectId() != null ? flow.getProjectId() : ProjectContextHolder.DEFAULT_PROJECT_ID;
+        if (!projectId.equals(ProjectContextHolder.requireProjectId())) {
+            throw new BizException("flow not in current project");
+        }
+        return flow;
+    }
+}

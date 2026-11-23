@@ -1,0 +1,69 @@
+package com.wisedata.harness.knowledge;
+
+import com.wisedata.harness.persistence.HarnessSop;
+import com.wisedata.harness.persistence.HarnessSopMapper;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.wisedata.core.knowledge.BusinessKnowledgeService;
+import com.wisedata.core.knowledge.HybridKnowledgeRetriever;
+import com.wisedata.core.mapper.CatVolumeMapper;
+import com.wisedata.core.mapper.SemMetricMapper;
+import com.wisedata.core.entity.SemMetric;
+import com.wisedata.common.enums.SemanticStatus;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+@Service
+@RequiredArgsConstructor
+public class HarnessKnowledgeService {
+
+    private final HarnessSopMapper sopMapper;
+    private final SemMetricMapper semMetricMapper;
+    private final CatVolumeMapper volumeMapper;
+    private final BusinessKnowledgeService businessKnowledgeService;
+    private final HybridKnowledgeRetriever hybridKnowledgeRetriever;
+
+    public Map<String, Object> buildKnowledgePack(String userMessage, String lineOfBusiness) {
+        Map<String, Object> pack = new HashMap<>();
+        List<HarnessSop> sops = sopMapper.selectList(new LambdaQueryWrapper<HarnessSop>()
+                .eq(HarnessSop::getEnabled, true)
+                .last("LIMIT 20"));
+        pack.put("sops", sops.stream().map(s -> Map.of(
+                "code", s.getCode(),
+                "title", s.getTitle(),
+                "content", s.getContent()
+        )).toList());
+        long publishedMetrics = semMetricMapper.selectCount(new LambdaQueryWrapper<SemMetric>()
+                .eq(SemMetric::getStatus, SemanticStatus.PUBLISHED.name()));
+        pack.put("publishedMetricCount", publishedMetrics);
+        pack.put("volumeCount", volumeMapper.selectCount(null));
+        if (userMessage != null && !userMessage.isBlank()) {
+            try {
+                var ranked = hybridKnowledgeRetriever.retrieve(userMessage, null, null);
+                pack.put("ragSummaries", ranked.stream()
+                        .map(HybridKnowledgeRetriever.RankedChunk::getSummary)
+                        .limit(8)
+                        .toList());
+                var terms = businessKnowledgeService.searchForContext(userMessage, 5, null);
+                pack.put("termSnippets", terms.stream().map(d -> d.getText()).limit(5).toList());
+            } catch (Exception ignored) {
+            }
+        }
+        return pack;
+    }
+
+    public List<HarnessSop> listSops() {
+        return sopMapper.selectList(new LambdaQueryWrapper<HarnessSop>().orderByDesc(HarnessSop::getId));
+    }
+
+    public HarnessSop saveSop(HarnessSop sop) {
+        if (sop.getId() == null) {
+            sopMapper.insert(sop);
+        } else {
+            sopMapper.updateById(sop);
+        }
+        return sop;
+    }
+}

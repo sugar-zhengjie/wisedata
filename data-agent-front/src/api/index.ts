@@ -106,3 +106,77 @@ export const modelApi = {
   save: (data: ModelConfigRequest) => unwrap<AiModelConfig>(http.post('/models', data)),
   delete: (id: number) => unwrap<void>(http.delete(`/models/${id}`)),
 }
+
+export const conversationApi = {
+  createSession: (triggerBy = 'ui') =>
+    unwrap<import('./types').ConversationSession>(http.post('/conversation/sessions', null, { params: { triggerBy } })),
+  sendMessage: (sessionKey: string, message: string) =>
+    unwrap<import('./types').AgentResponse>(http.post(`/conversation/sessions/${sessionKey}/messages`, { message })),
+}
+
+export const catalogApi = {
+  listVolumes: () => unwrap<import('./types').CatVolume[]>(http.get('/catalog/volumes')),
+  saveVolume: (data: Partial<import('./types').CatVolume>) => unwrap(http.post('/catalog/volumes', data)),
+  scanVolume: (id: number) => unwrap<{ objectCount: number }>(http.post(`/catalog/volumes/${id}/scan`)),
+  ingestVolume: (id: number, sessionId?: string) =>
+    unwrap(http.post(`/catalog/volumes/${id}/ingest`, null, { params: { sessionId } })),
+}
+
+export const semanticApi = {
+  listMetrics: (status?: string) =>
+    unwrap<import('./types').SemMetric[]>(http.get('/semantic/metrics', { params: { status } })),
+  saveMetric: (data: Partial<import('./types').SemMetric>) => unwrap(http.post('/semantic/metrics', data)),
+  deleteMetric: (id: number) => unwrap(http.delete(`/semantic/metrics/${id}`)),
+  submitMetric: (id: number) => unwrap(http.post(`/semantic/metrics/${id}/submit`)),
+  listDimensions: (status?: string) =>
+    unwrap<import('./types').SemDimension[]>(http.get('/semantic/dimensions', { params: { status } })),
+  saveDimension: (data: Partial<import('./types').SemDimension>) => unwrap(http.post('/semantic/dimensions', data)),
+  deleteDimension: (id: number) => unwrap(http.delete(`/semantic/dimensions/${id}`)),
+  submitDimension: (id: number) => unwrap(http.post(`/semantic/dimensions/${id}/submit`)),
+  listEntities: (status?: string) =>
+    unwrap<import('./types').SemEntity[]>(http.get('/semantic/entities', { params: { status } })),
+  saveEntity: (data: Partial<import('./types').SemEntity>) => unwrap(http.post('/semantic/entities', data)),
+  deleteEntity: (id: number) => unwrap(http.delete(`/semantic/entities/${id}`)),
+  listBindings: (datasetId?: number) =>
+    unwrap<import('./types').SemBinding[]>(http.get('/semantic/bindings', { params: { datasetId } })),
+  saveBinding: (data: Partial<import('./types').SemBinding>) => unwrap(http.post('/semantic/bindings', data)),
+  deleteBinding: (id: number) => unwrap(http.delete(`/semantic/bindings/${id}`)),
+  discoverDataset: (datasetId: number) =>
+    unwrap<import('./types').SemDiscoverRun>(http.post(`/semantic/discover/dataset/${datasetId}`)),
+  listDiscoverRuns: (limit = 50) =>
+    unwrap<import('./types').SemDiscoverRun[]>(http.get('/semantic/discover/runs', { params: { limit } })),
+}
+
+export const governanceApi = {
+  pendingApprovals: () => unwrap<import('./types').GovApproval[]>(http.get('/governance/approvals/pending')),
+  decide: (id: number, approve: boolean) =>
+    unwrap(http.post(`/governance/approvals/${id}/decide`, null, { params: { approve } })),
+}
+
+export const platformJobApi = {
+  list: (limit = 50) => unwrap<import('./types').PlatformJob[]>(http.get('/platform/jobs', { params: { limit } })),
+}
+
+export const pillarsApi = {
+  listDqRules: () => unwrap<Record<string, unknown>[]>(http.get('/quality/rules')),
+  saveDqRule: (body: Record<string, unknown>) => unwrap(http.post('/quality/rules', body)),
+  runDqRule: (id: number) => unwrap<Record<string, unknown>>(http.post(`/quality/rules/${id}/run`)),
+  unityOntology: () => unwrap<Record<string, unknown>>(http.get('/unity/ontology')),
+  nl2sql: (query: string) => unwrap<Record<string, unknown>>(http.post('/unity/nl2sql', { query })),
+  nl2sqlAccuracy: () => unwrap<Record<string, number>>(http.get('/unity/accuracy-estimate')),
+  tcCatalogOverview: () => unwrap<Record<string, number>>(http.get('/tc-catalog/overview')),
+  tcLineageGraph: () => unwrap<Record<string, unknown>>(http.get('/tc-catalog/lineage/graph')),
+  owaspMatrix: () => unwrap<Record<string, unknown>[]>(http.get('/security/owasp-llm')),
+  pendingConfirmations: () => unwrap<Record<string, unknown>[]>(http.get('/security/confirmations/pending')),
+  decideConfirmation: (id: number, approve: boolean) =>
+    unwrap(http.post(`/security/confirmations/${id}/decide`, null, { params: { approve } })),
+}
+
+export const harnessApi = {
+  evalSummary: (limit = 100) => unwrap<Record<string, unknown>>(http.get('/harness/eval/summary', { params: { limit } })),
+  runGoldenEval: () => unwrap<Record<string, unknown>>(http.post('/harness/eval/golden/run')),
+  supplyChain: () => unwrap<Record<string, string>>(http.get('/harness/security/supply-chain')),
+  listSkills: (lineOfBusiness?: string) =>
+    unwrap(http.get('/harness/skills', { params: { lineOfBusiness } })),
+  listSops: () => unwrap(http.get('/harness/knowledge/sops')),
+}

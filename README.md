@@ -1,99 +1,50 @@
-# data-agent
+# 慧数 WiseData
 
-多 Agent 平台，基于 Spring Boot 3.3、Spring AI 1.1.2、Spring AI Alibaba 1.1.2.3。
+**慧数**（**WiseData**）是 **AI 原生** 多 Agent **智能数据中台**：数据 + 智能 + 引擎一体，由对话工作台、Harness 编排、Unity 语义、ETL / 目录 / 质量 / 治理组成。
 
-## 架构
+> 命名见 [docs/BRANDING.md](docs/BRANDING.md)。Maven 模块 `wisedata-*`、Java 包 `com.wisedata`。
 
-前端通过 Vite 把 `/api` 代理到 `data-agent-server`。ETL 按 DAG 拓扑执行：`NORMALIZE` 做查询澄清，`CLEAN` 用 ReAct Agent 调用变换工具。业务元数据、物理数仓和向量分开存放。`agent-stub` 只依赖 `data-agent-core`，还没有接入 API。
+---
 
-```mermaid
-flowchart TB
-  fe["data-agent-front<br/>React · Vite · Ant Design :5173"]
+## 技术栈
 
-  subgraph server["data-agent-server :8080"]
-    api["REST /api · X-API-Key"]
-  end
+| 层级 | 技术 |
+|------|------|
+| **运行时** | JDK **21** |
+| **后端** | Spring Boot **3.3.5**、Spring AI **1.1.2**、Spring AI Alibaba **1.1.2.3**、MyBatis-Plus **3.5.9** |
+| **前端** | React **19**、Vite **5**、Ant Design **6**、TypeScript |
+| **数据** | MySQL（元数据 + 数仓）、PostgreSQL pgvector、JDBC 外部源 |
 
-  subgraph etl["etl-agent"]
-    dag["DagExecutionEngine"]
-    norm["QueryClarifyNormalizeAgent<br/>NORMALIZE"]
-    clean["EtlCleanAgent<br/>CLEAN · ReAct"]
-    tools["EtlTransformTools"]
-    py["PythonExecutor<br/>默认 Mock"]
-  end
+---
 
-  subgraph core["data-agent-core"]
-    srcSvc["数据源"]
-    dsSvc["数据集与数仓"]
-    know["知识库<br/>术语 · 文档 · Schema"]
-    models["模型注册<br/>OpenAI · DashScope"]
-    common["data-agent-common"]
-  end
+## 架构与模块
 
-  stub["agent-stub"]
+对话请求经 **HarnessDispatchPipeline** → 六大 Specialist Agent（ETL / 问数 / 语义 / 目录 / 治理 / 多模态）→ 核心域服务。  
+模块说明见 [docs/architecture/harness.md](docs/architecture/harness.md)、[docs/architecture/platform-four-pillars.md](docs/architecture/platform-four-pillars.md)。  
+数仓/M5 路线图见 [docs/plans/warehouse-m5-project-plan.md](docs/plans/warehouse-m5-project-plan.md)。用户与权限 M6 见 [docs/plans/warehouse-m6-iam-plan.md](docs/plans/warehouse-m6-iam-plan.md)。**功能菜单**见 [docs/FEATURE-MENU.md](docs/FEATURE-MENU.md)。
 
-  mysql[("MySQL ai_agent<br/>业务元数据")]
-  dw[("MySQL ai_agent_dw<br/>物理表")]
-  pg[("PostgreSQL ai_agent_vector<br/>pgvector")]
-  files["./data/knowledge"]
-  jdbc[("外部 JDBC 数据源")]
-  llm["Chat / Embedding"]
+---
 
-  fe -->|代理 /api| api
-  api --> srcSvc
-  api --> dsSvc
-  api --> dag
-  api --> know
-  api --> models
-  dag --> norm
-  dag --> clean
-  clean --> tools
-  tools --> py
-  norm --> know
-  norm --> models
-  clean --> know
-  clean --> models
-  stub -.->|模块依赖，未接入 API| core
-  srcSvc --> jdbc
-  srcSvc --> mysql
-  dsSvc --> mysql
-  dsSvc --> dw
-  know --> mysql
-  know --> pg
-  know --> files
-  models --> mysql
-  models --> llm
-  dag --> mysql
-  dag --> dw
-```
+## 主要功能
 
-## 模块结构
+- **四大能力**：Unity 语义、数据质量、TC Catalog、Agent 安全（OWASP LLM）  
+- **慧数助手 · 对话工作台**（`/workbench`）：多 Agent、SSE、事件卡  
+- **语义自动发现 + 人工维护**：指标/维度/实体/绑定  
+- **ETL DAG、Volume 摄取、治理审批、Harness 评测**
 
-- `data-agent-common` - 通用工具与枚举
-- `data-agent-core` - 数据源、数据集、知识库、模型注册
-- `agents/etl-agent` - ETL 清洗 Agent（DAG + Tools）
-- `agents/agent-stub` - 后续 Agent 扩展占位
-- `data-agent-server` - REST API 启动模块
+---
 
 ## 快速开始
 
-1. 创建 MySQL 库 `ai_agent`，执行 `data-agent-server/src/main/resources/db/schema.sql`
-2. 创建 MySQL 数仓库 `ai_agent_dw`（物理表由应用按 `{layer}_{code}` 自动创建，见 `warehouse-init.sql`）
-3. 创建 PostgreSQL 库 `ai_agent_vector`，执行 `data-agent-server/src/main/resources/db/vector-init.sql`
-4. 在 `/api/models` 配置 CHAT 与 EMBEDDING 模型（向量维度需与 `vector-init.sql` 中 `vector(N)` 一致）
-5. 配置 `application.yml` 中的数据库连接
-6. 启动：`mvn -pl data-agent-server spring-boot:run`
-7. API 文档：http://localhost:8080/swagger-ui.html
+1. 执行 `wisedata-server/src/main/resources/db/` 下 SQL（含 `schema-platform-project.sql`、`schema-platform-iam.sql`、`schema-platform-m6-ext.sql`、`schema-platform-ai-ready.sql`、`schema-harness-eval-v2.sql` 等）  
+2. 配置 **`wisedata.*`**（`application.yml`），API Key：`WISEDATA_API_KEY`  
+3. `mvn -pl wisedata-server spring-boot:run`  
+4. `cd wisedata-front && npm run dev`；浏览器打开后 **登录**（默认 `admin` / `admin123`，可用 `WISEDATA_ADMIN_PASSWORD` 覆盖）  
 
-## 主要 API
+`spring.application.name`: **wisedata-server**
 
-| 路径 | 说明 |
-|------|------|
-| `/api/datasources` | 数据源管理 |
-| `/api/datasets` | ODS 数据集、导入、同步 |
-| `/api/etl/flows` | DAG 流程 CRUD |
-| `/api/etl/flows/{id}/run` | 全量运行 |
-| `/api/etl/flows/{id}/preview` | 预览（100行） |
-| `/api/knowledge/*` | 术语/文档/Schema 向量 |
-| `/api/models` | Chat/Embedding/Rerank 模型配置 |
-| `/api/etl/jobs` | 运行监控 |
+---
+
+## 配置前缀
+
+YAML 根键 **`wisedata`**：`wisedata.harness`、`wisedata.warehouse`、`wisedata.security` 等。

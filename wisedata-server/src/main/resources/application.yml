@@ -1,0 +1,99 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: wisedata-server
+  datasource:
+    url: jdbc:mysql://172.18.20.185:3307/ai_agent?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
+    username: root
+    password: tg987123
+    driver-class-name: com.mysql.cj.jdbc.Driver
+
+wisedata:
+  security:
+    api-key-enabled: true
+    api-key: ${WISEDATA_API_KEY:${SHUPILOT_API_KEY:${DATA_AGENT_API_KEY:dev-api-key-change-me}}}
+    jwt-secret: ${WISEDATA_JWT_SECRET:wisedata-jwt-secret-change-me-32ch}
+    jwt-expire-hours: 24
+    default-admin-username: admin
+    default-admin-password: ${WISEDATA_ADMIN_PASSWORD:admin123}
+    default-admin-display-name: 平台管理员
+    encrypt-password: ai-agent-secret-key-32chars!!
+    encrypt-salt: deadbeef
+  warehouse:
+    url: jdbc:mysql://172.18.20.185:3307/ai_agent_dw?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
+    username: root
+    password: tg987123
+    dialect: MYSQL
+    batch-size: 1000
+    allow-ddl-alter: false
+  ask:
+    min-confidence-for-exec: 0.55
+    require-rag-evidence-for-build: true
+  pgvector:
+    url: jdbc:postgresql://172.18.20.209:5432/ai_agent_vector
+    username: postgres
+    password: postgres
+    driver-class-name: org.postgresql.Driver
+  etl:
+    preview-max-rows: 100
+    temp-table-prefix: etl_tmp_
+    require-approval-for-full: true
+    reapproval-on-graph-change: true
+    allow-preview-without-approval: true
+  rag:
+    hybrid:
+      enabled: true
+      llm-rerank-enabled: true
+      vector-top-k: 40
+      bm25-top-k: 40
+      fuse-top-k: 30
+      rerank-top-k: 8
+      rrf-k: 60
+  python-executor:
+    enabled: false
+    type: mock
+  context:
+    enabled: true
+  harness:
+    enabled: true
+    ingest-pool-size: 4
+    analytics-row-limit: 500
+    security:
+      input-guardrail-enabled: true
+      output-guardrail-enabled: true
+      sql-safety-enabled: true
+      intent-validation-enabled: true
+      obo-enforced: true
+      triple-factor-confirmation-enabled: true
+      rate-limit-per-minute: 120
+      api-key-scopes:
+        dev-api-key-change-me:
+          - read
+          - write
+          - admin
+          - etl:run
+          - semantic:publish
+    eval:
+      enabled: true
+      record-token-estimate: true
+  knowledge:
+    storage-path: ./data/knowledge
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+  global-config:
+    db-config:
+      id-type: auto
+
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+  swagger-ui:
+    path: /swagger-ui.html
+
+logging:
+  level:
+    com.wisedata: INFO
