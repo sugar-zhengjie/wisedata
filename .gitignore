@@ -7,3 +7,4 @@ target/
 data/
 *.log
 .env
+data-agent-front/

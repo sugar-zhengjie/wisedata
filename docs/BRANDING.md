@@ -16,8 +16,8 @@
 | 场景 | 用法 |
 |------|------|
 | Maven 父工程 | `com.wisedata:wisedata` |
-| 后端模块 | `wisedata-common`、`wisedata-core`、`wisedata-harness`、`wisedata-server` |
-| 前端工程目录 | `wisedata-front`（npm 包名 `wisedata-front`） |
+| 后端模块 | `backend/` 下 `wisedata-common`、`wisedata-core`、`wisedata-harness`、`wisedata-server`、`agents/*` |
+| 前端工程目录 | `frontend/`（npm 包名 `wisedata-front`） |
 | Java 包名 | `com.wisedata` |
 | 默认元数据库名 | `ai_agent`（可按部署修改） |
 

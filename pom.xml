@@ -21,7 +21,7 @@
     <!--
       Module dependency graph (top → bottom):
 
-        wisedata-server
+        backend/wisedata-server
           ├── wisedata-core
           │     └── wisedata-common
           ├── etl-agent
@@ -31,11 +31,11 @@
                 └── wisedata-core
     -->
     <modules>
-        <module>wisedata-common</module>
-        <module>wisedata-core</module>
-        <module>wisedata-harness</module>
-        <module>agents</module>
-        <module>wisedata-server</module>
+        <module>backend/wisedata-common</module>
+        <module>backend/wisedata-core</module>
+        <module>backend/wisedata-harness</module>
+        <module>backend/agents</module>
+        <module>backend/wisedata-server</module>
     </modules>
 
     <properties>
