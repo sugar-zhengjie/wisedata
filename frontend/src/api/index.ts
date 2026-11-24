@@ -156,6 +156,8 @@ export const modelApi = {
   list: () => unwrap<AiModelConfig[]>(http.get('/models')),
   save: (data: ModelConfigRequest) => unwrap<AiModelConfig>(http.post('/models', data)),
   delete: (id: number) => unwrap<void>(http.delete(`/models/${id}`)),
+  projectStatus: () => unwrap<{ projectId: number; configured: boolean }>(http.get('/models/project-status')),
+  bootstrapFromDefault: () => unwrap<{ projectId: number; copied: number }>(http.post('/models/bootstrap-from-default')),
 }
 
 export const conversationApi = {

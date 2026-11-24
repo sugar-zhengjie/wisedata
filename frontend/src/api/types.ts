@@ -148,6 +148,7 @@ export interface AgentKnowledgeDoc {
 
 export interface AiModelConfig {
   id?: number
+  projectId?: number
   name: string
   modelType: string
   provider: string

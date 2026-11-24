@@ -5,9 +5,9 @@ spring:
   application:
     name: wisedata-server
   datasource:
-    url: jdbc:mysql://172.18.20.185:3307/ai_agent?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
+    url: jdbc:mysql://localhost:3306/wise_data?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
     username: root
-    password: tg987123
+    password: root
     driver-class-name: com.mysql.cj.jdbc.Driver
 
 wisedata:
@@ -19,12 +19,12 @@ wisedata:
     default-admin-username: admin
     default-admin-password: ${WISEDATA_ADMIN_PASSWORD:admin123}
     default-admin-display-name: 平台管理员
-    encrypt-password: ai-agent-secret-key-32chars!!
+    encrypt-password: wisedata-secret-key-32chars!!
     encrypt-salt: deadbeef
   warehouse:
-    url: jdbc:mysql://172.18.20.185:3307/ai_agent_dw?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
+    url: jdbc:mysql://localhost:3306/wise_data_dw?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
     username: root
-    password: tg987123
+    password: root
     dialect: MYSQL
     batch-size: 1000
     allow-ddl-alter: false
@@ -32,7 +32,7 @@ wisedata:
     min-confidence-for-exec: 0.55
     require-rag-evidence-for-build: true
   pgvector:
-    url: jdbc:postgresql://172.18.20.209:5432/ai_agent_vector
+    url: jdbc:postgresql://localhost:5432/wise_data_vector
     username: postgres
     password: postgres
     driver-class-name: org.postgresql.Driver
@@ -78,6 +78,14 @@ wisedata:
     eval:
       enabled: true
       record-token-estimate: true
+    conversation:
+      enabled: true
+      recent-message-limit: 10
+      summarize-after-messages: 24
+      rolling-summary-enabled: true
+      summary-max-chars: 2000
+      rag-query-expansion-enabled: true
+      rag-query-max-chars: 1024
   knowledge:
     storage-path: ./data/knowledge
 

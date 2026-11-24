@@ -4,6 +4,9 @@ import com.wisedata.core.model.AiModelRegistry;
 import com.wisedata.harness.eval.EvalRecorder;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import com.wisedata.harness.conversation.ConversationContextService;
+import org.springframework.ai.chat.messages.AssistantMessage;
+import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.SystemMessage;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.chat.model.ChatModel;
@@ -29,10 +32,11 @@ public class HarnessLlmService {
         try {
             String system = promptComposer.buildSystemPreamble(agentRole, knowledgePack, constraints);
             ChatModel chatModel = modelRegistry.getChatModel();
-            ChatResponse response = chatModel.call(new Prompt(List.of(
-                    new SystemMessage(system),
-                    new UserMessage(userMessage != null ? userMessage : "")
-            )));
+            List<Message> messages = new java.util.ArrayList<>();
+            messages.add(new SystemMessage(system));
+            appendConversationHistory(messages, constraints);
+            messages.add(new UserMessage(userMessage != null ? userMessage : ""));
+            ChatResponse response = chatModel.call(new Prompt(messages));
             String text = response.getResult().getOutput().getText();
             recordUsageFromResponse(response, system, userMessage);
             return text != null ? text.trim() : "";
@@ -41,6 +45,27 @@ public class HarnessLlmService {
             return null;
         } finally {
             // leave usage in holder for EvalRecorder until pipeline clears
+        }
+    }
+
+    private void appendConversationHistory(List<Message> messages, Map<String, Object> constraints) {
+        if (constraints == null || !(constraints.get("fullContext") instanceof Map<?, ?> ctx)) {
+            return;
+        }
+        Object win = ctx.get("conversationWindow");
+        if (!(win instanceof ConversationContextService.ConversationWindow window)
+                || window.recentMessages() == null) {
+            return;
+        }
+        for (ConversationContextService.ConversationTurn turn : window.recentMessages()) {
+            if (turn.content() == null || turn.content().isBlank()) {
+                continue;
+            }
+            if ("user".equalsIgnoreCase(turn.role())) {
+                messages.add(new UserMessage(turn.content()));
+            } else if ("assistant".equalsIgnoreCase(turn.role())) {
+                messages.add(new AssistantMessage(turn.content()));
+            }
         }
     }
 

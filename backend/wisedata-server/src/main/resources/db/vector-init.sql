@@ -3,10 +3,10 @@
 -- =============================================================================
 -- 用途：向量知识库存储（业务术语、知识文档、数据集 Schema、ETL 节点 Schema）
 -- 连接配置：wisedata.pgvector.* （application.yml）
--- 默认库名：ai_agent_vector
+-- 默认库名：wise_data_vector
 --
 -- 执行方式（需 superuser 或具有 CREATE EXTENSION 权限的账号）：
---   psql -U postgres -d ai_agent_vector -f vector-init.sql
+--   psql -U postgres -d wise_data_vector -f vector-init.sql
 --
 -- 向量维度说明：
 --   默认 1536，与 AiModelRegistry.DEFAULT_EMBEDDING_DIMENSIONS 一致。
@@ -90,7 +90,7 @@ CREATE INDEX IF NOT EXISTS agent_vector_store_index
 --
 -- 5) 确认 EMBEDDING 模型已配置且 enabled：
 --    SELECT id, name, model_type, model_name, extra_params, is_default, enabled
---    FROM ai_agent.ai_model_config
+--    FROM wise_data.ai_model_config
 --    WHERE model_type = 'EMBEDDING';
 -- =============================================================================
 

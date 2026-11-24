@@ -41,6 +41,11 @@ public class HarnessPromptComposer {
             if (mem instanceof Map<?, ?> mm && !mm.isEmpty()) {
                 sb.append("## 用户长期记忆\n").append(mm).append("\n\n");
             }
+            Object win = ctx.get("conversationWindow");
+            if (win instanceof com.wisedata.harness.conversation.ConversationContextService.ConversationWindow w
+                    && w.compressedSummary() != null && !w.compressedSummary().isBlank()) {
+                sb.append("## 更早对话摘要（已压缩）\n").append(w.compressedSummary()).append("\n\n");
+            }
         }
         return sb.toString();
     }

@@ -1,6 +1,6 @@
 # Backend（慧数 WiseData）
 
-Maven 多模块，根 `pom.xml` 在仓库上一级目录。
+Maven 多模块：**先导入仓库根 `pom.xml` 或本目录 `backend/pom.xml` 并 Reload Maven**（勿只打开 `wisedata-server` 单模块，否则会出现 `com.wisedata.common.*` 找不到）。
 
 - **启动类**：`backend/wisedata-server`
 - **SQL 迁移**：`wisedata-server/src/main/resources/db/`

@@ -7,7 +7,7 @@ Harness 是 **工程 / 问数 / 治理** 三条业务线共享的控制面，支
 | 能力 | 模块 | 说明 |
 |------|------|------|
 | 知识库 | `harness.knowledge` | SOP表 + 术语检索 + 语义/资产计数注入 `knowledgePack` |
-| 上下文 | `harness.context` | Session slots + 跨会话 `harness_agent_memory` |
+| 上下文 | `harness.context` + `harness.conversation` | Session slots、**近 N 条对话**、**滚动摘要**、跨会话 `harness_agent_memory`（见 [conversation-context.md](conversation-context.md)） |
 | 记忆 | `harness.memory` | 按 `principalId` 持久化偏好与决策 |
 | Skill/Tools | `harness.skill` + `ToolGateway` | SkillRegistry 目录 + ToolHandler 统一网关 |
 | 安全 | `harness.security` | 输入/输出 Guardrails、SQL 安全、意图校验、OBO |
@@ -18,7 +18,7 @@ Harness 是 **工程 / 问数 / 治理** 三条业务线共享的控制面，支
 
 1. **输入护栏**（OWASP LLM01 提示注入等）
 2. **OBO** 解析 `principalId` 并绑定 session
-3. **上下文** 合并 slots + 长期记忆
+3. **上下文** 合并 slots + 对话窗口/摘要 + 长期记忆
 4. **意图路由** + **意图校验**
 5. **知识注入** `knowledgePack`
 6. Agent Facade 执行

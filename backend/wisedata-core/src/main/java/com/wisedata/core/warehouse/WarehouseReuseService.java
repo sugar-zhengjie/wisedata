@@ -36,7 +36,12 @@ public class WarehouseReuseService {
     private final AskReadyProperties askReadyProperties;
 
     public WarehouseBuildPlan plan(String userMessage) {
+        return plan(userMessage, null);
+    }
+
+    public WarehouseBuildPlan plan(String userMessage, String ragSearchQuery) {
         String q = userMessage != null ? userMessage.trim() : "";
+        String ragQ = StringUtils.hasText(ragSearchQuery) ? ragSearchQuery.trim() : q;
         List<String> evidence = new ArrayList<>();
         if (!StringUtils.hasText(q)) {
             return WarehouseBuildPlan.builder()
@@ -47,7 +52,7 @@ public class WarehouseReuseService {
                     .evidence(evidence)
                     .build();
         }
-        var rag = hybridKnowledgeRetriever.retrieve(q, null, null);
+        var rag = hybridKnowledgeRetriever.retrieve(ragQ, null, null);
         for (var c : rag) {
             if (c.getSummary() != null) {
                 evidence.add(c.getSummary());

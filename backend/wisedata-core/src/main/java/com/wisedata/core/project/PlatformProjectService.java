@@ -5,6 +5,7 @@ import com.wisedata.common.context.ProjectContextHolder;
 import com.wisedata.common.exception.BizException;
 import com.wisedata.core.entity.PlatformProject;
 import com.wisedata.core.mapper.PlatformProjectMapper;
+import com.wisedata.core.model.ProjectModelBootstrapService;
 import com.wisedata.core.warehouse.WarehouseTableNaming;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -18,6 +19,7 @@ import java.util.List;
 public class PlatformProjectService {
 
     private final PlatformProjectMapper projectMapper;
+    private final ProjectModelBootstrapService projectModelBootstrapService;
 
     public List<PlatformProject> listEnabled() {
         return projectMapper.selectList(new LambdaQueryWrapper<PlatformProject>()
@@ -70,6 +72,7 @@ public class PlatformProjectService {
         p.setCreatedAt(LocalDateTime.now());
         p.setUpdatedAt(LocalDateTime.now());
         projectMapper.insert(p);
+        projectModelBootstrapService.bootstrapNewProject(p.getId());
         return p;
     }
 }

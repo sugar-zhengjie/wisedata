@@ -1,12 +1,14 @@
-import { Button, Form, Input, Modal, Popconfirm, Select, Space, Switch, Table, Tag, message } from 'antd'
+import { Alert, Button, Form, Input, Modal, Popconfirm, Select, Space, Switch, Table, Tag, message } from 'antd'
 import { useEffect, useState } from 'react'
 import { modelApi } from '../api'
+import { getProjectCode } from '../api/client'
 import type { AiModelConfig, ModelConfigRequest } from '../api/types'
 import { useAsyncAction } from '../hooks/useAsyncAction'
 
 export default function ModelsPage() {
   const [list, setList] = useState<AiModelConfig[]>([])
   const [loading, setLoading] = useState(false)
+  const [configured, setConfigured] = useState(true)
   const [open, setOpen] = useState(false)
   const [form] = Form.useForm<ModelConfigRequest & { extraParamsText?: string }>()
   const { withLoading, isLoading } = useAsyncAction()
@@ -14,7 +16,9 @@ export default function ModelsPage() {
   const load = async () => {
     setLoading(true)
     try {
-      setList(await modelApi.list())
+      const [models, status] = await Promise.all([modelApi.list(), modelApi.projectStatus()])
+      setList(models)
+      setConfigured(status.configured)
     } finally {
       setLoading(false)
     }
@@ -81,12 +85,39 @@ export default function ModelsPage() {
     await load()
   }, { successMessage: '删除成功' })
 
+  const onBootstrap = () => withLoading('bootstrap', async () => {
+    const r = await modelApi.bootstrapFromDefault()
+    message.success(`已从默认项目复制 ${r.copied} 条配置`)
+    await load()
+  }, { successMessage: '引导完成' })
+
   return (
     <div>
       <Space style={{ marginBottom: 16 }}>
         <h2 style={{ margin: 0 }}>模型配置</h2>
         <Button type="primary" onClick={() => openEdit()}>新建</Button>
+        {getProjectCode() !== 'default' && (
+          <Button onClick={onBootstrap} loading={isLoading('bootstrap')} disabled={configured}>
+            从默认项目复制基础配置
+          </Button>
+        )}
       </Space>
+      <Alert
+        type="info"
+        showIcon
+        style={{ marginBottom: 16 }}
+        message={`当前项目：${getProjectCode()}（与顶栏项目一致）`}
+        description="CHAT / EMBEDDING / RERANK 按项目隔离；未配置时会回退到默认项目（id=1）的可用模型。新建项目会自动复制默认项目的模型。"
+      />
+      {!configured && getProjectCode() !== 'default' && (
+        <Alert
+          type="warning"
+          showIcon
+          style={{ marginBottom: 16 }}
+          message="当前项目尚无模型配置"
+          description="可点击「从默认项目复制基础配置」，或手动新建三条默认类型模型。"
+        />
+      )}
 
       <Table
         rowKey="id"

@@ -19,6 +19,10 @@ public class AiModelConfig {
     @ApiModelProperty(value = "主键ID")
     private Long id;
 
+    @TableField("project_id")
+    @ApiModelProperty(value = "所属项目 ID")
+    private Long projectId;
+
     @TableField("name")
     @ApiModelProperty(value = "配置名称")
     private String name;

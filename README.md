@@ -48,10 +48,12 @@
 
 ## 快速开始
 
-1. 执行 `backend/wisedata-server/src/main/resources/db/` 下 SQL（含 `schema-platform-project.sql`、`schema-platform-iam.sql`、`schema-platform-m6-ext.sql`、`schema-platform-ai-ready.sql`、`schema-harness-eval-v2.sql` 等）；清单见 [deploy/README.md](deploy/README.md)  
+1. 本地库初始化（`backend/wisedata-server/src/main/resources/db/`，须在 `db` 目录下执行）：`mysql-wise_data-bootstrap.sql`、`mysql-wise_data_dw-bootstrap.sql`、`postgresql-bootstrap.sql`；库名 **wise_data** / **wise_data_dw** / **wise_data_vector**；见 [deploy/README.md](deploy/README.md)  
 2. 配置 **`wisedata.*`**（`backend/wisedata-server/src/main/resources/application.yml`），API Key：`WISEDATA_API_KEY`  
 3. 仓库根目录：`mvn -pl backend/wisedata-server -am spring-boot:run`  
 4. `cd frontend && npm run dev`；浏览器打开后 **登录**（默认 `admin` / `admin123`，可用 `WISEDATA_ADMIN_PASSWORD` 覆盖）  
+
+**JDK 21**：IDE 报「模块未指定 JDK」见 [docs/ide-setup.md](docs/ide-setup.md)。
 
 `spring.application.name`: **wisedata-server**
 

@@ -10,6 +10,7 @@ import com.wisedata.etl.flow.FlowService;
 import com.wisedata.etl.flow.dto.FlowSaveRequest;
 import com.wisedata.harness.facade.AgentResponse;
 import com.wisedata.harness.facade.ConversationEvent;
+import com.wisedata.harness.conversation.ConversationContextService;
 import com.wisedata.harness.skill.ClarifySkill;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -27,9 +28,11 @@ public class WarehouseAskService {
     private final FlowService flowService;
     private final AnalyticsQueryService analyticsQueryService;
     private final AskReadyProperties askReadyProperties;
+    private final ConversationContextService conversationContextService;
 
     public AgentResponse handle(String userMessage, String sessionId) {
-        WarehouseBuildPlan plan = warehouseReuseService.plan(userMessage);
+        String ragQuery = conversationContextService.resolveRagQuery(sessionId, userMessage);
+        WarehouseBuildPlan plan = warehouseReuseService.plan(userMessage, ragQuery);
         List<ConversationEvent> events = List.of(
                 ConversationEvent.builder()
                         .type("warehouse_plan")

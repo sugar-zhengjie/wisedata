@@ -2,6 +2,7 @@ package com.wisedata.core.model;
 
 
 
+import com.wisedata.common.context.ProjectContextHolder;
 import com.wisedata.common.enums.ModelType;
 
 import com.wisedata.common.exception.BizException;
@@ -89,7 +90,7 @@ public class AiModelRegistry {
 
     private final Map<Long, EmbeddingModel> embeddingCache = new ConcurrentHashMap<>();
 
-    private volatile VectorStore vectorStore;
+    private final Map<Long, VectorStore> vectorStoreCache = new ConcurrentHashMap<>();
 
 
 
@@ -99,9 +100,10 @@ public class AiModelRegistry {
      * @return 配置列表，按 ID 降序
      */
     public List<AiModelConfig> list() {
-
-        return modelConfigMapper.selectList(new LambdaQueryWrapper<AiModelConfig>().orderByDesc(AiModelConfig::getId));
-
+        long projectId = ProjectContextHolder.requireProjectId();
+        return modelConfigMapper.selectList(new LambdaQueryWrapper<AiModelConfig>()
+                .eq(AiModelConfig::getProjectId, projectId)
+                .orderByDesc(AiModelConfig::getId));
     }
 
 
@@ -121,43 +123,35 @@ public class AiModelRegistry {
     }
 
     public AiModelConfig getDefault(ModelType type) {
-
-        AiModelConfig config = modelConfigMapper.selectOne(new LambdaQueryWrapper<AiModelConfig>()
-
-                .eq(AiModelConfig::getModelType, type.name())
-
-                .eq(AiModelConfig::getIsDefault, true)
-
-                .eq(AiModelConfig::getEnabled, true)
-
-                .orderByDesc(AiModelConfig::getId)
-
-                .last("LIMIT 1"));
-
-        if (config == null) {
-
-            config = modelConfigMapper.selectOne(new LambdaQueryWrapper<AiModelConfig>()
-
-                    .eq(AiModelConfig::getModelType, type.name())
-
-                    .eq(AiModelConfig::getEnabled, true)
-
-                    .orderByDesc(AiModelConfig::getId)
-
-                    .last("LIMIT 1"));
-
+        long projectId = ProjectContextHolder.requireProjectId();
+        AiModelConfig config = resolveDefaultForProject(projectId, type);
+        if (config == null && projectId != ProjectContextHolder.DEFAULT_PROJECT_ID) {
+            config = resolveDefaultForProject(ProjectContextHolder.DEFAULT_PROJECT_ID, type);
         }
-
         if (config == null) {
-
             throw new BizException("no enabled model config for type: " + type
-
-                    + ", please configure it via /api/models first");
-
+                    + " in project " + projectId + ", please configure via 模型配置");
         }
-
         return config;
+    }
 
+    private AiModelConfig resolveDefaultForProject(long projectId, ModelType type) {
+        AiModelConfig config = modelConfigMapper.selectOne(new LambdaQueryWrapper<AiModelConfig>()
+                .eq(AiModelConfig::getProjectId, projectId)
+                .eq(AiModelConfig::getModelType, type.name())
+                .eq(AiModelConfig::getIsDefault, true)
+                .eq(AiModelConfig::getEnabled, true)
+                .orderByDesc(AiModelConfig::getId)
+                .last("LIMIT 1"));
+        if (config == null) {
+            config = modelConfigMapper.selectOne(new LambdaQueryWrapper<AiModelConfig>()
+                    .eq(AiModelConfig::getProjectId, projectId)
+                    .eq(AiModelConfig::getModelType, type.name())
+                    .eq(AiModelConfig::getEnabled, true)
+                    .orderByDesc(AiModelConfig::getId)
+                    .last("LIMIT 1"));
+        }
+        return config;
     }
 
 
@@ -178,9 +172,13 @@ public class AiModelRegistry {
 
 
 
+        long projectId = ProjectContextHolder.requireProjectId();
+
         AiModelConfig entity = new AiModelConfig();
 
         entity.setId(request.getId());
+
+        entity.setProjectId(projectId);
 
         entity.setName(request.getName());
 
@@ -226,6 +224,10 @@ public class AiModelRegistry {
 
             }
 
+            assertProjectScope(existing.getProjectId(), projectId);
+
+            entity.setProjectId(existing.getProjectId());
+
             if (request.getApiKey() == null || request.getApiKey().isBlank()) {
 
                 entity.setApiKeyCipher(existing.getApiKeyCipher());
@@ -247,7 +249,7 @@ public class AiModelRegistry {
         if (Boolean.TRUE.equals(request.getIsDefault())) {
 
             modelConfigMapper.selectList(new LambdaQueryWrapper<AiModelConfig>()
-
+                            .eq(AiModelConfig::getProjectId, entity.getProjectId())
                             .eq(AiModelConfig::getModelType, modelType.name()))
 
                     .forEach(c -> {
@@ -287,10 +289,11 @@ public class AiModelRegistry {
 
         }
 
+        assertProjectScope(existing.getProjectId(), ProjectContextHolder.requireProjectId());
+
         long enabledCount = modelConfigMapper.selectCount(new LambdaQueryWrapper<AiModelConfig>()
-
+                .eq(AiModelConfig::getProjectId, existing.getProjectId())
                 .eq(AiModelConfig::getModelType, existing.getModelType())
-
                 .eq(AiModelConfig::getEnabled, true));
 
         if (enabledCount <= 1 && Boolean.TRUE.equals(existing.getEnabled())) {
@@ -372,23 +375,9 @@ public class AiModelRegistry {
      * @return VectorStore 实例
      */
     public VectorStore getVectorStore() {
-
-        if (vectorStore == null) {
-
-            synchronized (this) {
-
-                if (vectorStore == null) {
-
-                    vectorStore = buildVectorStore();
-
-                }
-
-            }
-
-        }
-
-        return vectorStore;
-
+        AiModelConfig embeddingConfig = getDefault(ModelType.EMBEDDING);
+        return vectorStoreCache.computeIfAbsent(embeddingConfig.getId(),
+                id -> buildVectorStore(embeddingConfig));
     }
 
 
@@ -433,9 +422,7 @@ public class AiModelRegistry {
      *
      * @return VectorStore 实例
      */
-    private VectorStore buildVectorStore() {
-
-        AiModelConfig embeddingConfig = getDefault(ModelType.EMBEDDING);
+    private VectorStore buildVectorStore(AiModelConfig embeddingConfig) {
 
         ModelExtraParams params = modelParamsParser.parse(embeddingConfig.getExtraParams());
 
@@ -449,7 +436,9 @@ public class AiModelRegistry {
 
         SqlIdentifierValidator.validateTableName(tableName);
 
-        return PgVectorStore.builder(pgVectorJdbcProvider.getJdbcTemplate(), getEmbeddingModel())
+        EmbeddingModel embedding = embeddingCache.computeIfAbsent(embeddingConfig.getId(),
+                id -> aiModelFactory.buildEmbeddingModel(embeddingConfig));
+        return PgVectorStore.builder(pgVectorJdbcProvider.getJdbcTemplate(), embedding)
 
                 .dimensions(dimensions)
 
@@ -501,8 +490,14 @@ public class AiModelRegistry {
 
         embeddingCache.clear();
 
-        vectorStore = null;
+        vectorStoreCache.clear();
 
+    }
+
+    private static void assertProjectScope(Long configProjectId, long currentProjectId) {
+        if (configProjectId != null && !configProjectId.equals(currentProjectId)) {
+            throw new BizException("模型配置不属于当前项目");
+        }
     }
 
 }

@@ -18,8 +18,9 @@ import com.wisedata.core.knowledge.SchemaVectorService;
 
 import com.wisedata.core.knowledge.dto.KnowledgeTermRequest;
 
+import com.wisedata.common.context.ProjectContextHolder;
 import com.wisedata.core.model.AiModelRegistry;
-
+import com.wisedata.core.model.ProjectModelBootstrapService;
 import com.wisedata.core.model.dto.ModelConfigRequest;
 
 import com.wisedata.core.util.SensitiveDataSanitizer;
@@ -58,7 +59,7 @@ public class KnowledgeController {
 
     private final AiModelRegistry modelRegistry;
 
-
+    private final ProjectModelBootstrapService projectModelBootstrapService;
 
     /**
      * 查询全部业务知识词条。
@@ -245,6 +246,21 @@ public class KnowledgeController {
 
         return R.ok();
 
+    }
+
+    @GetMapping("/api/models/project-status")
+    public R<Map<String, Object>> modelProjectStatus() {
+        long projectId = ProjectContextHolder.requireProjectId();
+        return R.ok(Map.of(
+                "projectId", projectId,
+                "configured", projectModelBootstrapService.hasAnyConfig(projectId)));
+    }
+
+  @PostMapping("/api/models/bootstrap-from-default")
+    public R<Map<String, Object>> bootstrapModelsFromDefault() {
+        long projectId = ProjectContextHolder.requireProjectId();
+        int copied = projectModelBootstrapService.bootstrapFromDefaultProject(projectId);
+        return R.ok(Map.of("projectId", projectId, "copied", copied));
     }
 
 }

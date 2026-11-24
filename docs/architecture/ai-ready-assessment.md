@@ -10,6 +10,7 @@
 | 治理与安全 | ✅ | RBAC、Flow 审批、Harness 护栏 |
 | 评测 | ✅ | `harness_eval_golden` 含问数/审批用例；`POST /api/harness/eval/golden/run` |
 | 可观测 | ✅ | `/api/warehouse/rag/debug`、`/api/harness/rag/debug` |
+| 多轮对话 | ✅ | 近 10 条入 LLM；超长滚动摘要；RAG query 扩展（见 conversation-context.md） |
 | 数仓 DDL（可选） | ⚙️ | `wisedata.warehouse.allow-ddl-alter=true` 时字段设计可 ADD COLUMN |
 
 ## 迁移（按序）

@@ -2,6 +2,7 @@ package com.wisedata.harness.orchestration;
 
 import com.wisedata.common.enums.AgentType;
 import com.wisedata.harness.context.ContextManagerService;
+import com.wisedata.harness.conversation.ConversationContextService;
 import com.wisedata.harness.eval.EvalRecorder;
 import com.wisedata.harness.facade.AgentFacade;
 import com.wisedata.harness.facade.AgentRequest;
@@ -39,6 +40,7 @@ public class HarnessDispatchPipeline {
     private final OutputGuardrailService outputGuardrail;
     private final ObOService oboService;
     private final HarnessKnowledgeService knowledgeService;
+    private final ConversationContextService conversationContextService;
     private final ContextManagerService contextManager;
     private final MemoryService memoryService;
     private final HarnessSessionService sessionService;
@@ -79,7 +81,10 @@ public class HarnessDispatchPipeline {
         }
 
         String lob = lineOfBusiness(routed.getAgentType());
-        request.setKnowledgePack(knowledgeService.buildKnowledgePack(request.getUserMessage(), lob));
+        String ragQuery = conversationContextService.resolveRagQuery(
+                request.getSessionId(), request.getUserMessage());
+        request.setKnowledgePack(knowledgeService.buildKnowledgePack(
+                request.getSessionId(), request.getUserMessage(), lob, ragQuery));
         Map<String, Object> constraints = new java.util.HashMap<>();
         constraints.put("fullContext", slots);
         constraints.put("apiKeyScopes", apiKeyScopeHolder.current());

@@ -12,7 +12,7 @@ import org.springframework.context.annotation.Configuration;
 @ConfigurationProperties(prefix = "wisedata.pgvector")
 public class PgVectorProperties {
 
-    private String url = "jdbc:postgresql://localhost:5432/ai_agent_vector";
+    private String url = "jdbc:postgresql://localhost:5432/wise_data_vector";
     private String username = "postgres";
     private String password = "postgres";
     private String driverClassName = "org.postgresql.Driver";

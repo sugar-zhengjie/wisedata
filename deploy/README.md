@@ -4,13 +4,31 @@
 
 ## 数据库迁移
 
-按顺序执行（路径相对于仓库根）：
+目录：`backend/wisedata-server/src/main/resources/db/`
+
+**推荐（本地一键，均在 `db/` 目录下执行）：**
+
+| 引擎 | 总脚本 | 库名 |
+|------|--------|------|
+| MySQL 业务 | `mysql-wise_data-bootstrap.sql` | `wise_data` |
+| MySQL 数仓 | `mysql-wise_data_dw-bootstrap.sql` | `wise_data_dw` |
+| PostgreSQL 向量 | `postgresql-bootstrap.sql` | `wise_data_vector`（先 `createdb`） |
+
+```bash
+mysql -u root -p < mysql-wise_data-bootstrap.sql
+mysql -u root -p < mysql-wise_data_dw-bootstrap.sql
+createdb -U postgres wise_data_vector
+psql -U postgres -d wise_data_vector -f postgresql-bootstrap.sql
+```
+
+**按需单独执行**（路径相对于仓库根）：
 
 1. `backend/wisedata-server/src/main/resources/db/schema-platform-project.sql`
 2. `schema-platform-iam.sql`
 3. `schema-platform-m6-ext.sql`
 4. `schema-platform-ai-ready.sql`
 5. `schema-harness-eval-v2.sql`
+6. `schema-platform-model-project.sql`
 6. 其余 `schema-*.sql`、`vector-init.sql` 按需
 
 ## 本地一键（参考）

@@ -29,7 +29,7 @@
 | ETL 作业 | `/etl/jobs` | 运行记录 |
 | 业务术语 | `/knowledge/terms` | 项目内术语 |
 | 知识文档 | `/knowledge/docs` | 文档与 RAG |
-| 模型配置 | `/models` | Chat/Embedding/Rerank |
+| 模型配置 | `/models` | 按**当前项目**配置 Chat/Embedding/Rerank |
 
 ## 项目图谱（M6）
 

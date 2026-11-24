@@ -19,7 +19,7 @@
 | 后端模块 | `backend/` 下 `wisedata-common`、`wisedata-core`、`wisedata-harness`、`wisedata-server`、`agents/*` |
 | 前端工程目录 | `frontend/`（npm 包名 `wisedata-front`） |
 | Java 包名 | `com.wisedata` |
-| 默认元数据库名 | `ai_agent`（可按部署修改） |
+| 默认库名 | MySQL **`wise_data`**、数仓 **`wise_data_dw`**、向量 **`wise_data_vector`**（可按部署修改） |
 
 ## 常量引用
 

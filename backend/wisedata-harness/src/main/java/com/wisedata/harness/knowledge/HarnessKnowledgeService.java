@@ -25,7 +25,8 @@ public class HarnessKnowledgeService {
     private final BusinessKnowledgeService businessKnowledgeService;
     private final HybridKnowledgeRetriever hybridKnowledgeRetriever;
 
-    public Map<String, Object> buildKnowledgePack(String userMessage, String lineOfBusiness) {
+    public Map<String, Object> buildKnowledgePack(String sessionKey, String userMessage, String lineOfBusiness,
+                                                  String ragSearchQuery) {
         Map<String, Object> pack = new HashMap<>();
         List<HarnessSop> sops = sopMapper.selectList(new LambdaQueryWrapper<HarnessSop>()
                 .eq(HarnessSop::getEnabled, true)
@@ -39,14 +40,15 @@ public class HarnessKnowledgeService {
                 .eq(SemMetric::getStatus, SemanticStatus.PUBLISHED.name()));
         pack.put("publishedMetricCount", publishedMetrics);
         pack.put("volumeCount", volumeMapper.selectCount(null));
-        if (userMessage != null && !userMessage.isBlank()) {
+        String ragQuery = ragSearchQuery != null && !ragSearchQuery.isBlank() ? ragSearchQuery : userMessage;
+        if (ragQuery != null && !ragQuery.isBlank()) {
             try {
-                var ranked = hybridKnowledgeRetriever.retrieve(userMessage, null, null);
+                var ranked = hybridKnowledgeRetriever.retrieve(ragQuery, null, null);
                 pack.put("ragSummaries", ranked.stream()
                         .map(HybridKnowledgeRetriever.RankedChunk::getSummary)
                         .limit(8)
                         .toList());
-                var terms = businessKnowledgeService.searchForContext(userMessage, 5, null);
+                var terms = businessKnowledgeService.searchForContext(ragQuery, 5, null);
                 pack.put("termSnippets", terms.stream().map(d -> d.getText()).limit(5).toList());
             } catch (Exception ignored) {
             }

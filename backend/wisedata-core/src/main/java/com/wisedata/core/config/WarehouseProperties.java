@@ -12,7 +12,7 @@ import org.springframework.context.annotation.Configuration;
 @ConfigurationProperties(prefix = "wisedata.warehouse")
 public class WarehouseProperties {
 
-    private String url = "jdbc:mysql://localhost:3306/ai_agent_dw?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai";
+    private String url = "jdbc:mysql://localhost:3306/wise_data_dw?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai";
     private String username = "root";
     private String password = "root";
     private String dialect = "MYSQL";

@@ -14,11 +14,11 @@
 
         <groupId>com.wisedata</groupId>
 
-        <artifactId>wisedata</artifactId>
+        <artifactId>wisedata-backend</artifactId>
 
         <version>0.0.1-SNAPSHOT</version>
 
-        <relativePath>../../pom.xml</relativePath>
+        <relativePath>../pom.xml</relativePath>
 
     </parent>
 
