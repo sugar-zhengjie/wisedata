@@ -3,6 +3,7 @@ package com.wisedata.harness.orchestration;
 import com.wisedata.common.event.IngestJobCompletedEvent;
 import com.wisedata.harness.facade.AgentRequest;
 import com.wisedata.harness.facade.AgentResponse;
+import com.wisedata.harness.facade.ConversationEvent;
 import com.wisedata.harness.conversation.ConversationSummaryService;
 import com.wisedata.harness.session.HarnessSessionService;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -27,6 +28,34 @@ public class OrchestratorService {
         AgentResponse response = pipeline.dispatch(request);
         pipeline.persistTurn(request, response, objectMapper);
         conversationSummaryService.maybeRefreshSummary(request.getSessionId());
+        return response;
+    }
+
+    /**
+     * ETL 完成后续跑原问数：不再追加用户消息行，仅追加助手答复。
+     */
+    public AgentResponse dispatchPlannerResume(String sessionKey, String userMessage, Long flowId, Long etlJobRunId) {
+        AgentRequest request = AgentRequest.builder()
+                .sessionId(sessionKey)
+                .userMessage(userMessage)
+                .triggerBy("planner-resume")
+                .constraints(Map.of("plannerResume", true))
+                .build();
+        AgentResponse response = pipeline.dispatch(request);
+        var events = new java.util.ArrayList<ConversationEvent>();
+        events.add(ConversationEvent.builder()
+                .type("analytics_resumed")
+                .payload(Map.of(
+                        "flowId", flowId,
+                        "etlJobRunId", etlJobRunId,
+                        "originalQuestion", userMessage))
+                .build());
+        if (response.getEvents() != null) {
+            events.addAll(response.getEvents());
+        }
+        response.setEvents(events);
+        pipeline.persistTurn(request, response, objectMapper);
+        conversationSummaryService.maybeRefreshSummary(sessionKey);
         return response;
     }
 

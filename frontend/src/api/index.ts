@@ -163,6 +163,8 @@ export const modelApi = {
 export const conversationApi = {
   createSession: (triggerBy = 'ui') =>
     unwrap<import('./types').ConversationSession>(http.post('/conversation/sessions', null, { params: { triggerBy } })),
+  listMessages: (sessionKey: string) =>
+    unwrap<import('./types').ConversationMessage[]>(http.get(`/conversation/sessions/${sessionKey}/messages`)),
   sendMessage: (sessionKey: string, message: string) =>
     unwrap<import('./types').AgentResponse>(http.post(`/conversation/sessions/${sessionKey}/messages`, { message })),
 }

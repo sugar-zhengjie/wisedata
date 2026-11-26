@@ -1,4 +1,5 @@
 -- AI Ready 扫尾：知识文档项目隔离 + Golden 用例
+-- 依赖：先执行 schema-harness-eval-v2.sql（harness_eval_golden 表）
 
 ALTER TABLE agent_knowledge_doc
     ADD COLUMN project_id BIGINT NOT NULL DEFAULT 1 AFTER id;

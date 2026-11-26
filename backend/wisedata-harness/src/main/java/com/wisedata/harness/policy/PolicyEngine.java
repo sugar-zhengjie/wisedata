@@ -13,7 +13,11 @@ public class PolicyEngine {
             "semantic.publish", "etl.runFlow", "catalog.triggerIngest");
 
     private static final Set<String> READ_ONLY_QUERY_TOOLS = Set.of(
-            "analytics.executeReadOnlyQuery", "analytics.previewDataset");
+            "analytics.executeReadOnlyQuery",
+            "analytics.previewDataset",
+            "analytics.semanticSql",
+            "analytics.describeDataset",
+            "analytics.pivotDataset");
 
     private static final String SCOPE_ADMIN = "admin";
     private static final String SCOPE_WRITE = "write";

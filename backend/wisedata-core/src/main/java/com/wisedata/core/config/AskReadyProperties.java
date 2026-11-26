@@ -12,4 +12,8 @@ public class AskReadyProperties {
     private double minConfidenceForExec = 0.55;
     /** 混合 RAG 无命中时是否强制澄清 */
     private boolean requireRagEvidenceForBuild = true;
+    /** ANALYTICS 路由前是否运行分层就绪规划器 */
+    private boolean plannerEnabledForAnalytics = true;
+    /** ETL FULL 成功后是否在同一会话自动续跑原问数 */
+    private boolean autoResumeAfterEtl = true;
 }

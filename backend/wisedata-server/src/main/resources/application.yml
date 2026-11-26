@@ -31,6 +31,8 @@ wisedata:
   ask:
     min-confidence-for-exec: 0.55
     require-rag-evidence-for-build: true
+    planner-enabled-for-analytics: true
+    auto-resume-after-etl: true
   pgvector:
     url: jdbc:postgresql://localhost:5432/wise_data_vector
     username: postgres

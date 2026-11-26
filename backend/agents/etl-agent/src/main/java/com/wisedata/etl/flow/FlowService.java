@@ -9,7 +9,9 @@ import com.wisedata.common.enums.EtlNodeType;
 import com.wisedata.common.enums.RunMode;
 import com.wisedata.common.enums.SemanticStatus;
 import com.wisedata.common.exception.BizException;
+import com.wisedata.common.enums.PlatformJobType;
 import com.wisedata.core.config.EtlProperties;
+import com.wisedata.core.platform.PlatformJobService;
 import com.wisedata.core.entity.GovApproval;
 import com.wisedata.core.mapper.GovApprovalMapper;
 import com.wisedata.core.entity.*;
@@ -46,6 +48,7 @@ public class FlowService {
     private final EtlProperties etlProperties;
     private final GovApprovalMapper govApprovalMapper;
     private final ProjectAuthorizationService projectAuthorizationService;
+    private final PlatformJobService platformJobService;
 
     /**
      * 查询所有 ETL 流程列表。
@@ -91,6 +94,7 @@ public class FlowService {
         flow.setId(request.getId());
         flow.setName(request.getName());
         flow.setDescription(request.getDescription());
+        flow.setSourceSessionKey(request.getSourceSessionKey());
         flow.setOutputDatasetId(request.getOutputDatasetId());
         flow.setEnabled(true);
         flow.setUpdatedAt(LocalDateTime.now());
@@ -115,6 +119,9 @@ public class FlowService {
             }
             flow.setLogicGraphHash(newHash);
             flow.setProjectId(existing.getProjectId());
+            if (flow.getSourceSessionKey() == null) {
+                flow.setSourceSessionKey(existing.getSourceSessionKey());
+            }
             flowMapper.updateById(flow);
             nodeMapper.delete(new LambdaQueryWrapper<EtlFlowNode>().eq(EtlFlowNode::getFlowId, flow.getId()));
             edgeMapper.delete(new LambdaQueryWrapper<EtlFlowEdge>().eq(EtlFlowEdge::getFlowId, flow.getId()));
@@ -205,7 +212,26 @@ public class FlowService {
                 throw new BizException("flow must be APPROVED before FULL run, current: " + flow.getStatus());
             }
         }
-        return dagExecutionEngine.execute(flowId, mode, triggerBy, null);
+        Long platformJobId = null;
+        if (mode == RunMode.FULL
+                && flow.getSourceSessionKey() != null
+                && !flow.getSourceSessionKey().isBlank()) {
+            var pj = platformJobService.create(PlatformJobType.ETL_FLOW, "etl_flow", flowId,
+                    flow.getSourceSessionKey(), triggerBy);
+            platformJobService.markRunning(pj.getId());
+            platformJobId = pj.getId();
+        }
+        EtlJobRun run = dagExecutionEngine.execute(flowId, mode, triggerBy, null);
+        if (platformJobId != null) {
+            JobRunStatus st;
+            try {
+                st = JobRunStatus.valueOf(run.getStatus());
+            } catch (IllegalArgumentException ex) {
+                st = JobRunStatus.FAILED;
+            }
+            platformJobService.markFinished(platformJobId, st, run.getErrorMsg());
+        }
+        return run;
     }
 
     @Transactional

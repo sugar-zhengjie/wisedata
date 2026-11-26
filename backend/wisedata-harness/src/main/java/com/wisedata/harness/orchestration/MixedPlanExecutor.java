@@ -6,6 +6,7 @@ import com.wisedata.harness.facade.AgentRequest;
 import com.wisedata.harness.facade.AgentResponse;
 import com.wisedata.harness.facade.ConversationEvent;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
@@ -19,8 +20,9 @@ import java.util.stream.Collectors;
 public class MixedPlanExecutor {
 
     private final List<AgentFacade> facades;
+    private final ObjectProvider<AnalyticsDispatchPlanner> analyticsDispatchPlanner;
 
-    public AgentResponse execute(AgentRequest request, Map<String, Object> slots) {
+    public AgentResponse execute(AgentRequest request, Map<String, Object> slots, RoutedIntent routed) {
         List<ConversationEvent> events = new ArrayList<>();
         StringBuilder reply = new StringBuilder("混合任务计划：\n");
         AgentRequest catalogReq = request.toBuilder().hintedAgent(AgentType.CATALOG).build();
@@ -43,7 +45,15 @@ public class MixedPlanExecutor {
                     .build();
         }
         AgentRequest analyticsReq = request.toBuilder().hintedAgent(AgentType.ANALYTICS).build();
-        AgentResponse ana = facade(AgentType.ANALYTICS).handle(analyticsReq);
+        RoutedIntent analyticsRoute = new RoutedIntent(AgentType.ANALYTICS, false, 0.85);
+        AgentResponse ana;
+        AnalyticsDispatchPlanner planner = analyticsDispatchPlanner.getIfAvailable();
+        if (planner != null && planner.appliesTo(analyticsRoute)) {
+            var planned = planner.beforeAnalytics(analyticsReq, analyticsRoute);
+            ana = planned.orElseGet(() -> facade(AgentType.ANALYTICS).handle(analyticsReq));
+        } else {
+            ana = facade(AgentType.ANALYTICS).handle(analyticsReq);
+        }
         reply.append("2) 问数: ").append(ana.getReplyText());
         if (ana.getEvents() != null) {
             events.addAll(ana.getEvents());

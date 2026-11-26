@@ -55,6 +55,10 @@ public class EtlFlow {
     @ApiModelProperty(value = "流程描述")
     private String description;
 
+    @TableField("source_session_key")
+    @ApiModelProperty(value = "问数规划来源会话 Key")
+    private String sourceSessionKey;
+
     @TableField("enabled")
     @ApiModelProperty(value = "是否启用")
     private Boolean enabled;

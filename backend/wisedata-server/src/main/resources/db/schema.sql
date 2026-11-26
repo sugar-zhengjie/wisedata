@@ -116,6 +116,7 @@ CREATE TABLE IF NOT EXISTS etl_flow (
     version             INT DEFAULT 1,
     output_dataset_id   BIGINT,
     description         VARCHAR(1024),
+    source_session_key  VARCHAR(64) COMMENT '问数规划来源会话 Key',
     enabled             TINYINT(1) DEFAULT 1,
     created_at          DATETIME DEFAULT CURRENT_TIMESTAMP,
     updated_at          DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP

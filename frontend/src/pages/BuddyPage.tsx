@@ -35,8 +35,10 @@ export default function BuddyPage() {
   const [loading, setLoading] = useState(false)
   const [streamMode, setStreamMode] = useState(false)
   const [ctx, setCtx] = useState<BuddyContext>({ sessionKey: null })
+  const [awaitingPlannerResume, setAwaitingPlannerResume] = useState(false)
   const threadRef = useRef<HTMLDivElement>(null)
   const streamRef = useRef<EventSource | null>(null)
+  const syncedMsgCountRef = useRef(0)
 
   const scrollToBottom = () => {
     requestAnimationFrame(() => {
@@ -58,6 +60,14 @@ export default function BuddyPage() {
 
   const applyAssistantContext = (res: AgentResponse) => {
     const link = typeof res.uiHints?.link === 'string' ? res.uiHints.link : undefined
+    const awaiting = res.events?.some(
+      (e) =>
+        e.type === 'flow_draft_ready' &&
+        (e.payload as { awaitingResume?: boolean } | undefined)?.awaitingResume === true,
+    )
+    if (awaiting) {
+      setAwaitingPlannerResume(true)
+    }
     setCtx((c) => ({
       ...c,
       lastAgent: res.agentUsed,
@@ -65,6 +75,54 @@ export default function BuddyPage() {
       lastJobs: res.platformJobRefs as PlatformJobRef[] | undefined,
     }))
   }
+
+  const parseEvents = (eventsJson?: string): ConversationEvent[] | undefined => {
+    if (!eventsJson) return undefined
+    try {
+      const parsed = JSON.parse(eventsJson) as ConversationEvent[]
+      return Array.isArray(parsed) ? parsed : undefined
+    } catch {
+      return undefined
+    }
+  }
+
+  useEffect(() => {
+    if (!sessionKey || !awaitingPlannerResume) return
+    const tick = async () => {
+      try {
+        const messages = await conversationApi.listMessages(sessionKey)
+        if (messages.length <= syncedMsgCountRef.current) return
+        const tail = messages.slice(syncedMsgCountRef.current)
+        const newTurns: ChatTurn[] = tail.map((m) => ({
+          id: nextId(),
+          role: m.role === 'user' ? 'user' : 'assistant',
+          content: m.content ?? '',
+          agentUsed: m.agentType,
+          events: parseEvents(m.eventsJson),
+        }))
+        setTurns((prev) => [...prev, ...newTurns])
+        syncedMsgCountRef.current = messages.length
+        const resumed = tail.some((m) => {
+          const evs = parseEvents(m.eventsJson)
+          return evs?.some((e) => e.type === 'analytics_resumed' || e.type === 'analytics_resume_failed')
+        })
+        if (resumed) {
+          setAwaitingPlannerResume(false)
+          scrollToBottom()
+        }
+      } catch {
+        /* ignore poll errors */
+      }
+    }
+    const id = window.setInterval(tick, 8000)
+    void tick()
+    return () => window.clearInterval(id)
+  }, [sessionKey, awaitingPlannerResume])
+
+  useEffect(() => {
+    syncedMsgCountRef.current = 0
+    setAwaitingPlannerResume(false)
+  }, [sessionKey])
 
   const sendSync = async () => {
     if (!sessionKey || !input.trim()) return
@@ -75,6 +133,7 @@ export default function BuddyPage() {
     scrollToBottom()
     try {
       const res = await conversationApi.sendMessage(sessionKey, text)
+      syncedMsgCountRef.current += 2
       const mapped = mapResponse(res)
       setTurns((prev) => [
         ...prev,
@@ -164,6 +223,11 @@ export default function BuddyPage() {
             <div style={{ display: 'block', textAlign: 'center', padding: 16 }}>
               <Spin />
             </div>
+          ) : null}
+          {awaitingPlannerResume ? (
+            <Typography.Text type="secondary" style={{ display: 'block', textAlign: 'center', padding: 8 }}>
+              等待 ETL FULL 完成后将自动续跑问数…
+            </Typography.Text>
           ) : null}
         </div>
 

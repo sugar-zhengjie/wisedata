@@ -26,8 +26,8 @@ psql -U postgres -d wise_data_vector -f postgresql-bootstrap.sql
 1. `backend/wisedata-server/src/main/resources/db/schema-platform-project.sql`
 2. `schema-platform-iam.sql`
 3. `schema-platform-m6-ext.sql`
-4. `schema-platform-ai-ready.sql`
-5. `schema-harness-eval-v2.sql`
+4. `schema-harness-eval-v2.sql`
+5. `schema-platform-ai-ready.sql`（依赖 harness_eval_golden 表）
 6. `schema-platform-model-project.sql`
 6. 其余 `schema-*.sql`、`vector-init.sql` 按需
 

@@ -2,6 +2,39 @@ import { Alert, Button, Card, Table, Typography } from 'antd'
 import { Link } from 'react-router-dom'
 import type { ChartSpec, ConversationEvent, PlatformJobRef } from '../../api/types'
 
+function MiniBarChart({ chart }: { chart: ChartSpec }) {
+  const x = chart.xField?.[0]
+  const y = chart.yField?.[0]
+  if (!x || !y || chart.chartType !== 'bar') return null
+  const rows = chart.data ?? []
+  const nums = rows.map((r) => Number(r[y] ?? 0))
+  const max = Math.max(...nums, 1)
+  return (
+    <div style={{ marginTop: 12, display: 'flex', alignItems: 'flex-end', gap: 6, height: 96, overflowX: 'auto' }}>
+      {rows.slice(0, 16).map((r, i) => {
+        const val = Number(r[y] ?? 0)
+        const h = Math.round((val / max) * 72)
+        return (
+          <div key={i} style={{ textAlign: 'center', minWidth: 40 }}>
+            <div
+              title={String(val)}
+              style={{
+                height: h,
+                background: '#1677ff',
+                borderRadius: 4,
+                marginBottom: 4,
+              }}
+            />
+            <Typography.Text style={{ fontSize: 10 }} ellipsis>
+              {String(r[x] ?? '')}
+            </Typography.Text>
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
 function ChartSpecCard({ chart }: { chart?: ChartSpec }) {
   if (!chart?.data?.length) {
     return <Typography.Text type="secondary">（无图表数据）</Typography.Text>
@@ -16,6 +49,7 @@ function ChartSpecCard({ chart }: { chart?: ChartSpec }) {
       <Typography.Text type="secondary">
         {chart.chartType ?? 'chart'} · 预览 {chart.data.length} 行
       </Typography.Text>
+      <MiniBarChart chart={chart} />
       <Table
         size="small"
         pagination={{ pageSize: 5, hideOnSinglePage: true }}
@@ -61,6 +95,35 @@ export function RenderConversationEvents({
           const chart = (ev.payload?.chart ?? ev.payload) as ChartSpec | undefined
           return <ChartSpecCard key={i} chart={chart} />
         }
+        if (ev.type === 'dataset_profile') {
+          const p = ev.payload ?? {}
+          const cols = Array.isArray(p.columns) ? (p.columns as Record<string, unknown>[]) : []
+          return (
+            <Card key={i} size="small" title="数据画像（样本）" style={{ marginTop: 8 }}>
+              <Typography.Text type="secondary">
+                列数 {String(p.columnCount ?? '-')} · 样本行 {String(p.sampleRows ?? '-')}
+              </Typography.Text>
+              {cols.slice(0, 5).map((c, j) => (
+                <Typography.Paragraph key={j} style={{ marginBottom: 2, marginTop: 4 }} type="secondary">
+                  {String(c.column)}：空值率 {((Number(c.nullRate ?? 0) * 100).toFixed(0))}%
+                  {c.distinctInSample != null ? ` · distinct ${String(c.distinctInSample)}` : ''}
+                </Typography.Paragraph>
+              ))}
+            </Card>
+          )
+        }
+        if (ev.type === 'query_result') {
+          return (
+            <Alert
+              key={i}
+              type="success"
+              showIcon
+              style={{ marginTop: 8 }}
+              message="语义 SQL 已执行"
+              description={`返回 ${String(ev.payload?.rowCount ?? '-')} 行（只读）`}
+            />
+          )
+        }
         if (ev.type === 'job_started') {
           return <JobStartedCard key={i} jobs={jobRefs} />
         }
@@ -74,6 +137,33 @@ export function RenderConversationEvents({
               message="需要治理关注"
               description={<Link to="/governance/approvals">打开审批队列</Link>}
             />
+          )
+        }
+        if (ev.type === 'data_not_ready_plan') {
+          const p = (ev.payload?.plan ?? ev.payload) as Record<string, unknown>
+          const next = Array.isArray(ev.payload?.nextSteps) ? (ev.payload.nextSteps as string[]) : []
+          return (
+            <Card key={i} size="small" title="问数前规划" style={{ marginTop: 8 }}>
+              <Typography.Paragraph style={{ marginBottom: 4 }}>
+                {typeof ev.payload?.message === 'string'
+                  ? ev.payload.message
+                  : '数据分层不足，需先清洗/入仓后再回答。'}
+              </Typography.Paragraph>
+              <Typography.Text>
+                动作：{String(p.action ?? '-')} · 起点：{String(p.startLayer ?? '-')} · 置信度：
+                {String(p.confidence ?? '-')}
+              </Typography.Text>
+              {Array.isArray(p.missingLayers) && p.missingLayers.length ? (
+                <Typography.Paragraph type="secondary" style={{ marginBottom: 0, marginTop: 4 }}>
+                  待补层：{(p.missingLayers as string[]).join(', ')}
+                </Typography.Paragraph>
+              ) : null}
+              {next.length ? (
+                <Typography.Paragraph type="secondary" style={{ marginBottom: 0, marginTop: 4 }}>
+                  建议步骤：{next.join(' → ')}
+                </Typography.Paragraph>
+              ) : null}
+            </Card>
           )
         }
         if (ev.type === 'warehouse_plan') {
@@ -92,10 +182,44 @@ export function RenderConversationEvents({
             </Card>
           )
         }
+        if (ev.type === 'analytics_resumed') {
+          return (
+            <Alert
+              key={i}
+              type="success"
+              showIcon
+              style={{ marginTop: 8 }}
+              message="ETL 完成，已自动续跑问数"
+              description={
+                typeof ev.payload?.originalQuestion === 'string'
+                  ? `原问题：${ev.payload.originalQuestion}`
+                  : '分层数据已就绪，以下是最新分析结果。'
+              }
+            />
+          )
+        }
+        if (ev.type === 'analytics_resume_failed') {
+          return (
+            <Alert
+              key={i}
+              type="error"
+              showIcon
+              style={{ marginTop: 8 }}
+              message="ETL 未完成，未续跑问数"
+              description={typeof ev.payload?.error === 'string' ? ev.payload.error : '请检查流程运行记录后重试。'}
+            />
+          )
+        }
         if (ev.type === 'flow_draft_ready') {
           const flowId = ev.payload?.flowId
+          const awaiting = ev.payload?.awaitingResume === true
           return (
             <Card key={i} size="small" title="ETL 草案已生成" style={{ marginTop: 8 }}>
+              {awaiting ? (
+                <Typography.Paragraph type="secondary" style={{ marginBottom: 8 }}>
+                  审批并 FULL 运行后，本对话将自动出现续跑结果（请保持此会话打开）。
+                </Typography.Paragraph>
+              ) : null}
               <Button type="link" size="small" style={{ padding: 0 }}>
                 <Link to={flowId != null ? `/etl/flows/${flowId}` : '/etl/flows'}>
                   打开流程 #{String(flowId ?? '')}

@@ -50,6 +50,7 @@ public class HarnessDispatchPipeline {
     private final ApiKeyScopeHolder apiKeyScopeHolder;
     private final TripleFactorGateService tripleFactorGateService;
     private final ObjectProvider<WarehouseAskBridge> warehouseAskBridge;
+    private final ObjectProvider<AnalyticsDispatchPlanner> analyticsDispatchPlanner;
 
     public AgentResponse dispatch(AgentRequest request) {
         long t0 = System.currentTimeMillis();
@@ -108,19 +109,18 @@ public class HarnessDispatchPipeline {
                 }
             }
             if (routed.isMixed()) {
-                response = mixedPlanExecutor.execute(request, slots);
+                response = mixedPlanExecutor.execute(request, slots, routed);
             } else {
-                AgentFacade facade = facadeMap().get(routed.getAgentType());
-                if (facade == null) {
-                    response = AgentResponse.builder()
-                            .replyText("No agent available for " + routed.getAgentType())
-                            .agentUsed(AgentType.ORCHESTRATOR)
-                            .build();
-                } else {
-                    response = facade.handle(request);
-                    if (response.getAgentUsed() == null) {
-                        response.setAgentUsed(routed.getAgentType());
+                AnalyticsDispatchPlanner planner = analyticsDispatchPlanner.getIfAvailable();
+                if (planner != null && planner.appliesTo(routed)) {
+                    var planned = planner.beforeAnalytics(request, routed);
+                    if (planned.isPresent()) {
+                        response = planned.get();
+                    } else {
+                        response = dispatchSingleAgent(request, routed);
                     }
+                } else {
+                    response = dispatchSingleAgent(request, routed);
                 }
             }
             if (response.getReplyText() != null) {
@@ -135,6 +135,21 @@ public class HarnessDispatchPipeline {
             evalRecorder.completeRun(runId, null, System.currentTimeMillis() - t0, "PASS", false, e.getMessage());
             throw e;
         }
+    }
+
+    private AgentResponse dispatchSingleAgent(AgentRequest request, RoutedIntent routed) {
+        AgentFacade facade = facadeMap().get(routed.getAgentType());
+        if (facade == null) {
+            return AgentResponse.builder()
+                    .replyText("No agent available for " + routed.getAgentType())
+                    .agentUsed(AgentType.ORCHESTRATOR)
+                    .build();
+        }
+        AgentResponse response = facade.handle(request);
+        if (response.getAgentUsed() == null) {
+            response.setAgentUsed(routed.getAgentType());
+        }
+        return response;
     }
 
     private AgentResponse blockedResponse(String msg) {
@@ -158,7 +173,11 @@ public class HarnessDispatchPipeline {
     }
 
     public void persistTurn(AgentRequest request, AgentResponse response, com.fasterxml.jackson.databind.ObjectMapper mapper) {
-        sessionService.appendMessage(request.getSessionId(), "user", request.getUserMessage(), null, null);
+        boolean plannerResume = request.getConstraints() != null
+                && Boolean.TRUE.equals(request.getConstraints().get("plannerResume"));
+        if (!plannerResume) {
+            sessionService.appendMessage(request.getSessionId(), "user", request.getUserMessage(), null, null);
+        }
         try {
             String eventsJson = response.getEvents() != null ? mapper.writeValueAsString(response.getEvents()) : null;
             sessionService.appendMessage(request.getSessionId(), "assistant", response.getReplyText(),

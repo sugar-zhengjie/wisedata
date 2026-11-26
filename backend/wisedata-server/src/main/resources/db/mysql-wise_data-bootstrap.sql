@@ -8,7 +8,8 @@
 -- 数仓库请另执行：mysql-wise_data_dw-bootstrap.sql
 -- 向量库请另执行：postgresql-bootstrap.sql
 --
--- 若 ALTER 报「列已存在」，可忽略该条后单独补跑；全新库应一次通过。
+-- 若 ALTER 报「列已存在」，可忽略该条后单独补跑。
+-- 重头安装请先：DROP DATABASE wise_data; 再执行本脚本（勿在未删库时重复 SOURCE 全量）。
 -- =============================================================================
 
 CREATE DATABASE IF NOT EXISTS wise_data DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
@@ -39,14 +40,15 @@ SOURCE schema-platform-m6-ext.sql;
 -- 8. 语义发现 v3
 SOURCE schema-semantics-v3.sql;
 
--- 9. AI Ready
-SOURCE schema-platform-ai-ready.sql;
-
--- 10. Harness 评测 v2
+-- 9. Harness 评测 v2（须先于 ai-ready：ai-ready 会向 harness_eval_golden 插入数据）
 SOURCE schema-harness-eval-v2.sql;
+
+-- 10. AI Ready
+SOURCE schema-platform-ai-ready.sql;
 
 -- 11. 项目级模型配置
 SOURCE schema-platform-model-project.sql;
 
--- 12. 可选列别名（全新库建议执行）
+-- 12. 列别名（schema.sql 已含则跳过；仅补旧库）
 SOURCE schema-migration-column-alias.sql;
+SOURCE schema-migration-etl-flow-session.sql;

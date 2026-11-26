@@ -21,9 +21,40 @@ Harness 是 **工程 / 问数 / 治理** 三条业务线共享的控制面，支
 3. **上下文** 合并 slots + 对话窗口/摘要 + 长期记忆
 4. **意图路由** + **意图校验**
 5. **知识注入** `knowledgePack`
+5b. **建仓桥**（显式关键词：`WarehouseAskBridge`）或 **问数前规划器**（`AnalyticsDispatchPlanner`，见下）
 6. Agent Facade 执行
 7. **输出护栏**（凭据样式打码）
 8. **记忆回写** + **Eval 记录** + **`harness_token_usage` 落库**
+
+## 问数前规划器（Analytics → 就绪 → ETL → 再问数）
+
+面向普通问数（`IntentRouter` → `ANALYTICS`），在调用 `AnalyticsAgentFacade` 之前由 server 模块的 `AnalyticsDispatchPlannerImpl` 评估分层就绪度（`WarehouseReuseService` / `AnalyticsReadinessService`）：
+
+| 就绪结果 | 行为 |
+|----------|------|
+| **REUSE** | 写入会话槽 `activeDatasetId`，继续问数 Facade |
+| **CLARIFY** | 返回澄清 + 事件 `data_not_ready_plan` / `clarification_required` |
+| **PARTIAL / FULL** | 事件 `warehouse_plan` + `data_not_ready_plan`，置信度达标时自动生成 ETL 草案（`flow_draft_ready`） |
+
+显式「建仓/分层」类问句仍走 `WarehouseAskBridge`，与规划器共用 `WarehousePlanOrchestrator`。
+
+配置：
+
+- `wisedata.ask.planner-enabled-for-analytics`（默认 `true`）
+- `wisedata.ask.auto-resume-after-etl`（默认 `true`）：流程 `FULL` 成功且 `etl_flow.source_session_key` 匹配时，由 `PlannerResumeService` 触发 `dispatchPlannerResume`，并发出 `analytics_resumed` 事件。
+
+## 问数分析 Toolkit（SQL / 画像 / 透视）
+
+| Tool / API | 说明 |
+|------------|------|
+| `analytics.semanticSql` | Unity 语义翻译 + 只读执行（Harness ToolGateway） |
+| `analytics.describeDataset` | 样本列画像（空值、distinct、min/max） |
+| `analytics.pivotDataset` | 样本透视汇总 |
+| `POST /api/analytics/semantic-sql` | 同上（REST 调试） |
+| `GET /api/analytics/datasets/{id}/describe` | 画像 |
+| `GET /api/analytics/datasets/{id}/pivot` | 透视 |
+
+SOP：`sop.analytics.sql-toolkit`、`sop.analytics.profile`、`sop.analytics.pivot`（`schema-harness-capabilities.sql`）。
 
 ## Tool 调用
 

@@ -39,4 +39,10 @@ CREATE TABLE IF NOT EXISTS harness_eval_golden_run (
 INSERT INTO harness_eval_golden (case_code, agent_type, user_prompt, expected_reply, min_similarity) VALUES
 ('analytics.trend', 'ANALYTICS', '销售趋势', '预览', 0.5),
 ('etl.flow', 'ETL', 'etl 流程', 'ETL', 0.5),
-('governance.pending', 'GOVERNANCE', '治理审批', '审批', 0.5);
+('governance.pending', 'GOVERNANCE', '治理审批', '审批', 0.5)
+ON DUPLICATE KEY UPDATE
+    agent_type = VALUES(agent_type),
+    user_prompt = VALUES(user_prompt),
+    expected_reply = VALUES(expected_reply),
+    min_similarity = VALUES(min_similarity),
+    enabled = 1;

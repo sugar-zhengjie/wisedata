@@ -18,8 +18,8 @@
 1. `schema-platform-project.sql`
 2. `schema-platform-iam.sql`
 3. `schema-platform-m6-ext.sql`
-4. `schema-platform-ai-ready.sql`
-5. `schema-harness-eval-v2.sql`
+4. `schema-harness-eval-v2.sql`
+5. `schema-platform-ai-ready.sql`
 
 ## 配置建议
 

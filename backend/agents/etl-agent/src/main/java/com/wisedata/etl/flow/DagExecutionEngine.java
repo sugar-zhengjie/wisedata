@@ -1,6 +1,7 @@
 package com.wisedata.etl.flow;
 
 import com.wisedata.common.enums.EtlNodeType;
+import com.wisedata.common.event.EtlFlowRunCompletedEvent;
 import com.wisedata.common.enums.JobRunStatus;
 import com.wisedata.common.enums.RunMode;
 import com.wisedata.common.exception.BizException;
@@ -24,6 +25,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
@@ -53,6 +55,7 @@ public class DagExecutionEngine {
     private final JobCancellationRegistry cancellationRegistry;
     private final LayerDatasetRegistrar layerDatasetRegistrar;
     private final DataQualityService dataQualityService;
+    private final ApplicationEventPublisher eventPublisher;
 
     /**
      * 按拓扑顺序执行 DAG 流程，逐节点运行 Agent 并持久化输出。
@@ -82,6 +85,7 @@ public class DagExecutionEngine {
                 .collect(Collectors.toMap(EtlFlowNode::getNodeKey, n -> n, (a, b) -> a));
         Map<String, String> nodeOutputTables = new HashMap<>();
         boolean failed = false;
+        List<EtlFlowNode> orderedForEvent = ordered;
 
         try {
             for (EtlFlowNode node : ordered) {
@@ -195,8 +199,33 @@ public class DagExecutionEngine {
             jobRunMapper.updateById(job);
             tempStore.clearRun(job.getId());
             cancellationRegistry.clear(job.getId());
+            publishRunCompletedIfNeeded(flowId, flow, mode, job, orderedForEvent);
         }
         return job;
+    }
+
+    private void publishRunCompletedIfNeeded(Long flowId, EtlFlow flow, RunMode mode, EtlJobRun job,
+                                             List<EtlFlowNode> ordered) {
+        if (mode != RunMode.FULL || flow.getSourceSessionKey() == null || flow.getSourceSessionKey().isBlank()) {
+            return;
+        }
+        boolean ok = JobRunStatus.SUCCESS.name().equals(job.getStatus());
+        Long outputDatasetId = resolveOutputDatasetId(ordered, flow);
+        eventPublisher.publishEvent(new EtlFlowRunCompletedEvent(
+                this, job.getId(), flowId, flow.getSourceSessionKey(),
+                outputDatasetId, mode, ok, job.getErrorMsg()));
+    }
+
+    private Long resolveOutputDatasetId(List<EtlFlowNode> ordered, EtlFlow flow) {
+        if (ordered != null) {
+            for (int i = ordered.size() - 1; i >= 0; i--) {
+                EtlFlowNode node = ordered.get(i);
+                if (node.getOutputDatasetId() != null) {
+                    return node.getOutputDatasetId();
+                }
+            }
+        }
+        return flow.getOutputDatasetId();
     }
 
     /**

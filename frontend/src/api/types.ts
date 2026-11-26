@@ -336,6 +336,15 @@ export interface ConversationSession {
   triggerBy?: string
 }
 
+export interface ConversationMessage {
+  id?: number
+  role?: string
+  content?: string
+  agentType?: string
+  eventsJson?: string
+  createdAt?: string
+}
+
 export interface ConversationEvent {
   type: string
   payload?: Record<string, unknown>

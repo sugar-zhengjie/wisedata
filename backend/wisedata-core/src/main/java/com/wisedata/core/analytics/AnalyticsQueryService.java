@@ -27,19 +27,58 @@ public class AnalyticsQueryService {
     }
 
     public ChartSpec buildChartFromQuery(QueryResult result, String title) {
-        List<Map<String, Object>> rows = result.getRows();
+        List<Map<String, Object>> rows = result.getRows() != null ? result.getRows() : List.of();
         List<String> columns = result.getColumns() != null
                 ? result.getColumns().stream().map(c -> c.getName()).toList()
                 : List.of();
         String x = columns.isEmpty() ? "x" : columns.getFirst();
         String y = columns.size() > 1 ? columns.get(1) : x;
+        for (String col : columns) {
+            if (!col.equals(x) && columnLooksNumeric(rows, col)) {
+                y = col;
+                break;
+            }
+        }
+        String chartType = inferChartType(rows, x, y);
         return ChartSpec.builder()
-                .chartType("line")
+                .chartType(chartType)
                 .title(title != null ? title : "查询结果")
                 .xField(List.of(x))
                 .yField(List.of(y))
                 .data(rows)
                 .build();
+    }
+
+    private boolean columnLooksNumeric(List<Map<String, Object>> rows, String col) {
+        for (Map<String, Object> row : rows) {
+            Object v = row.get(col);
+            if (v instanceof Number) {
+                return true;
+            }
+            if (v instanceof String s && !s.isBlank()) {
+                try {
+                    Double.parseDouble(s.trim());
+                    return true;
+                } catch (NumberFormatException ignored) {
+                    return false;
+                }
+            }
+        }
+        return false;
+    }
+
+    private String inferChartType(List<Map<String, Object>> rows, String xField, String yField) {
+        if (rows.isEmpty()) {
+            return "table";
+        }
+        long distinctX = rows.stream().map(r -> String.valueOf(r.get(xField))).distinct().count();
+        if (distinctX <= 12 && columnLooksNumeric(rows, yField)) {
+            return "bar";
+        }
+        if (xField.toLowerCase().contains("date") || xField.toLowerCase().contains("day")) {
+            return "line";
+        }
+        return distinctX > 20 ? "table" : "line";
     }
 
     public List<?> searchPublishedMetrics(String q) {
