@@ -24,17 +24,16 @@
 -- 1. 扩展（Spring AI PgVectorStore.initializeSchema 同样会创建）
 CREATE EXTENSION IF NOT EXISTS vector;
 CREATE EXTENSION IF NOT EXISTS hstore;
-CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 
 -- 2. Schema（默认 public，与 Spring AI 一致）
 CREATE SCHEMA IF NOT EXISTS public;
 
 -- 3. 向量主表（表名 agent_vector_store = AiModelRegistry.DEFAULT_VECTOR_TABLE）
---    结构对齐 Spring AI 1.1.2 PgVectorStore.afterPropertiesSet()
+--    结构对齐 Spring AI 1.1.2 PgVectorStore（metadata 使用 jsonb；id 用 PG 内置 gen_random_uuid）
 CREATE TABLE IF NOT EXISTS public.agent_vector_store (
-    id          uuid PRIMARY KEY DEFAULT uuid_generate_v4(),
+    id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     content     text,
-    metadata    json,
+    metadata    jsonb,
     embedding   vector(1536)
 );
 
@@ -95,7 +94,7 @@ CREATE INDEX IF NOT EXISTS agent_vector_store_index
 -- =============================================================================
 
 -- 7. 验证
--- SELECT extname, extversion FROM pg_extension WHERE extname IN ('vector', 'hstore', 'uuid-ossp');
+-- SELECT extname, extversion FROM pg_extension WHERE extname IN ('vector', 'hstore');
 -- \d public.agent_vector_store
 -- SELECT vectorType, COUNT(*) FROM (
 --   SELECT metadata->>'vectorType' AS vectorType FROM public.agent_vector_store

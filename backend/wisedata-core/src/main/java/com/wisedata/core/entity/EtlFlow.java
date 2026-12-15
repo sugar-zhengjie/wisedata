@@ -59,6 +59,10 @@ public class EtlFlow {
     @ApiModelProperty(value = "问数规划来源会话 Key")
     private String sourceSessionKey;
 
+    @TableField("chat_session_key")
+    @ApiModelProperty(value = "ETL 流程 AI 对话会话 Key")
+    private String chatSessionKey;
+
     @TableField("enabled")
     @ApiModelProperty(value = "是否启用")
     private Boolean enabled;

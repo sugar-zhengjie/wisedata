@@ -106,6 +106,22 @@ public class AiModelRegistry {
                 .orderByDesc(AiModelConfig::getId));
     }
 
+    /**
+     * 将库存密文解成明文写入 {@code apiKey}，供配置接口回显。
+     *
+     * @param model 模型配置，可为 null
+     * @return 同一对象
+     */
+    public AiModelConfig revealApiKey(AiModelConfig model) {
+        if (model == null) {
+            return null;
+        }
+        if (StringUtils.hasText(model.getApiKeyCipher())) {
+            model.setApiKey(credentialEncryptor.decrypt(model.getApiKeyCipher()));
+        }
+        return model;
+    }
+
 
 
     /**

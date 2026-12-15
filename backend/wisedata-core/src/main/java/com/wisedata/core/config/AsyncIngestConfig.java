@@ -21,4 +21,26 @@ public class AsyncIngestConfig {
         executor.initialize();
         return executor;
     }
+
+    @Bean(name = "datasetSyncExecutor")
+    public Executor datasetSyncExecutor() {
+        ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
+        executor.setCorePoolSize(2);
+        executor.setMaxPoolSize(4);
+        executor.setQueueCapacity(100);
+        executor.setThreadNamePrefix("dataset-sync-");
+        executor.initialize();
+        return executor;
+    }
+
+    @Bean(name = "knowledgeDocExecutor")
+    public Executor knowledgeDocExecutor() {
+        ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
+        executor.setCorePoolSize(2);
+        executor.setMaxPoolSize(4);
+        executor.setQueueCapacity(50);
+        executor.setThreadNamePrefix("knowledge-doc-");
+        executor.initialize();
+        return executor;
+    }
 }

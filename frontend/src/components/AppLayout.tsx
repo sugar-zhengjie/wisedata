@@ -50,7 +50,7 @@ const menuItems: MenuProps['items'] = [
     type: 'group',
     label: '编排与知识',
     children: [
-      { key: '/etl/flows', icon: <NodeIndexOutlined />, label: <Link to="/etl/flows">ETL 流程</Link> },
+      { key: '/etl/flows', icon: <NodeIndexOutlined />, label: <Link to="/etl/flows">数据清洗 ETL</Link> },
       { key: '/etl/jobs', icon: <DeploymentUnitOutlined />, label: <Link to="/etl/jobs">ETL 作业</Link> },
       { key: '/knowledge/terms', icon: <ReadOutlined />, label: <Link to="/knowledge/terms">业务术语</Link> },
       { key: '/knowledge/docs', icon: <FileTextOutlined />, label: <Link to="/knowledge/docs">知识文档</Link> },
@@ -136,11 +136,29 @@ export default function AppLayout() {
 
   return (
     <Layout style={{ minHeight: '100vh' }}>
-      <Sider breakpoint="lg" collapsedWidth={64} theme="light" width={232}>
-        <div style={{ padding: '16px 20px', fontWeight: 700, fontSize: 16, color: token.colorPrimary }}>
-          <ApiOutlined /> {BRAND.siderTitle}
+      <Sider
+        breakpoint="lg"
+        collapsedWidth={64}
+        theme="light"
+        width={232}
+        style={{ height: '100vh', overflow: 'hidden' }}
+      >
+        <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
+          <div
+            style={{
+              flexShrink: 0,
+              padding: '16px 20px',
+              fontWeight: 700,
+              fontSize: 16,
+              color: token.colorPrimary,
+            }}
+          >
+            <ApiOutlined /> {BRAND.siderTitle}
+          </div>
+          <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', overflowX: 'hidden' }}>
+            <Menu mode="inline" selectedKeys={[selected || '/']} items={menuWithAdmin} />
+          </div>
         </div>
-        <Menu mode="inline" selectedKeys={[selected || '/']} items={menuWithAdmin} />
       </Sider>
       <Layout>
         <Header

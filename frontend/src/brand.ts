@@ -7,7 +7,7 @@ export const BRAND = {
   shortAssistant: '慧数助手',
   /** 对话工作台路由（对外不使用 buddy 等内部代号） */
   workbenchPath: '/workbench',
-  menuWorkbench: '慧数助手',
+  menuWorkbench: '问数 Workflow',
   chatHeader: '慧数 · AI 对话工作台',
   platformHeader: '慧数 AI 数据平台',
   siderTitle: '慧数',

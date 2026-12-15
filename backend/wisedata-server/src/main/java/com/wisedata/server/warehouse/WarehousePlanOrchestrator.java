@@ -72,8 +72,12 @@ public class WarehousePlanOrchestrator {
         }
         if ("REUSE".equals(plan.getAction()) && plan.getStartDatasetId() != null) {
             analyticsQueryService.previewDataset(plan.getStartDatasetId(), 50);
+            String reuseHint = plan.getReuseDatasetByLayer() != null && !plan.getReuseDatasetByLayer().isEmpty()
+                    ? "（已覆盖分层：" + plan.getReuseDatasetByLayer() + "）"
+                    : "";
             return AgentResponse.builder()
-                    .replyText("复用已有 " + plan.getStartLayer() + " 数据集 #" + plan.getStartDatasetId() + "，已预览最多 50 行。")
+                    .replyText("无需新建 ETL：复用已有 " + plan.getStartLayer() + " 数据集 #"
+                            + plan.getStartDatasetId() + reuseHint + "，已预览最多 50 行。")
                     .agentUsed(AgentType.ANALYTICS)
                     .events(events)
                     .uiHints(Map.of("datasetId", plan.getStartDatasetId()))
@@ -110,10 +114,11 @@ public class WarehousePlanOrchestrator {
                     .payload(Map.of("flowId", flow.getId(), "status", flow.getStatus(),
                             "awaitingResume", fromAnalyticsPlanner && askReadyProperties.isAutoResumeAfterEtl()))
                     .build());
+            String layerNote = buildLayerNote(plan);
             String reply = fromAnalyticsPlanner
-                    ? "当前数据分层不足以直接回答该问题（" + plan.getAction() + "）。已生成 ETL 草案 #"
+                    ? "目标分层 " + layerNote + "（" + plan.getAction() + "）。已生成 ETL 草案 #"
                     + flow.getId() + "，请审改并提交审批；FULL 运行成功后将在此会话自动续跑原问题。"
-                    : "已生成 ETL 草案 #" + flow.getId() + "，请在流程页审改并提交审批后 FULL 运行。";
+                    : "已生成 ETL 草案 #" + flow.getId() + "（" + layerNote + "），请在流程页审改并提交审批后 FULL 运行。";
             return AgentResponse.builder()
                     .replyText(reply)
                     .agentUsed(AgentType.ETL)
@@ -145,11 +150,28 @@ public class WarehousePlanOrchestrator {
                 .build();
     }
 
+    private static String buildLayerNote(WarehouseBuildPlan plan) {
+        StringBuilder sb = new StringBuilder();
+        if (plan.getTargetLayers() != null) {
+            sb.append("链路").append(plan.getTargetLayers());
+        }
+        if (plan.getReuseDatasetByLayer() != null && !plan.getReuseDatasetByLayer().isEmpty()) {
+            sb.append("，复用").append(plan.getReuseDatasetByLayer());
+        }
+        if (plan.getBuildLayers() != null && !plan.getBuildLayers().isEmpty()) {
+            sb.append("，需建仓").append(plan.getBuildLayers());
+        }
+        return !sb.isEmpty() ? sb.toString() : String.valueOf(plan.getMissingLayers());
+    }
+
     private Map<String, Object> planPayload(WarehouseBuildPlan plan) {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("action", plan.getAction());
         m.put("startDatasetId", plan.getStartDatasetId());
         m.put("startLayer", plan.getStartLayer());
+        m.put("targetLayers", plan.getTargetLayers());
+        m.put("buildLayers", plan.getBuildLayers());
+        m.put("reuseDatasetByLayer", plan.getReuseDatasetByLayer());
         m.put("confidence", plan.getConfidence());
         m.put("missingLayers", plan.getMissingLayers());
         m.put("skipLayers", plan.getSkipLayers());

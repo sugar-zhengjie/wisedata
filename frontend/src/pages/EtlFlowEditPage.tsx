@@ -1,6 +1,6 @@
 import { Button, Card, Form, Input, Select, Space, Table, message } from 'antd'
 import { useEffect, useState } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import { datasetApi, etlApi } from '../api'
 import type {
   DsDataset,
@@ -10,6 +10,8 @@ import type {
   FlowSaveRequest,
 } from '../api/types'
 import { useAsyncAction } from '../hooks/useAsyncAction'
+import { etlNodeMeta, etlNodeSelectOptions } from '../components/etl/etlNodeMeta'
+import type { EtlNodeTypeCode } from '../components/etl/etlNodeMeta'
 
 export default function EtlFlowEditPage() {
   const { id } = useParams()
@@ -57,7 +59,16 @@ export default function EtlFlowEditPage() {
 
   const addNode = () => {
     const key = `node_${nodes.length + 1}`
-    setNodes([...nodes, { nodeKey: key, nodeName: key, nodeType: 'CLEAN', positionX: 100, positionY: 100 * (nodes.length + 1) }])
+    setNodes([
+      ...nodes,
+      {
+        nodeKey: key,
+        nodeName: etlNodeMeta('FILTER_ROWS').defaultNodeName,
+        nodeType: 'FILTER_ROWS',
+        positionX: 100,
+        positionY: 100 * (nodes.length + 1),
+      },
+    ])
   }
 
   const addEdge = () => {
@@ -69,16 +80,16 @@ export default function EtlFlowEditPage() {
     const payload: FlowSaveRequest = { ...base, nodes, edges }
     const saved = await etlApi.saveFlow(payload)
     message.success('保存成功')
-    if (isNew) navigate(`/etl/flows/${saved.id}`, { replace: true })
+    navigate(`/etl/flows/${saved.id}`, { replace: true })
   })
 
   return (
     <div>
       <Space style={{ marginBottom: 16 }}>
-        <h2 style={{ margin: 0 }}>{isNew ? '新建 ETL 流程' : `编辑流程 #${id}`}</h2>
+        <h2 style={{ margin: 0 }}>{`表格编辑 · 流程 #${id}`}</h2>
         <Button type="primary" loading={isLoading('save')} disabled={pageLoading} onClick={onSave}>保存</Button>
         {!isNew && id ? (
-          <Button onClick={() => navigate(`/etl/flows/${id}/graph`)}>画布视图</Button>
+          <Link to={`/etl/flows/${id}`}><Button type="primary">画布视图</Button></Link>
         ) : null}
         <Button onClick={() => navigate('/etl/flows')} disabled={isLoading('save')}>返回</Button>
       </Space>
@@ -108,9 +119,9 @@ export default function EtlFlowEditPage() {
           columns={[
             { title: 'Key', width: 120, render: (_, __, i) => <Input value={nodes[i].nodeKey} onChange={(e) => { const n = [...nodes]; n[i] = { ...n[i], nodeKey: e.target.value }; setNodes(n) }} /> },
             { title: '名称', width: 120, render: (_, __, i) => <Input value={nodes[i].nodeName} onChange={(e) => { const n = [...nodes]; n[i] = { ...n[i], nodeName: e.target.value }; setNodes(n) }} /> },
-            { title: '类型', width: 120, render: (_, __, i) => (
-              <Select style={{ width: '100%' }} value={nodes[i].nodeType} onChange={(v) => { const n = [...nodes]; n[i] = { ...n[i], nodeType: v }; setNodes(n) }}
-                options={['CLEAN', 'NORMALIZE', 'PASS'].map((v) => ({ value: v, label: v }))} />
+            { title: '节点类型', width: 140, render: (_, __, i) => (
+              <Select style={{ width: '100%' }} value={nodes[i].nodeType} onChange={(v: EtlNodeTypeCode) => { const n = [...nodes]; n[i] = { ...n[i], nodeType: v }; setNodes(n) }}
+                options={etlNodeSelectOptions()} />
             )},
             { title: '输出层', width: 90, render: (_, __, i) => (
               <Select allowClear style={{ width: '100%' }} value={nodes[i].targetLayer}

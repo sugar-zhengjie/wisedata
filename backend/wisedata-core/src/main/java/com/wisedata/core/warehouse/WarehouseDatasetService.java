@@ -85,4 +85,23 @@ public class WarehouseDatasetService {
         SqlIdentifierValidator.validateTableName(targetTable);
         return warehouse().importTableFromSource(source, sourceTable, targetTable, warehouseConnectorProvider.getBatchSize());
     }
+
+    /**
+     * 建表并从源库写入最多 sampleRows 行，用于注册 ODS 试同步。
+     */
+    public long copySampleFromSource(DataSourceConnector source, String sourceTable, String targetTable, int sampleRows) {
+        SqlIdentifierValidator.validateTableName(sourceTable);
+        SqlIdentifierValidator.validateTableName(targetTable);
+        return warehouse().importSampleFromSource(source, sourceTable, targetTable, sampleRows);
+    }
+
+    /**
+     * 删除数仓中的物理表（若存在）。
+     *
+     * @param tableName 物理表名
+     */
+    public void dropTableIfExists(String tableName) {
+        SqlIdentifierValidator.validateTableName(tableName);
+        warehouse().dropTableIfExists(tableName);
+    }
 }

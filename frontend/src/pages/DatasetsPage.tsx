@@ -1,20 +1,24 @@
 import {
+  Alert,
   Button,
   Drawer,
   Form,
   Input,
   Modal,
+  Popconfirm,
   Select,
   Space,
   Table,
   Tabs,
   Tag,
+  Typography,
   Upload,
+  Collapse,
   message,
 } from 'antd'
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import QueryPreviewTable from '../components/QueryPreviewTable'
-import { datasetApi, datasourceApi, knowledgeApi } from '../api'
+import { datasetApi, datasourceApi } from '../api'
 import type {
   DatasetColumnRequest,
   DatasetRequest,
@@ -26,6 +30,7 @@ import type {
 } from '../api/types'
 import { useAsyncAction } from '../hooks/useAsyncAction'
 import { useCapabilities } from '../hooks/useCapabilities'
+import { getProjectCode } from '../api/client'
 
 const DATASET_LAYER_OPTIONS = [
   { value: 'ODS', label: 'ODS - 操作数据层' },
@@ -36,6 +41,23 @@ const DATASET_LAYER_OPTIONS = [
 ]
 
 const LAYER_TAB_ALL = '__ALL__'
+
+function canSyncFromSource(record: DsDataset): boolean {
+  return Boolean(record.datasourceId && record.sourceRef?.trim())
+}
+
+/** 与后端 WarehouseTableNaming.tableNameForContext 一致（预览用） */
+function suggestWarehouseStorageRef(layer: string | undefined, code: string | undefined): string {
+  const project = getProjectCode()
+    .trim()
+    .toLowerCase()
+    .replace(/-/g, '_')
+    .replace(/\s+/g, '_')
+  const l = (layer ?? 'ODS').trim().toLowerCase().replace(/-/g, '_')
+  const c = (code ?? '').trim().toLowerCase().replace(/-/g, '_').replace(/\s+/g, '_')
+  if (!c || !project || !/^[a-z]/.test(c) || !/^[a-z]/.test(project)) return ''
+  return `${project}_${l}_${c}`.slice(0, 64)
+}
 
 function suggestCodeFromFilename(filename: string): string {
   const base = filename.replace(/\.[^.]+$/, '').trim()
@@ -73,11 +95,25 @@ export default function DatasetsPage() {
   const [schemaOpen, setSchemaOpen] = useState(false)
   const [schemaDatasetId, setSchemaDatasetId] = useState<number>()
   const [schemaCols, setSchemaCols] = useState<DatasetColumnRequest[]>([])
+  const [sourceTables, setSourceTables] = useState<string[]>([])
+  const [odsSourceTables, setOdsSourceTables] = useState<string[]>([])
   const { withLoading, isLoading } = useAsyncAction()
   const { can } = useCapabilities()
 
+  const editCode = Form.useWatch('code', form)
+  const editLayer = Form.useWatch('layer', form)
+  const editDatasetId = Form.useWatch('id', form)
+  const editDatasourceId = Form.useWatch('datasourceId', form)
+
+  const autoStorageRef = useMemo(
+    () => suggestWarehouseStorageRef(editLayer, editCode),
+    [editLayer, editCode],
+  )
+
+  const layerKey = (layer?: string) => (layer ?? 'ODS').trim().toUpperCase()
+
   const filteredList =
-    layerTab === LAYER_TAB_ALL ? list : list.filter((d) => (d.layer ?? 'ODS') === layerTab)
+    layerTab === LAYER_TAB_ALL ? list : list.filter((d) => layerKey(d.layer) === layerTab)
 
   const load = async () => {
     setLoading(true)
@@ -94,6 +130,38 @@ export default function DatasetsPage() {
     load()
   }, [])
 
+  const loadSourceTables = (datasourceId: number | undefined, target: 'edit' | 'ods') => {
+    if (!datasourceId) {
+      if (target === 'edit') setSourceTables([])
+      else setOdsSourceTables([])
+      return
+    }
+    withLoading(target === 'edit' ? 'load-source-tables' : 'load-ods-tables', async () => {
+      const tables = await datasourceApi.tables(datasourceId)
+      if (target === 'edit') setSourceTables(tables)
+      else setOdsSourceTables(tables)
+    })
+  }
+
+  useEffect(() => {
+    if (editOpen && editDatasourceId) {
+      loadSourceTables(editDatasourceId, 'edit')
+    }
+    if (!editOpen) {
+      setSourceTables([])
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editOpen, editDatasourceId])
+
+  useEffect(() => {
+    if (!editOpen || editDatasetId) {
+      return
+    }
+    if (autoStorageRef) {
+      form.setFieldsValue({ storageRef: autoStorageRef, storageType: 'WAREHOUSE_TABLE' })
+    }
+  }, [editOpen, editDatasetId, autoStorageRef, form])
+
   const openEdit = (record?: DsDataset) => withLoading(record?.id ? `edit-${record.id}` : 'edit-new', async () => {
     if (record?.id) {
       const cols = await datasetApi.columns(record.id)
@@ -108,15 +176,27 @@ export default function DatasetsPage() {
       })))
     } else {
       form.resetFields()
-      form.setFieldsValue({ layer: 'ODS', storageType: 'WAREHOUSE_TABLE' })
+      form.setFieldsValue({ layer: 'DWD', storageType: 'WAREHOUSE_TABLE' })
       setColRows([])
+      setSourceTables([])
+    }
+    if (record?.datasourceId) {
+      await datasourceApi.tables(record.datasourceId).then(setSourceTables)
     }
     setEditOpen(true)
   })
 
+  const onDelete = (record: DsDataset) =>
+    withLoading(`delete-${record.id}`, async () => {
+      if (!record.id) return
+      await datasetApi.delete(record.id, true)
+      await load()
+    }, { successMessage: '已删除' })
+
   const onSave = () => withLoading('modal-edit-save', async () => {
     const values = await form.validateFields()
     values.columns = colRows
+    values.storageType = 'WAREHOUSE_TABLE'
     await datasetApi.save(values)
     setEditOpen(false)
     await load()
@@ -124,10 +204,13 @@ export default function DatasetsPage() {
 
   const onRegisterOds = () => withLoading('modal-ods-save', async () => {
     const values = await odsForm.validateFields()
-    await datasetApi.registerOds(values)
+    const result = await datasetApi.registerOds(values)
     setOdsOpen(false)
     await load()
-  }, { successMessage: 'ODS 注册成功' })
+    message.success(
+      `试同步 ${result.dataset.rowCount ?? 0} 条成功，全量同步已在后台执行（任务 #${result.fullSyncLog.id ?? ''}）`,
+    )
+  })
 
   const onImportFileChange = (info: { fileList: { originFileObj?: File; name?: string; uid?: string }[] }) => {
     importForm.setFieldsValue({ file: info.fileList })
@@ -154,19 +237,20 @@ export default function DatasetsPage() {
       throw new Error('file required')
     }
     const isCsv = values.format === 'csv'
-    if (isCsv) {
-      await datasetApi.importCsv(file, {
-        code: values.code,
-        name: values.name,
-        layer: values.layer,
-        remark: values.remark,
-      })
-    } else {
-      await datasetApi.importExcel(file, { code: values.code, name: values.name })
-    }
+    const result = isCsv
+      ? await datasetApi.importCsv(file, {
+          code: values.code,
+          name: values.name,
+          layer: values.layer,
+          remark: values.remark,
+        })
+      : await datasetApi.importExcel(file, { code: values.code, name: values.name })
     setImportOpen(false)
     await load()
-  }, { successMessage: '导入成功' })
+    message.success(
+      `试导入 ${result.dataset.rowCount ?? 0} 条成功，全量写入数仓已在后台执行（任务 #${result.fullImportLog.id ?? ''}）`,
+    )
+  })
 
   const showColumns = (id: number) => withLoading(`columns-${id}`, async () => {
     setColumns(await datasetApi.columns(id))
@@ -178,15 +262,16 @@ export default function DatasetsPage() {
     setPreviewOpen(true)
   })
 
-  const onSync = (id: number) => withLoading(`sync-${id}`, async () => {
-    const log = await datasetApi.sync(id)
-    message.info(`同步 ${log.status}, 行数 ${log.rowsSynced}`)
-    await load()
-  })
-
-  const onReindex = (id: number) => withLoading(`reindex-${id}`, async () => {
-    await knowledgeApi.reindexSchema(id)
-  }, { successMessage: 'Schema 向量已重建' })
+  const onSync = (id: number) =>
+    withLoading(`sync-${id}`, async () => {
+      const log = await datasetApi.sync(id)
+      if (log.status === 'RUNNING') {
+        message.success(`全量同步已提交（任务 #${log.id}），请稍后刷新列表查看行数`)
+      } else {
+        message.info(`同步 ${log.status}，行数 ${log.rowsSynced ?? '-'}`)
+      }
+      await load()
+    })
 
   const openSchemaDesign = (record: DsDataset) =>
     withLoading(`schema-${record.id}`, async () => {
@@ -218,7 +303,7 @@ export default function DatasetsPage() {
     <div>
       <Space style={{ marginBottom: 16 }} wrap>
         <h2 style={{ margin: 0 }}>数据集</h2>
-        <Button type="primary" loading={isLoading('edit-new')} onClick={() => openEdit()}>新建</Button>
+        <Button type="primary" loading={isLoading('edit-new')} onClick={() => openEdit()}>新建分层表</Button>
         <Button onClick={() => { odsForm.resetFields(); setOdsOpen(true) }}>注册 ODS</Button>
         <Button onClick={() => {
           importForm.resetFields()
@@ -247,13 +332,12 @@ export default function DatasetsPage() {
           { title: 'ID', dataIndex: 'id', width: 70 },
           { title: '编码', dataIndex: 'code' },
           { title: '名称', dataIndex: 'name' },
-          { title: '分层', dataIndex: 'layer', render: (v) => <Tag>{v}</Tag> },
-          { title: '存储类型', dataIndex: 'storageType' },
-          { title: '物理表', dataIndex: 'storageRef', ellipsis: true },
+          { title: '分层', dataIndex: 'layer', render: (v) => <Tag>{layerKey(v)}</Tag> },
+          { title: '数仓物理表', dataIndex: 'storageRef', ellipsis: true },
           { title: '行数', dataIndex: 'rowCount' },
           {
             title: '操作',
-            width: 400,
+            width: 460,
             fixed: 'right',
             render: (_, record) => (
               <Space wrap>
@@ -271,7 +355,7 @@ export default function DatasetsPage() {
                 >
                   列
                 </Button>
-                {record.layer && record.layer !== 'ODS' && can('warehouse:alter_schema') ? (
+                {can('warehouse:alter_schema') ? (
                   <Button
                     size="small"
                     loading={isLoading(`schema-${record.id}`)}
@@ -287,20 +371,28 @@ export default function DatasetsPage() {
                 >
                   预览
                 </Button>
-                <Button
-                  size="small"
-                  loading={isLoading(`sync-${record.id}`)}
-                  onClick={() => record.id && onSync(record.id)}
+                {canSyncFromSource(record) ? (
+                  <Button
+                    size="small"
+                    loading={isLoading(`sync-${record.id}`)}
+                    onClick={() => record.id && onSync(record.id)}
+                  >
+                    同步
+                  </Button>
+                ) : null}
+                <Popconfirm
+                  title="确认删除该数据集？"
+                  description={
+                    record.storageRef
+                      ? `将删除元数据、列定义，并 DROP 数仓表 ${record.storageRef}`
+                      : '将删除元数据与列定义'
+                  }
+                  onConfirm={() => onDelete(record)}
                 >
-                  同步
-                </Button>
-                <Button
-                  size="small"
-                  loading={isLoading(`reindex-${record.id}`)}
-                  onClick={() => record.id && onReindex(record.id)}
-                >
-                  Reindex
-                </Button>
+                  <Button size="small" danger loading={isLoading(`delete-${record.id}`)}>
+                    删除
+                  </Button>
+                </Popconfirm>
               </Space>
             ),
           },
@@ -327,19 +419,71 @@ export default function DatasetsPage() {
               <Select options={DATASET_LAYER_OPTIONS} />
             </Form.Item>
           </Space>
-          <Space style={{ width: '100%' }} align="start">
-            <Form.Item name="datasourceId" label="数据源" style={{ flex: 1 }}>
-              <Select allowClear options={datasources.map((d) => ({ value: d.id, label: d.name }))} />
-            </Form.Item>
-            <Form.Item name="sourceRef" label="源表" style={{ flex: 1 }}><Input /></Form.Item>
-          </Space>
-          <Space style={{ width: '100%' }} align="start">
-            <Form.Item name="storageType" label="存储类型" style={{ flex: 1 }}><Input /></Form.Item>
-            <Form.Item name="storageRef" label="物理表/路径" style={{ flex: 1 }}><Input /></Form.Item>
-          </Space>
+          {layerKey(editLayer) === 'ODS' && !editDatasetId ? (
+            <Alert
+              type="info"
+              showIcon
+              style={{ marginBottom: 12 }}
+              message="ODS 从外部数据库入仓请使用顶部「注册 ODS」。此处用于 DWD/DWS/DIM/ADS 等分层逻辑表登记。"
+            />
+          ) : null}
+          {layerKey(editLayer) !== 'ODS' || editDatasetId ? (
+            <Space style={{ width: '100%' }} align="start">
+              <Form.Item name="datasourceId" label="数据源（可选）" style={{ flex: 1 }}>
+                <Select
+                  allowClear
+                  showSearch
+                  optionFilterProp="label"
+                  options={datasources.map((d) => ({ value: d.id, label: d.name }))}
+                  onChange={(id) => {
+                    form.setFieldValue('sourceRef', undefined)
+                    loadSourceTables(id, 'edit')
+                  }}
+                />
+              </Form.Item>
+              <Form.Item name="sourceRef" label="源表（可选）" style={{ flex: 1 }}>
+                <Select
+                  allowClear
+                  showSearch
+                  placeholder={editDatasourceId ? '选择源表' : '请先选择数据源'}
+                  disabled={!editDatasourceId}
+                  loading={isLoading('load-source-tables')}
+                  options={sourceTables.map((t) => ({ value: t, label: t }))}
+                />
+              </Form.Item>
+            </Space>
+          ) : null}
+          <Form.Item name="storageType" hidden initialValue="WAREHOUSE_TABLE">
+            <Input />
+          </Form.Item>
+          <Form.Item
+            name="storageRef"
+            label="数仓物理表"
+            extra="按规则自动生成：{项目}_{分层}_{编码}，数据一律落在项目数仓库"
+          >
+            <Input readOnly={!editDatasetId} placeholder={autoStorageRef || '填写编码与分层后生成'} />
+          </Form.Item>
           <Form.Item name="remark" label="备注"><Input.TextArea rows={2} /></Form.Item>
         </Form>
         <div style={{ marginTop: 16 }}>
+          <Collapse
+            bordered={false}
+            size="small"
+            style={{ marginBottom: 8 }}
+            items={[
+              {
+                key: 'cols-help',
+                label: '列定义有什么用？',
+                children: (
+                  <Typography.Paragraph type="secondary" style={{ marginBottom: 0, fontSize: 13 }}>
+                    列定义是数据集的<strong>字段元数据</strong>（物理列名、类型、别名、注释），用于：数据集预览与同步后的结构展示；
+                    Schema 向量重建与 AI 问数/ETL 的语义检索；DWD 及以上「字段设计」。从数据源<strong>注册 ODS</strong>时会自动从源表拉取列，一般无需手填；
+                    手工新建 DWD/DWS 表结构时可在此维护或稍后在「字段设计」中维护。
+                  </Typography.Paragraph>
+                ),
+              },
+            ]}
+          />
           <Space style={{ marginBottom: 8 }}>
             <strong>列定义</strong>
             <Button size="small" onClick={() => setColRows([...colRows, { columnName: '', columnType: 'VARCHAR', nullableFlag: true, ordinalPos: colRows.length }])}>添加列</Button>
@@ -367,14 +511,87 @@ export default function DatasetsPage() {
         confirmLoading={isLoading('modal-ods-save')}
         onCancel={() => !isLoading('modal-ods-save') && setOdsOpen(false)}
         maskClosable={!isLoading('modal-ods-save')}
+        width={560}
       >
+        <Collapse
+          bordered={false}
+          size="small"
+          style={{ marginBottom: 16 }}
+          items={[
+            {
+              key: 'ods-naming',
+              label: '命名规则说明',
+              children: (
+                <Typography.Paragraph style={{ marginBottom: 0 }} type="secondary">
+                  <ul style={{ margin: 0, paddingLeft: 20 }}>
+                    <li>
+                      <strong>源表</strong>：外部数据源里的真实表名（与「数据源 → 表列表」一致），同步时从此表读数据。
+                    </li>
+                    <li>
+                      <strong>数据集编码</strong>：平台内唯一逻辑标识（小写字母开头，仅 <Typography.Text code>a-z</Typography.Text>、
+                      <Typography.Text code>0-9</Typography.Text>、<Typography.Text code>_</Typography.Text>）。
+                      用于生成数仓物理表，不必与源表同名。
+                    </li>
+                    <li>
+                      <strong>数据集名称</strong>：列表与下拉里给人看的名称（可中文），不参与建表。
+                    </li>
+                    <li>
+                      <strong>数仓物理表</strong>：
+                      <Typography.Text code>{'{项目 code}_ods_{数据集编码}'}</Typography.Text>
+                      。当前项目示例：编为 <Typography.Text code>order</Typography.Text> 时，物理表约为{' '}
+                      <Typography.Text code>{`${getProjectCode()}_ods_order`}</Typography.Text>（注册成功后见列表「物理表」列）。
+                    </li>
+                  </ul>
+                </Typography.Paragraph>
+              ),
+            },
+          ]}
+        />
         <Form form={odsForm} layout="vertical">
-          <Form.Item name="datasourceId" label="数据源" rules={[{ required: true }]}>
-            <Select options={datasources.map((d) => ({ value: d.id, label: d.name }))} />
+          <Form.Item
+            name="datasourceId"
+            label="数据源"
+            rules={[{ required: true }]}
+          >
+            <Select
+              showSearch
+              optionFilterProp="label"
+              options={datasources.map((d) => ({ value: d.id, label: d.name }))}
+              onChange={(id) => {
+                odsForm.setFieldValue('sourceTable', undefined)
+                loadSourceTables(id, 'ods')
+              }}
+            />
           </Form.Item>
-          <Form.Item name="sourceTable" label="源表" rules={[{ required: true }]}><Input /></Form.Item>
-          <Form.Item name="code" label="数据集编码" rules={[{ required: true }]}><Input /></Form.Item>
-          <Form.Item name="name" label="数据集名称" rules={[{ required: true }]}><Input /></Form.Item>
+          <Form.Item
+            name="sourceTable"
+            label="源表"
+            rules={[{ required: true }]}
+            extra="外部库表名，非数仓物理表"
+          >
+            <Select
+              showSearch
+              placeholder="请先选择数据源"
+              loading={isLoading('load-ods-tables')}
+              options={odsSourceTables.map((t) => ({ value: t, label: t }))}
+            />
+          </Form.Item>
+          <Form.Item
+            name="code"
+            label="数据集编码"
+            rules={[{ required: true }]}
+            extra="生成数仓表名用，建议英文短标识"
+          >
+            <Input placeholder="例如 order" />
+          </Form.Item>
+          <Form.Item
+            name="name"
+            label="数据集名称"
+            rules={[{ required: true }]}
+            extra="仅展示用"
+          >
+            <Input placeholder="例如 订单 ODS" />
+          </Form.Item>
           <Form.Item name="remark" label="备注"><Input /></Form.Item>
         </Form>
       </Modal>

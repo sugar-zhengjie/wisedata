@@ -39,7 +39,7 @@ export default function ModelsPage() {
         modelName: record.modelName,
         isDefault: record.isDefault,
         enabled: record.enabled,
-        apiKey: '',
+        apiKey: record.apiKey || '',
         extraParamsText: record.extraParams || '',
       })
     } else {
@@ -84,6 +84,11 @@ export default function ModelsPage() {
     await modelApi.delete(id)
     await load()
   }, { successMessage: '删除成功' })
+
+  const onTest = (id: number) => withLoading(`test-${id}`, async () => {
+    const result = await modelApi.test(id)
+    message.success(result.message || '调用成功')
+  })
 
   const onBootstrap = () => withLoading('bootstrap', async () => {
     const r = await modelApi.bootstrapFromDefault()
@@ -135,10 +140,17 @@ export default function ModelsPage() {
           { title: '启用', dataIndex: 'enabled', render: (v) => (v ? <Tag color="green">是</Tag> : <Tag>否</Tag>) },
           {
             title: '操作',
-            width: 140,
+            width: 210,
             render: (_, record) => (
               <Space>
                 <Button size="small" onClick={() => openEdit(record)}>编辑</Button>
+                <Button
+                  size="small"
+                  loading={isLoading(`test-${record.id}`)}
+                  onClick={() => record.id && onTest(record.id)}
+                >
+                  测试
+                </Button>
                 <Popconfirm title="确认删除?" onConfirm={() => record.id && onDelete(record.id)}>
                   <Button size="small" danger loading={isLoading(`delete-${record.id}`)}>删除</Button>
                 </Popconfirm>
@@ -168,7 +180,7 @@ export default function ModelsPage() {
           </Space>
           <Form.Item name="modelName" label="模型名称" rules={[{ required: true }]}><Input /></Form.Item>
           <Form.Item name="baseUrl" label="Base URL"><Input /></Form.Item>
-          <Form.Item name="apiKey" label="API Key" extra="留空则不修改"><Input.Password /></Form.Item>
+          <Form.Item name="apiKey" label="API Key" extra="回显当前密钥，清空后保存则不修改"><Input /></Form.Item>
           <Form.Item name="extraParamsText" label="扩展参数 (JSON)"><Input.TextArea rows={3} placeholder='{"temperature":0.7}' /></Form.Item>
           <Space>
             <Form.Item name="isDefault" label="默认" valuePropName="checked"><Switch /></Form.Item>

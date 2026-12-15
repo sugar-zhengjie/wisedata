@@ -2,6 +2,8 @@ package com.wisedata.server.controller;
 
 
 
+import com.wisedata.common.exception.BizException;
+
 import com.wisedata.common.web.R;
 
 import com.wisedata.core.entity.AiModelConfig;
@@ -14,16 +16,24 @@ import com.wisedata.core.knowledge.BusinessKnowledgeService;
 
 import com.wisedata.core.knowledge.DocumentKnowledgeService;
 
+import com.wisedata.core.knowledge.KnowledgeDocChunkUploadService;
+
 import com.wisedata.core.knowledge.SchemaVectorService;
 
 import com.wisedata.core.knowledge.dto.KnowledgeTermRequest;
 
+import com.wisedata.core.knowledge.dto.KnowledgeUploadInitRequest;
+
+import com.wisedata.core.knowledge.dto.KnowledgeUploadInitResponse;
+
+import com.wisedata.core.knowledge.dto.KnowledgeUploadProgressResponse;
+
 import com.wisedata.common.context.ProjectContextHolder;
 import com.wisedata.core.model.AiModelRegistry;
+import com.wisedata.core.model.ModelConnectivityService;
 import com.wisedata.core.model.ProjectModelBootstrapService;
 import com.wisedata.core.model.dto.ModelConfigRequest;
-
-import com.wisedata.core.util.SensitiveDataSanitizer;
+import com.wisedata.core.model.dto.ModelTestResult;
 
 import jakarta.validation.Valid;
 
@@ -31,11 +41,17 @@ import lombok.RequiredArgsConstructor;
 
 import org.springframework.ai.document.Document;
 
+import org.springframework.http.MediaType;
+
 import org.springframework.web.bind.annotation.*;
 
 import org.springframework.web.multipart.MultipartFile;
 
 
+
+import jakarta.servlet.http.HttpServletRequest;
+
+import java.io.IOException;
 
 import java.util.List;
 
@@ -55,9 +71,13 @@ public class KnowledgeController {
 
     private final DocumentKnowledgeService documentKnowledgeService;
 
+    private final KnowledgeDocChunkUploadService knowledgeDocChunkUploadService;
+
     private final SchemaVectorService schemaVectorService;
 
     private final AiModelRegistry modelRegistry;
+
+    private final ModelConnectivityService modelConnectivityService;
 
     private final ProjectModelBootstrapService projectModelBootstrapService;
 
@@ -163,6 +183,47 @@ public class KnowledgeController {
 
 
     /**
+     * 初始化大文件分片上传会话。
+     */
+    @PostMapping("/api/knowledge/docs/uploads")
+    public R<KnowledgeUploadInitResponse> initDocUpload(@RequestBody KnowledgeUploadInitRequest request) {
+        return R.ok(knowledgeDocChunkUploadService.init(request));
+    }
+
+
+
+    /**
+     * 上传单个分片（application/octet-stream 原始字节）。
+     */
+    @PutMapping(value = "/api/knowledge/docs/uploads/{uploadId}/chunks/{chunkIndex}",
+            consumes = MediaType.APPLICATION_OCTET_STREAM_VALUE)
+    public R<KnowledgeUploadProgressResponse> uploadDocChunk(@PathVariable String uploadId,
+                                                             @PathVariable int chunkIndex,
+                                                             HttpServletRequest request) throws IOException {
+        long len = request.getContentLengthLong();
+        if (len < 0) {
+            throw new BizException("Content-Length is required for chunk upload");
+        }
+        return R.ok(knowledgeDocChunkUploadService.uploadChunk(
+                uploadId,
+                chunkIndex,
+                request.getInputStream(),
+                len));
+    }
+
+
+
+    /**
+     * 合并分片并异步向量化。
+     */
+    @PostMapping("/api/knowledge/docs/uploads/{uploadId}/complete")
+    public R<AgentKnowledgeDoc> completeDocUpload(@PathVariable String uploadId) {
+        return R.ok(knowledgeDocChunkUploadService.complete(uploadId));
+    }
+
+
+
+    /**
      * 重建指定数据集的 schema 向量索引。
      *
      * @param datasetId 数据集 ID
@@ -198,7 +259,7 @@ public class KnowledgeController {
 
 
     /**
-     * 查询全部 AI 模型配置，敏感字段已脱敏。
+     * 查询全部 AI 模型配置，回显解密后的 API Key。
      *
      * @return 模型配置列表
      */
@@ -208,7 +269,7 @@ public class KnowledgeController {
 
         List<AiModelConfig> models = modelRegistry.list();
 
-        models.forEach(SensitiveDataSanitizer::maskModel);
+        models.forEach(modelRegistry::revealApiKey);
 
         return R.ok(models);
 
@@ -217,7 +278,7 @@ public class KnowledgeController {
 
 
     /**
-     * 保存或更新 AI 模型配置，返回脱敏后的结果。
+     * 保存或更新 AI 模型配置，返回结果中带明文 API Key。
      *
      * @param request 模型配置请求体
      * @return 保存后的模型配置
@@ -226,7 +287,7 @@ public class KnowledgeController {
 
     public R<AiModelConfig> saveModel(@Valid @RequestBody ModelConfigRequest request) {
 
-        return R.ok(SensitiveDataSanitizer.maskModel(modelRegistry.save(request)));
+        return R.ok(modelRegistry.revealApiKey(modelRegistry.save(request)));
 
     }
 
@@ -245,6 +306,20 @@ public class KnowledgeController {
         modelRegistry.delete(id);
 
         return R.ok();
+
+    }
+
+    /**
+     * 按模型类型探测已保存配置能否调用上游模型。
+     *
+     * @param id 模型配置 ID
+     * @return 调用摘要
+     */
+    @PostMapping("/api/models/{id}/test")
+
+    public R<ModelTestResult> testModel(@PathVariable Long id) {
+
+        return R.ok(modelConnectivityService.test(id));
 
     }
 

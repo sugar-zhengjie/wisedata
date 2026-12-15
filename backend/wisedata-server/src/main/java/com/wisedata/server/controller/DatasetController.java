@@ -9,7 +9,9 @@ import com.wisedata.core.dataset.DatasetService;
 import com.wisedata.core.dataset.dto.DatasetColumnRequest;
 import com.wisedata.core.dataset.dto.DatasetRequest;
 
+import com.wisedata.core.dataset.dto.ImportFileResult;
 import com.wisedata.core.dataset.dto.RegisterOdsRequest;
+import com.wisedata.core.dataset.dto.RegisterOdsResult;
 
 import com.wisedata.core.datasource.model.QueryResult;
 
@@ -141,15 +143,15 @@ public class DatasetController {
      */
     @PostMapping("/register-ods")
 
-    public R<DsDataset> registerOds(@Valid @RequestBody RegisterOdsRequest request) {
+    public R<RegisterOdsResult> registerOds(@Valid @RequestBody RegisterOdsRequest request) {
 
-        DsDataset dataset = datasetService.registerOds(request);
+        RegisterOdsResult result = datasetService.registerOds(request);
 
-        schemaVectorService.reindexDataset(dataset.getId());
+        schemaVectorService.reindexDataset(result.getDataset().getId());
 
-        semanticDiscoverHook.afterDatasetReady(dataset.getId(), "register-ods");
+        semanticDiscoverHook.afterDatasetReady(result.getDataset().getId(), "register-ods");
 
-        return R.ok(dataset);
+        return R.ok(result);
 
     }
 
@@ -168,7 +170,7 @@ public class DatasetController {
      */
     @PostMapping(value = "/import/csv", consumes = org.springframework.http.MediaType.MULTIPART_FORM_DATA_VALUE)
 
-    public R<DsDataset> importCsv(@RequestParam("file") MultipartFile file,
+    public R<ImportFileResult> importCsv(@RequestParam("file") MultipartFile file,
 
                                   @RequestParam String code,
 
@@ -178,13 +180,13 @@ public class DatasetController {
 
                                   @RequestParam(required = false) String remark) throws Exception {
 
-        DsDataset dataset = datasetService.importCsv(file, code, name, layer, remark);
+        ImportFileResult result = datasetService.importCsv(file, code, name, layer, remark);
 
-        schemaVectorService.reindexDataset(dataset.getId());
+        schemaVectorService.reindexDataset(result.getDataset().getId());
 
-        semanticDiscoverHook.afterDatasetReady(dataset.getId(), "import-csv");
+        semanticDiscoverHook.afterDatasetReady(result.getDataset().getId(), "import-csv");
 
-        return R.ok(dataset);
+        return R.ok(result);
 
     }
 
@@ -201,19 +203,19 @@ public class DatasetController {
      */
     @PostMapping("/import/excel")
 
-    public R<DsDataset> importExcel(@RequestParam("file") MultipartFile file,
+    public R<ImportFileResult> importExcel(@RequestParam("file") MultipartFile file,
 
                                     @RequestParam String code,
 
                                     @RequestParam String name) throws Exception {
 
-        DsDataset dataset = datasetService.importExcel(file, code, name);
+        ImportFileResult result = datasetService.importExcel(file, code, name);
 
-        schemaVectorService.reindexDataset(dataset.getId());
+        schemaVectorService.reindexDataset(result.getDataset().getId());
 
-        semanticDiscoverHook.afterDatasetReady(dataset.getId(), "import-excel");
+        semanticDiscoverHook.afterDatasetReady(result.getDataset().getId(), "import-excel");
 
-        return R.ok(dataset);
+        return R.ok(result);
 
     }
 
@@ -229,18 +231,20 @@ public class DatasetController {
 
     public R<DsSyncLog> sync(@PathVariable Long id) {
 
-        DsSyncLog log = datasetService.syncDataset(id);
-
-        if ("SUCCESS".equals(log.getStatus())) {
-
-            schemaVectorService.reindexDataset(id);
-
-            semanticDiscoverHook.afterDatasetReady(id, "sync");
-
-        }
+        DsSyncLog log = datasetService.startSyncDataset(id);
 
         return R.ok(log);
 
+    }
+
+
+
+    /**
+     * 最近一条同步日志（可轮询全量进度）。
+     */
+    @GetMapping("/{id}/sync-logs/latest")
+    public R<DsSyncLog> latestSyncLog(@PathVariable Long id) {
+        return R.ok(datasetService.latestSyncLog(id));
     }
 
 
@@ -258,6 +262,21 @@ public class DatasetController {
 
         return R.ok(datasetService.previewDataset(id, limit));
 
+    }
+
+
+
+    /**
+     * 删除数据集；默认同时删除数仓物理表（WAREHOUSE_TABLE）。
+     *
+     * @param id                数据集 ID
+     * @param dropPhysicalTable 是否删除物理表
+     */
+    @DeleteMapping("/{id}")
+    public R<Void> delete(@PathVariable Long id,
+                          @RequestParam(defaultValue = "true") boolean dropPhysicalTable) {
+        datasetService.delete(id, dropPhysicalTable);
+        return R.ok();
     }
 
 }

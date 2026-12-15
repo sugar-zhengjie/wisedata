@@ -15,7 +15,6 @@ import com.wisedata.core.knowledge.SchemaVectorService;
 import com.wisedata.core.quality.DataQualityService;
 import com.wisedata.core.warehouse.EtlNodeWarehouseService;
 import com.wisedata.core.warehouse.LayerDatasetRegistrar;
-import com.wisedata.core.warehouse.WarehouseTableNaming;
 import com.wisedata.etl.agent.EtlCleanAgent;
 import com.wisedata.etl.agent.QueryClarifyNormalizeAgent;
 import com.wisedata.etl.agent.dto.NormalizedQueryResult;
@@ -109,26 +108,26 @@ public class DagExecutionEngine {
                     String inputContextDesc = buildInputContextDesc(
                             node, edges, nodeMap, job.getId(), nodeOutputTables, storageKey, inputDatasetIds);
 
-                    String rawPrompt = node.getPrompt() != null ? node.getPrompt() : defaultPromptFor(node);
                     EtlNodeType nodeType = EtlNodeType.from(node.getNodeType());
                     String sessionId = "run-" + job.getId();
 
-                    NormalizedQueryResult normalized = queryClarifyNormalizeAgent.normalize(
-                            rawPrompt, nodeRun.getInputSchema(), inputContextDesc, inputDatasetIds,
-                            flowId, node.getId(), sessionId);
-                    nodeRun.setNormalizedQuery(objectMapper.writeValueAsString(normalized));
-                    log.info("Node {} normalized query: {}", node.getNodeKey(), normalized.getCanonicalQuery());
-
                     String agentResult;
-                    if (nodeType == EtlNodeType.NORMALIZE) {
-                        agentResult = "normalize completed: " + normalized.getCanonicalQuery();
-                    } else if (nodeType == EtlNodeType.PASS || shouldSkipClean(node, inputDatasetIds)) {
-                        agentResult = "skipped clean (PASS/reuse)";
-                        nodeRun.setStatus(JobRunStatus.SUCCESS.name());
-                    } else {
+                    if (nodeType == EtlNodeType.INPUT) {
+                        agentResult = "input datasets loaded";
+                    } else if (nodeType == EtlNodeType.OUTPUT) {
+                        agentResult = "output sink";
+                    } else if (nodeType.isTransform()) {
+                        String rawPrompt = composeTransformPrompt(nodeType, node.getPrompt());
+                        NormalizedQueryResult normalized = queryClarifyNormalizeAgent.normalize(
+                                rawPrompt, nodeRun.getInputSchema(), inputContextDesc, inputDatasetIds,
+                                flowId, node.getId(), sessionId);
+                        nodeRun.setNormalizedQuery(objectMapper.writeValueAsString(normalized));
+                        log.info("Node {} ({}) normalized: {}", node.getNodeKey(), nodeType, normalized.getCanonicalQuery());
                         agentResult = etlCleanAgent.executeNode(
                                 normalized.getCanonicalQuery(), nodeRun.getInputSchema(), inputContextDesc,
                                 inputDatasetIds, storageKey, flowId, node.getId(), sessionId);
+                    } else {
+                        throw new BizException("unsupported node type: " + node.getNodeType());
                     }
 
                     NodeTempDatasetStore.TempDataset output = tempStore.get(storageKey);
@@ -147,15 +146,15 @@ public class DagExecutionEngine {
                     schemaVectorService.reindexEtlNode(
                             flow.getId(), job.getId(), node.getId(), node.getNodeKey(),
                             warehouseTable, output.getColumns());
-                    if (StringUtils.hasText(node.getTargetLayer())
-                            && StringUtils.hasText(node.getOutputDatasetCode())) {
+                    boolean registerLayer = nodeType == EtlNodeType.OUTPUT;
+                    if (registerLayer) {
                         DsDataset registered = layerDatasetRegistrar.registerNodeOutput(
                                 node.getTargetLayer(),
                                 node.getOutputDatasetCode(),
                                 warehouseTable,
                                 output.getColumns(),
                                 output.getRows().size(),
-                                resolveInputDatasetIds(node, edges, nodeMap),
+                                inputDatasetIds,
                                 flow.getId(),
                                 node.getNodeKey(),
                                 node.getNodeName());
@@ -163,6 +162,11 @@ public class DagExecutionEngine {
                             node.setOutputDatasetId(registered.getId());
                             node.setUpdatedAt(LocalDateTime.now());
                             nodeMapper.updateById(node);
+                            if (nodeType == EtlNodeType.OUTPUT) {
+                                flow.setOutputDatasetId(registered.getId());
+                                flow.setUpdatedAt(LocalDateTime.now());
+                                flowMapper.updateById(flow);
+                            }
                         }
                     }
                     nodeOutputTables.put(node.getNodeKey(), warehouseTable);
@@ -218,6 +222,13 @@ public class DagExecutionEngine {
 
     private Long resolveOutputDatasetId(List<EtlFlowNode> ordered, EtlFlow flow) {
         if (ordered != null) {
+            for (int i = ordered.size() - 1; i >= 0; i--) {
+                EtlFlowNode node = ordered.get(i);
+                if (EtlNodeType.OUTPUT.name().equalsIgnoreCase(node.getNodeType())
+                        && node.getOutputDatasetId() != null) {
+                    return node.getOutputDatasetId();
+                }
+            }
             for (int i = ordered.size() - 1; i >= 0; i--) {
                 EtlFlowNode node = ordered.get(i);
                 if (node.getOutputDatasetId() != null) {
@@ -280,13 +291,25 @@ public class DagExecutionEngine {
     private void loadInputData(EtlFlowNode node, List<EtlFlowEdge> edges, Map<String, EtlFlowNode> nodeMap,
                                Map<String, String> nodeOutputTables, Long jobRunId, String storageKey, RunMode mode) {
         int limit = mode == RunMode.PREVIEW ? etlProperties.getPreviewMaxRows() : Integer.MAX_VALUE;
+        EtlNodeType nodeType = EtlNodeType.from(node.getNodeType());
         List<EtlFlowEdge> upstreamEdges = edges.stream()
                 .filter(e -> e.getToNodeKey().equals(node.getNodeKey()))
                 .toList();
+        if (nodeType == EtlNodeType.OUTPUT && upstreamEdges.isEmpty()) {
+            throw new BizException("output node has no upstream: " + node.getNodeKey());
+        }
+        if (nodeType == EtlNodeType.INPUT) {
+            loadFromDatasets(node, storageKey, mode, limit);
+            return;
+        }
         if (!upstreamEdges.isEmpty()) {
             loadFromUpstream(upstreamEdges, nodeOutputTables, nodeMap, jobRunId, storageKey, limit);
             return;
         }
+        loadFromDatasets(node, storageKey, mode, limit);
+    }
+
+    private void loadFromDatasets(EtlFlowNode node, String storageKey, RunMode mode, int limit) {
         List<Long> datasetIds = parseDatasetRefs(node.getInputDatasetRefs());
         if (datasetIds.isEmpty()) {
             throw new BizException("node has no input dataset: " + node.getNodeKey());
@@ -335,32 +358,16 @@ public class DagExecutionEngine {
         }
     }
 
-    /**
-     * 解析节点关联的输入数据集 ID 列表。
-     *
-     * @param node    当前节点
-     * @param edges   流程边列表
-     * @param nodeMap 节点键到节点的映射
-     * @return 去重后的数据集 ID 列表
-     */
-    private boolean shouldSkipClean(EtlFlowNode node, List<Long> inputDatasetIds) {
-        if (!StringUtils.hasText(node.getTargetLayer()) || inputDatasetIds == null || inputDatasetIds.isEmpty()) {
-            return false;
-        }
-        try {
-            String target = WarehouseTableNaming.normalizeLayer(node.getTargetLayer());
-            for (Long id : inputDatasetIds) {
-                DsDataset ds = datasetService.getById(id);
-                if (target.equalsIgnoreCase(ds.getLayer())) {
-                    return true;
-                }
-            }
-        } catch (Exception ignored) {
-        }
-        return false;
+    private List<Long> resolveInputDatasetIds(EtlFlowNode node, List<EtlFlowEdge> edges, Map<String, EtlFlowNode> nodeMap) {
+        Set<String> visited = new HashSet<>();
+        return collectInputDatasetIds(node, edges, nodeMap, visited);
     }
 
-    private List<Long> resolveInputDatasetIds(EtlFlowNode node, List<EtlFlowEdge> edges, Map<String, EtlFlowNode> nodeMap) {
+    private List<Long> collectInputDatasetIds(EtlFlowNode node, List<EtlFlowEdge> edges, Map<String, EtlFlowNode> nodeMap,
+                                              Set<String> visited) {
+        if (EtlNodeType.INPUT.name().equalsIgnoreCase(node.getNodeType())) {
+            return parseDatasetRefs(node.getInputDatasetRefs());
+        }
         List<EtlFlowEdge> upstreamEdges = edges.stream()
                 .filter(e -> e.getToNodeKey().equals(node.getNodeKey()))
                 .toList();
@@ -370,8 +377,8 @@ public class DagExecutionEngine {
         List<Long> datasetIds = new ArrayList<>();
         for (EtlFlowEdge edge : upstreamEdges) {
             EtlFlowNode upstream = nodeMap.get(edge.getFromNodeKey());
-            if (upstream != null) {
-                datasetIds.addAll(parseDatasetRefs(upstream.getInputDatasetRefs()));
+            if (upstream != null && visited.add(upstream.getNodeKey())) {
+                datasetIds.addAll(collectInputDatasetIds(upstream, edges, nodeMap, visited));
             }
         }
         return datasetIds.stream().distinct().toList();
@@ -647,8 +654,14 @@ public class DagExecutionEngine {
      * @param node 流程节点
      * @return 默认 prompt
      */
-    private String defaultPromptFor(EtlFlowNode node) {
-        EtlNodeType type = EtlNodeType.from(node.getNodeType());
-        return type == EtlNodeType.NORMALIZE ? "澄清并规范化当前操作描述" : "清洗当前数据集";
+    private static String composeTransformPrompt(EtlNodeType type, String userPrompt) {
+        String instruction = type.getDefaultInstruction();
+        if (instruction == null || instruction.isBlank()) {
+            instruction = "按节点类型完成数据加工";
+        }
+        if (userPrompt != null && !userPrompt.isBlank()) {
+            return instruction + "\n用户说明：" + userPrompt.trim();
+        }
+        return instruction;
     }
 }

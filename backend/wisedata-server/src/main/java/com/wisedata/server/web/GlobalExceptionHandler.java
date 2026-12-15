@@ -16,6 +16,8 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
+
 
 
 @Slf4j
@@ -32,6 +34,16 @@ public class GlobalExceptionHandler {
      * @param ex 业务异常
      * @return 失败响应
      */
+    @ExceptionHandler(MaxUploadSizeExceededException.class)
+    @ResponseStatus(HttpStatus.PAYLOAD_TOO_LARGE)
+    public R<Void> handleMaxUpload(MaxUploadSizeExceededException ex) {
+        log.warn("Upload too large: {}", ex.getMessage());
+        return R.fail(
+                413,
+                "upload exceeds server multipart limit; refresh the UI and use chunked upload "
+                        + "(/api/knowledge/docs/uploads) for large knowledge documents");
+    }
+
     @ExceptionHandler(BizException.class)
 
     @ResponseStatus(HttpStatus.BAD_REQUEST)

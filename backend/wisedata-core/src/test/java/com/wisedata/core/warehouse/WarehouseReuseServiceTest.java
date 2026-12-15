@@ -45,6 +45,7 @@ class WarehouseReuseServiceTest {
         service = new WarehouseReuseService(datasetService, semanticService, semBindingMapper, hybridKnowledgeRetriever, askReadyProperties);
         when(hybridKnowledgeRetriever.retrieve(any(), any(), any())).thenReturn(List.of());
         when(semanticService.listPublishedMetrics()).thenReturn(List.of());
+        when(semanticService.listDimensions(any())).thenReturn(List.of());
     }
 
     @AfterEach
@@ -69,5 +70,33 @@ class WarehouseReuseServiceTest {
         var plan = service.plan("按地区汇总订单金额趋势");
         assertThat(plan.getAction()).isEqualTo("PARTIAL");
         assertThat(plan.getStartDatasetId()).isEqualTo(10L);
+        assertThat(plan.getBuildLayers()).contains("DWS");
+        assertThat(plan.getReuseDatasetByLayer()).containsEntry("DWD", 10L);
+    }
+
+    @Test
+    void planReuseWhenTargetAdsExists() {
+        DsDataset ads = new DsDataset();
+        ads.setId(99L);
+        ads.setCode("kpi_board");
+        ads.setLayer(DatasetLayer.ADS.name());
+        when(datasetService.list()).thenReturn(List.of(ads));
+        var plan = service.plan("查看 ADS 指标表 kpi_board 销售额");
+        assertThat(plan.getAction()).isEqualTo("REUSE");
+        assertThat(plan.getStartDatasetId()).isEqualTo(99L);
+        assertThat(plan.getBuildLayers()).isEmpty();
+    }
+
+    @Test
+    void planBuildOnlyMentionedLayer() {
+        DsDataset ods = new DsDataset();
+        ods.setId(1L);
+        ods.setCode("raw");
+        ods.setLayer(DatasetLayer.ODS.name());
+        when(datasetService.list()).thenReturn(List.of(ods));
+        var plan = service.plan("从 ODS 生成 DWD 明细宽表 raw");
+        assertThat(plan.getTargetLayers()).contains("DWD");
+        assertThat(plan.getBuildLayers()).containsExactly("DWD");
+        assertThat(plan.getStartDatasetId()).isEqualTo(1L);
     }
 }

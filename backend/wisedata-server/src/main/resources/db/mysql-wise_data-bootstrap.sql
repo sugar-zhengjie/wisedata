@@ -52,3 +52,4 @@ SOURCE schema-platform-model-project.sql;
 -- 12. 列别名（schema.sql 已含则跳过；仅补旧库）
 SOURCE schema-migration-column-alias.sql;
 SOURCE schema-migration-etl-flow-session.sql;
+SOURCE schema-migration-etl-flow-chat.sql;

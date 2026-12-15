@@ -202,6 +202,16 @@ public class SchemaVectorService {
     }
 
     /**
+     * 清除数据集在向量库中的 Schema 索引（删除数据集前调用）。
+     *
+     * @param datasetId 数据集 ID
+     */
+    public void purgeDataset(Long datasetId) {
+        List<DsDatasetColumn> columns = datasetService.listColumns(datasetId);
+        deleteDatasetVectors(datasetId, columns.stream().map(DsDatasetColumn::getColumnName).toList());
+    }
+
+    /**
      * 删除数据集相关的表与字段向量。
      *
      * @param datasetId   数据集 ID

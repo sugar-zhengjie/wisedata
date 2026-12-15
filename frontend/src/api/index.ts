@@ -18,11 +18,71 @@ import type {
   JobDetailResponse,
   KnowledgeTermRequest,
   ModelConfigRequest,
+  ModelTestResult,
   PreviewResult,
   QueryResult,
   RegisterOdsRequest,
+  RegisterOdsResult,
+  ImportFileResult,
   VectorDocument,
 } from './types'
+
+/** 大文件上传（知识文档、CSV 等）HTTP 超时 */
+const UPLOAD_TIMEOUT_MS = 600_000
+
+export type KnowledgeUploadProgress = (percent: number, phase: 'upload' | 'merge') => void
+
+/** Ant Design Upload 可能传入 RcFile，真实 File 在 originFileObj */
+export function resolveBrowserFile(file: File | Blob): File {
+  const f = file as File & { originFileObj?: File }
+  if (f instanceof File && f.size > 0) {
+    return f
+  }
+  if (f.originFileObj instanceof File) {
+    return f.originFileObj
+  }
+  if (file instanceof File) {
+    return file
+  }
+  throw new Error('无法读取本地文件，请重新选择')
+}
+
+async function uploadDocChunked(
+  file: File,
+  agentId: string,
+  onProgress?: KnowledgeUploadProgress,
+): Promise<AgentKnowledgeDoc> {
+  const session = await unwrap<{
+    uploadId: string
+    chunkSize: number
+    totalChunks: number
+  }>(
+    http.post('/knowledge/docs/uploads', {
+      filename: file.name,
+      totalSize: file.size,
+      agentId,
+    }),
+  )
+  const { uploadId, chunkSize, totalChunks } = session
+  for (let i = 0; i < totalChunks; i++) {
+    const start = i * chunkSize
+    const end = Math.min(file.size, start + chunkSize)
+    const blob = file.slice(start, end)
+    await http.put(`/knowledge/docs/uploads/${uploadId}/chunks/${i}`, blob, {
+      headers: { 'Content-Type': 'application/octet-stream' },
+      timeout: UPLOAD_TIMEOUT_MS,
+    })
+    onProgress?.(Math.round(((i + 1) / totalChunks) * 92), 'upload')
+  }
+  onProgress?.(96, 'merge')
+  const doc = await unwrap<AgentKnowledgeDoc>(
+    http.post(`/knowledge/docs/uploads/${uploadId}/complete`, null, {
+      timeout: UPLOAD_TIMEOUT_MS,
+    }),
+  )
+  onProgress?.(100, 'merge')
+  return doc
+}
 
 // ── Datasources ──
 export const datasourceApi = {
@@ -44,7 +104,11 @@ export const datasetApi = {
   replaceColumns: (id: number, columns: DatasetColumnRequest[]) =>
     unwrap<DsDatasetColumn[]>(http.put(`/datasets/${id}/columns`, columns)),
   save: (data: DatasetRequest) => unwrap<DsDataset>(http.post('/datasets', data)),
-  registerOds: (data: RegisterOdsRequest) => unwrap<DsDataset>(http.post('/datasets/register-ods', data)),
+  delete: (id: number, dropPhysicalTable = true) =>
+    unwrap<void>(http.delete(`/datasets/${id}`, { params: { dropPhysicalTable } })),
+  registerOds: (data: RegisterOdsRequest) =>
+    unwrap<RegisterOdsResult>(http.post('/datasets/register-ods', data)),
+  latestSyncLog: (id: number) => unwrap<DsSyncLog | null>(http.get(`/datasets/${id}/sync-logs/latest`)),
   sync: (id: number) => unwrap<DsSyncLog>(http.post(`/datasets/${id}/sync`)),
   preview: (id: number, limit = 100) =>
     unwrap<QueryResult>(http.get(`/datasets/${id}/preview`, { params: { limit } })),
@@ -55,14 +119,14 @@ export const datasetApi = {
     form.append('name', params.name)
     if (params.layer) form.append('layer', params.layer)
     if (params.remark) form.append('remark', params.remark)
-    return unwrap<DsDataset>(http.post('/datasets/import/csv', form))
+    return unwrap<ImportFileResult>(http.post('/datasets/import/csv', form, { timeout: UPLOAD_TIMEOUT_MS }))
   },
   importExcel: (file: File, params: { code: string; name: string }) => {
     const form = new FormData()
     form.append('file', file)
     form.append('code', params.code)
     form.append('name', params.name)
-    return unwrap<DsDataset>(http.post('/datasets/import/excel', form))
+    return unwrap<ImportFileResult>(http.post('/datasets/import/excel', form, { timeout: UPLOAD_TIMEOUT_MS }))
   },
 }
 
@@ -84,6 +148,23 @@ export const etlApi = {
   cancelJob: (runId: number) => unwrap<{ status: string }>(http.post(`/etl/jobs/${runId}/cancel`)),
   submitFlow: (id: number, triggerBy = 'ui') =>
     unwrap<EtlFlow>(http.post(`/etl/flows/${id}/submit`, null, { params: { triggerBy } })),
+  draftFromAi: (body: import('./types').EtlAiDraftRequest) =>
+    unwrap<import('./types').EtlAiDraftResponse>(http.post('/etl/flows/ai/draft', body)),
+  chatFlow: (id: number, message: string) =>
+    unwrap<import('./types').EtlAiDraftResponse>(http.post(`/etl/flows/${id}/chat`, { message })),
+  listFlowChatMessages: (id: number) =>
+    unwrap<import('./types').ConversationMessage[]>(http.get(`/etl/flows/${id}/chat/messages`)),
+  migrateIo: (id: number) => unwrap<FlowDetailResponse>(http.post(`/etl/flows/${id}/migrate-io`)),
+}
+
+/** 建仓规划 / 清洗 DAG 草案（与问数 Workflow 共用规划器，ETL 页调用时不写 sourceSessionKey） */
+export const warehouseApi = {
+  plan: (message: string) =>
+    unwrap<{ action?: string; confidence?: number; startDatasetId?: number; clarifyHint?: string }>(
+      http.post('/warehouse/plan', { message }),
+    ),
+  draftCleaningFlow: (body: { message: string; name?: string; inputDatasetIds?: number[] }) =>
+    unwrap<EtlFlow>(http.post('/warehouse/flows/draft-from-plan', body)),
 }
 
 export const projectApi = {
@@ -140,11 +221,10 @@ export const knowledgeApi = {
   searchTerms: (q: string, topK = 5) =>
     unwrap<VectorDocument[]>(http.get('/knowledge/terms/search', { params: { q, topK } })),
   listDocs: () => unwrap<AgentKnowledgeDoc[]>(http.get('/knowledge/docs')),
-  uploadDoc: (file: File, agentId = 'etl') => {
-    const form = new FormData()
-    form.append('file', file)
-    form.append('agentId', agentId)
-    return unwrap<AgentKnowledgeDoc>(http.post('/knowledge/docs', form))
+  /** 知识文档一律分片上传，避免单次超大 multipart 触发 Tomcat 限制 */
+  uploadDoc: async (file: File | Blob, agentId = 'etl', onProgress?: KnowledgeUploadProgress) => {
+    const realFile = resolveBrowserFile(file)
+    return uploadDocChunked(realFile, agentId, onProgress)
   },
   reindexSchema: (datasetId: number) =>
     unwrap<{ status: string }>(http.post('/knowledge/schema/reindex', null, { params: { datasetId } })),
@@ -156,6 +236,7 @@ export const modelApi = {
   list: () => unwrap<AiModelConfig[]>(http.get('/models')),
   save: (data: ModelConfigRequest) => unwrap<AiModelConfig>(http.post('/models', data)),
   delete: (id: number) => unwrap<void>(http.delete(`/models/${id}`)),
+  test: (id: number) => unwrap<ModelTestResult>(http.post(`/models/${id}/test`)),
   projectStatus: () => unwrap<{ projectId: number; configured: boolean }>(http.get('/models/project-status')),
   bootstrapFromDefault: () => unwrap<{ projectId: number; copied: number }>(http.post('/models/bootstrap-from-default')),
 }

@@ -12,6 +12,7 @@ import com.wisedata.common.enums.EtlFlowStatus;
 import com.wisedata.core.mapper.EtlFlowMapper;
 import com.wisedata.core.mapper.GovApprovalMapper;
 import com.wisedata.core.mapper.SemMetricMapper;
+import com.wisedata.core.etl.EtlFlowApprovalGate;
 import com.wisedata.core.semantic.SemanticService;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import lombok.RequiredArgsConstructor;
@@ -30,6 +31,7 @@ public class GovernanceService {
     private final GovApprovalMapper approvalMapper;
     private final SemMetricMapper metricMapper;
     private final SemanticService semanticService;
+    private final EtlFlowApprovalGate etlFlowApprovalGate;
     private final EtlFlowMapper etlFlowMapper;
     private final ProjectAuthorizationService projectAuthorizationService;
 
@@ -58,6 +60,7 @@ public class GovernanceService {
             semanticService.publishDimension(approval.getTargetId());
         }
         if (approve && "etl_flow".equals(approval.getTargetType())) {
+            etlFlowApprovalGate.validateForApproval(approval.getTargetId());
             EtlFlow flow = etlFlowMapper.selectById(approval.getTargetId());
             if (flow != null) {
                 flow.setStatus(EtlFlowStatus.APPROVED.name());

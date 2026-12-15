@@ -19,6 +19,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -124,24 +125,73 @@ public class JdbcDataSourceConnector implements DataSourceConnector {
     @Override
     public TableSchema readSchema(String tableName) {
         SqlIdentifierValidator.validateTableName(tableName);
-        List<ColumnSchema> columns = new ArrayList<>();
         try (Connection conn = getConnection()) {
-            var meta = conn.getMetaData();
-            String catalog = conn.getCatalog();
-            try (ResultSet rs = meta.getColumns(catalog, null, tableName, "%")) {
-                while (rs.next()) {
-                    columns.add(ColumnSchema.builder()
-                            .name(rs.getString("COLUMN_NAME"))
-                            .type(mapSqlType(rs.getString("TYPE_NAME")))
-                            .nullable("YES".equalsIgnoreCase(rs.getString("IS_NULLABLE")))
-                            .comment(rs.getString("REMARKS"))
-                            .build());
-                }
-            }
+            List<ColumnSchema> columns = readSchemaPreserveSource(conn, tableName);
+            return TableSchema.builder().tableName(tableName).columns(columns).build();
         } catch (SQLException e) {
             throw new BizException("read schema failed: " + e.getMessage());
         }
-        return TableSchema.builder().tableName(tableName).columns(columns).build();
+    }
+
+    /**
+     * 按源库真实列类型读取结构（ODS 同步不在此处做类型归一化）。
+     */
+    private List<ColumnSchema> readSchemaPreserveSource(Connection conn, String tableName) throws SQLException {
+        if ("MYSQL".equalsIgnoreCase(dialect)) {
+            List<ColumnSchema> mysql = readMysqlInformationSchemaColumns(conn, tableName);
+            if (!mysql.isEmpty()) {
+                return mysql;
+            }
+        }
+        return readJdbcMetaColumns(conn, tableName);
+    }
+
+    private List<ColumnSchema> readMysqlInformationSchemaColumns(Connection conn, String tableName)
+            throws SQLException {
+        String sql = """
+                SELECT COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_COMMENT
+                FROM information_schema.COLUMNS
+                WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?
+                ORDER BY ORDINAL_POSITION
+                """;
+        List<ColumnSchema> columns = new ArrayList<>();
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, tableName);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    String ddlType = rs.getString("COLUMN_TYPE");
+                    validateDdlType(ddlType);
+                    columns.add(ColumnSchema.builder()
+                            .name(rs.getString("COLUMN_NAME"))
+                            .type(ddlType.trim())
+                            .nullable("YES".equalsIgnoreCase(rs.getString("IS_NULLABLE")))
+                            .comment(rs.getString("COLUMN_COMMENT"))
+                            .build());
+                }
+            }
+        }
+        return columns;
+    }
+
+    private List<ColumnSchema> readJdbcMetaColumns(Connection conn, String tableName) throws SQLException {
+        List<ColumnSchema> columns = new ArrayList<>();
+        var meta = conn.getMetaData();
+        String catalog = conn.getCatalog();
+        try (ResultSet rs = meta.getColumns(catalog, null, tableName, "%")) {
+            while (rs.next()) {
+                String ddlType = formatJdbcColumnType(
+                        rs.getString("TYPE_NAME"),
+                        rs.getInt("COLUMN_SIZE"),
+                        rs.getInt("DECIMAL_DIGITS"));
+                columns.add(ColumnSchema.builder()
+                        .name(rs.getString("COLUMN_NAME"))
+                        .type(ddlType)
+                        .nullable("YES".equalsIgnoreCase(rs.getString("IS_NULLABLE")))
+                        .comment(rs.getString("REMARKS"))
+                        .build());
+            }
+        }
+        return columns;
     }
 
     /**
@@ -159,11 +209,8 @@ public class JdbcDataSourceConnector implements DataSourceConnector {
         long total = 0;
         try (Connection conn = getConnection()) {
             conn.setAutoCommit(false);
-            try (Statement create = conn.createStatement();
-                 ResultSet rs = create.executeQuery("SELECT * FROM " + quote(sourceTable) + " LIMIT 0")) {
-                recreateTable(conn, targetTable, toColumnSchemas(rs.getMetaData()));
-            }
             TableSchema schema = readSchema(sourceTable);
+            recreateTable(conn, targetTable, schema.getColumns());
             String orderColumn = schema.getColumns().getFirst().getName();
             int offset = 0;
             while (true) {
@@ -172,7 +219,7 @@ public class JdbcDataSourceConnector implements DataSourceConnector {
                 if (batch.isEmpty()) {
                     break;
                 }
-                insertBatch(conn, targetTable, batch);
+                insertBatch(conn, targetTable, batch, schema.getColumns());
                 total += batch.size();
                 offset += batchSize;
             }
@@ -259,7 +306,7 @@ public class JdbcDataSourceConnector implements DataSourceConnector {
                     if (batch.getRows().isEmpty()) {
                         break;
                     }
-                    insertBatch(conn, targetTable, batch.getRows());
+                    insertBatch(conn, targetTable, batch.getRows(), schema.getColumns());
                     total += batch.getRows().size();
                     offset += batchSize;
                 }
@@ -274,6 +321,42 @@ public class JdbcDataSourceConnector implements DataSourceConnector {
             }
         } catch (SQLException e) {
             throw new BizException("import from source failed: " + e.getMessage());
+        }
+    }
+
+    /**
+     * 按源表结构建数仓表并写入至多 sampleRows 行（试同步）。
+     */
+    public long importSampleFromSource(DataSourceConnector source, String sourceTable, String targetTable,
+                                       int sampleRows) {
+        if (sampleRows <= 0) {
+            throw new BizException("sample rows must be positive");
+        }
+        SqlIdentifierValidator.validateTableName(sourceTable);
+        SqlIdentifierValidator.validateTableName(targetTable);
+        TableSchema schema = source.readSchema(sourceTable);
+        if (schema.getColumns().isEmpty()) {
+            throw new BizException("source table has no columns: " + sourceTable);
+        }
+        String orderColumn = schema.getColumns().getFirst().getName();
+        try (Connection conn = getConnection()) {
+            conn.setAutoCommit(false);
+            try {
+                recreateTable(conn, targetTable, schema.getColumns());
+                String pageSql = buildPagedSelectForConnector(source, sourceTable, orderColumn, sampleRows, 0);
+                QueryResult batch = source.executeQuery(pageSql, null);
+                insertBatch(conn, targetTable, batch.getRows(), schema.getColumns());
+                conn.commit();
+                return batch.getRows().size();
+            } catch (Exception e) {
+                conn.rollback();
+                if (e instanceof BizException bizException) {
+                    throw bizException;
+                }
+                throw new BizException("import sample from source failed: " + e.getMessage());
+            }
+        } catch (SQLException e) {
+            throw new BizException("import sample from source failed: " + e.getMessage());
         }
     }
 
@@ -343,6 +426,22 @@ public class JdbcDataSourceConnector implements DataSourceConnector {
     }
 
     /**
+     * 删除物理表（若存在）。
+     *
+     * @param tableName 表名
+     */
+    public void dropTableIfExists(String tableName) {
+        SqlIdentifierValidator.validateTableName(tableName);
+        try (Connection conn = getConnection();
+             Statement drop = conn.createStatement()) {
+            drop.execute("DROP TABLE IF EXISTS " + quote(tableName));
+        } catch (SQLException e) {
+            log.error("drop table failed, table={}", tableName, e);
+            throw new BizException("drop table failed: " + e.getMessage());
+        }
+    }
+
+    /**
      * 构建当前方言下的分页 SELECT 语句。
      *
      * @param tableName   表名
@@ -409,7 +508,7 @@ public class JdbcDataSourceConnector implements DataSourceConnector {
             }
             ColumnSchema column = columns.get(i);
             SqlIdentifierValidator.validateColumnName(column.getName());
-            ddl.append(quote(column.getName())).append(" ").append(mapSqlType(column.getType()));
+            ddl.append(quote(column.getName())).append(" ").append(ddlTypeForColumn(column.getType()));
         }
         ddl.append(")");
         try (Statement create = conn.createStatement()) {
@@ -564,34 +663,117 @@ public class JdbcDataSourceConnector implements DataSourceConnector {
         return "`" + identifier.replace("`", "``") + "`";
     }
 
+    private static final int DEFAULT_VARCHAR_LEN = 512;
+    private static final int MAX_VARCHAR_LEN = 4096;
+
+    private String ddlTypeForColumn(String type) {
+        if (type == null || type.isBlank()) {
+            return "TEXT";
+        }
+        validateDdlType(type);
+        return type.trim();
+    }
+
+    private static void validateDdlType(String sqlType) {
+        if (sqlType == null || sqlType.isBlank()) {
+            throw new BizException("column type is required");
+        }
+        String t = sqlType.trim();
+        if (t.contains(";") || t.contains("--") || t.contains("/*") || t.contains("*/")) {
+            throw new BizException("invalid column type: " + sqlType);
+        }
+    }
+
     /**
-     * 将数据库类型名映射为允许的 DDL 类型。
-     *
-     * @param typeName 原始类型名
-     * @return 规范化后的 SQL 类型
+     * 非 MySQL 或无法读 information_schema 时，按 JDBC 元数据拼出与源库一致的类型声明。
+     */
+    private static String formatJdbcColumnType(String typeName, int columnSize, int decimalDigits) {
+        if (typeName == null || typeName.isBlank()) {
+            return "TEXT";
+        }
+        String raw = typeName.trim();
+        String base = raw.toUpperCase(Locale.ROOT);
+        int paren = base.indexOf('(');
+        if (paren > 0) {
+            validateDdlType(raw);
+            return raw;
+        }
+        return switch (base) {
+            case "DECIMAL", "NUMERIC" -> columnSize > 0
+                    ? base + "(" + columnSize + "," + Math.max(decimalDigits, 0) + ")"
+                    : "DECIMAL(18,4)";
+            case "VARCHAR", "CHAR", "VARBINARY", "BINARY" -> {
+                int len = columnSize > 0 ? columnSize : ("CHAR".equals(base) ? 1 : DEFAULT_VARCHAR_LEN);
+                yield base + "(" + Math.min(len, MAX_VARCHAR_LEN) + ")";
+            }
+            case "BIT" -> columnSize > 0 ? "BIT(" + columnSize + ")" : "BIT(1)";
+            case "TINYINT", "SMALLINT", "MEDIUMINT", "INT", "INTEGER", "BIGINT" -> {
+                String intType = "INTEGER".equals(base) ? "INT" : base;
+                yield columnSize > 0 ? intType + "(" + columnSize + ")" : intType;
+            }
+            case "FLOAT", "DOUBLE" -> columnSize > 0 && decimalDigits >= 0
+                    ? base + "(" + columnSize + "," + decimalDigits + ")"
+                    : base;
+            default -> base;
+        };
+    }
+
+    /**
+     * 将数据库类型名映射为允许的 DDL 类型（无长度元数据时使用）。
      */
     private String mapSqlType(String typeName) {
+        return mapSqlType(typeName, 0, 0);
+    }
+
+    /**
+     * 将 JDBC 列类型映射为数仓 DDL 类型；MySQL 要求 VARCHAR/CHAR 必须带长度。
+     *
+     * @param typeName       TYPE_NAME
+     * @param columnSize     COLUMN_SIZE（VARCHAR 长度或 DECIMAL 精度）
+     * @param decimalDigits  DECIMAL_DIGITS（小数位）
+     */
+    private String mapSqlType(String typeName, int columnSize, int decimalDigits) {
         if (typeName == null || typeName.isBlank()) {
-            return "VARCHAR(512)";
+            return "VARCHAR(" + DEFAULT_VARCHAR_LEN + ")";
         }
         String normalized = typeName.trim().toUpperCase();
         if (normalized.startsWith("VARCHAR")) {
-            return normalized.length() > 20 ? "VARCHAR(512)" : normalized;
+            if (normalized.contains("(")) {
+                return normalized.length() > 48 ? "VARCHAR(" + DEFAULT_VARCHAR_LEN + ")" : normalized;
+            }
+            return "VARCHAR(" + effectiveVarcharLength(columnSize) + ")";
+        }
+        if (normalized.equals("CHAR") || (normalized.startsWith("CHAR") && !normalized.contains("("))) {
+            int len = columnSize > 0 ? Math.min(columnSize, 255) : 64;
+            return "VARCHAR(" + effectiveVarcharLength(len) + ")";
         }
         for (String allowed : ALLOWED_SQL_TYPES) {
             if (normalized.equals(allowed) || normalized.startsWith(allowed + "(")) {
-                return typeName.trim();
+                return normalized;
             }
         }
         if (normalized.contains("INT")) {
             return "BIGINT";
         }
-        if (normalized.contains("DECIMAL") || normalized.contains("DOUBLE") || normalized.contains("FLOAT")
-                || normalized.contains("NUMERIC")) {
+        if (normalized.contains("DECIMAL") || normalized.contains("NUMERIC")) {
+            if (normalized.contains("(")) {
+                return normalized;
+            }
+            int precision = columnSize > 0 ? Math.min(columnSize, 65) : 18;
+            int scale = decimalDigits >= 0 ? Math.min(decimalDigits, 30) : 4;
+            if (scale > precision) {
+                scale = Math.min(scale, precision);
+            }
+            return "DECIMAL(" + precision + "," + scale + ")";
+        }
+        if (normalized.contains("DOUBLE") || normalized.contains("FLOAT")) {
             return "DOUBLE";
         }
-        if (normalized.contains("CHAR") || normalized.contains("TEXT")) {
-            return "VARCHAR(512)";
+        if (normalized.contains("TEXT") || normalized.contains("CLOB")) {
+            return "TEXT";
+        }
+        if (normalized.contains("BLOB") || normalized.contains("BINARY")) {
+            return "BLOB";
         }
         if (normalized.contains("DATE") || normalized.contains("TIME")) {
             return normalized.contains("TIME") && !normalized.contains("DATE") ? "TIMESTAMP" : "DATETIME";
@@ -599,7 +781,14 @@ public class JdbcDataSourceConnector implements DataSourceConnector {
         if (normalized.contains("BOOL") || normalized.contains("BIT")) {
             return "BOOLEAN";
         }
-        return "VARCHAR(512)";
+        return "VARCHAR(" + DEFAULT_VARCHAR_LEN + ")";
+    }
+
+    private static int effectiveVarcharLength(int columnSize) {
+        if (columnSize <= 0) {
+            return DEFAULT_VARCHAR_LEN;
+        }
+        return Math.min(Math.max(columnSize, 1), MAX_VARCHAR_LEN);
     }
 
     /**

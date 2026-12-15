@@ -198,7 +198,7 @@ export default function BuddyPage() {
             {BRAND.shortAssistant}
           </Typography.Title>
           <Typography.Paragraph type="secondary" style={{ marginBottom: 0 }}>
-            统一对话入口 · 自动路由 ETL、问数、目录、语义与治理 Agent
+            问数 Workflow · 规划/澄清/建仓/审批/续跑；ETL 清洗只是其中一环（衍生草案见「数据清洗 ETL」列表）
           </Typography.Paragraph>
         </div>
 

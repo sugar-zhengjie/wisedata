@@ -32,7 +32,7 @@ public class EtlFlowNode {
     private String nodeName;
 
     @TableField("node_type")
-    @ApiModelProperty(value = "节点类型", example = "CLEAN", notes = "CLEAN=清洗; NORMALIZE=仅查询澄清与规范化")
+    @ApiModelProperty(value = "节点类型", example = "FILTER_ROWS", notes = "INPUT/OUTPUT 或加工节点如 FILTER_ROWS、GROUP_AGGREGATE")
     private String nodeType;
 
     @TableField("position_x")

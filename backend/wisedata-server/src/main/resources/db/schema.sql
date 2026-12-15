@@ -117,6 +117,7 @@ CREATE TABLE IF NOT EXISTS etl_flow (
     output_dataset_id   BIGINT,
     description         VARCHAR(1024),
     source_session_key  VARCHAR(64) COMMENT '问数规划来源会话 Key',
+    chat_session_key    VARCHAR(64) COMMENT 'ETL 流程 AI 对话会话 Key',
     enabled             TINYINT(1) DEFAULT 1,
     created_at          DATETIME DEFAULT CURRENT_TIMESTAMP,
     updated_at          DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
@@ -210,8 +211,10 @@ CREATE TABLE IF NOT EXISTS etl_node_dataset (
 -- ALTER TABLE biz_knowledge_term ADD COLUMN table_name VARCHAR(128) COMMENT '映射物理表名' AFTER column_name;
 
 INSERT INTO etl_node_template (name, transform_type, fixed_prompt_template) VALUES
-('选择列', 'SELECT_COLUMNS', '你是ETL清洗助手。输入数据集：{inputDatasets}。任务：{userPrompt}。请使用 selectColumns 工具选择需要的列，先 previewSample 确认结果。'),
-('筛选行', 'FILTER_ROWS', '你是ETL清洗助手。输入数据集：{inputDatasets}。任务：{userPrompt}。请使用 filterRows 工具按条件筛选，先 previewSample 确认结果。'),
-('分组聚合', 'GROUP_AGGREGATE', '你是ETL清洗助手。输入数据集：{inputDatasets}。任务：{userPrompt}。请使用 groupAggregate 工具完成聚合。'),
-('关联数据', 'JOIN', '你是ETL清洗助手。输入数据集：{inputDatasets}。任务：{userPrompt}。请使用 joinDatasets 工具完成关联。'),
-('查询澄清与规范化', 'NORMALIZE', '请理解用户意图：{userPrompt}。输入数据集：{inputDatasets}。本节点仅做查询澄清、术语解析与时间规范化，不执行数据变换。');
+('选择列', 'SELECT_COLUMNS', '输入：{inputDatasets}。{userPrompt}。请使用 selectColumns，并 previewSample 确认。'),
+('筛选行', 'FILTER_ROWS', '输入：{inputDatasets}。{userPrompt}。请使用 filterRows，并 previewSample 确认。'),
+('去重', 'DEDUPLICATE', '输入：{inputDatasets}。{userPrompt}。请使用 distinctRows 去重。'),
+('分组聚合', 'GROUP_AGGREGATE', '输入：{inputDatasets}。{userPrompt}。请使用 groupAggregate。'),
+('关联数据', 'JOIN', '输入：{inputDatasets}。{userPrompt}。请使用 joinDatasets。'),
+('空值填充', 'FILL_NULL', '输入：{inputDatasets}。{userPrompt}。请使用 fillNull。'),
+('值替换', 'REPLACE_VALUES', '输入：{inputDatasets}。{userPrompt}。请使用 replaceValues。');

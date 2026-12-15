@@ -3,13 +3,13 @@ package com.wisedata.server.controller;
 import com.wisedata.common.web.R;
 import com.wisedata.core.warehouse.WarehouseReuseService;
 import com.wisedata.core.warehouse.dto.WarehouseBuildPlan;
-import com.wisedata.etl.flow.FlowDraftGenerator;
-import com.wisedata.etl.flow.FlowService;
-import com.wisedata.etl.flow.dto.FlowSaveRequest;
+import com.wisedata.etl.flow.EtlFlowAiService;
+import com.wisedata.etl.flow.dto.EtlAiDraftRequest;
 import com.wisedata.server.warehouse.WarehouseAskService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.List;
 import java.util.Map;
 
 @RestController
@@ -18,8 +18,7 @@ import java.util.Map;
 public class WarehouseController {
 
     private final WarehouseReuseService warehouseReuseService;
-    private final FlowDraftGenerator flowDraftGenerator;
-    private final FlowService flowService;
+    private final EtlFlowAiService etlFlowAiService;
     private final WarehouseAskService warehouseAskService;
     private final com.wisedata.core.knowledge.HybridKnowledgeRetriever hybridKnowledgeRetriever;
 
@@ -35,13 +34,19 @@ public class WarehouseController {
 
     @PostMapping("/flows/draft-from-plan")
     public R<Object> draftFromPlan(@RequestBody Map<String, Object> body) {
-        String message = String.valueOf(body.getOrDefault("message", ""));
-        WarehouseBuildPlan plan = warehouseReuseService.plan(message);
-        FlowSaveRequest draft = flowDraftGenerator.fromPlan(
-                body.get("name") != null ? String.valueOf(body.get("name")) : "draft",
-                plan,
-                message);
-        return R.ok(flowService.saveFlow(draft));
+        EtlAiDraftRequest req = new EtlAiDraftRequest();
+        req.setMessage(String.valueOf(body.getOrDefault("message", "")));
+        if (body.get("name") != null) {
+            req.setName(String.valueOf(body.get("name")));
+        }
+        Object ids = body.get("inputDatasetIds");
+        if (ids instanceof List<?> list) {
+            req.setDatasetIds(list.stream()
+                    .filter(Number.class::isInstance)
+                    .map(n -> ((Number) n).longValue())
+                    .toList());
+        }
+        return R.ok(etlFlowAiService.draftFromAi(req).getFlow());
     }
 
     @GetMapping("/rag/debug")

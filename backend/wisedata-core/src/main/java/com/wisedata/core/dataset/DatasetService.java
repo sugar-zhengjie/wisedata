@@ -2,6 +2,7 @@ package com.wisedata.core.dataset;
 
 
 
+import com.wisedata.common.context.ProjectContext;
 import com.wisedata.common.context.ProjectContextHolder;
 import com.wisedata.common.enums.DatasetLayer;
 
@@ -30,6 +31,8 @@ import com.wisedata.core.dataset.dto.DatasetColumnRequest;
 import com.wisedata.core.dataset.dto.DatasetRequest;
 
 import com.wisedata.core.dataset.dto.RegisterOdsRequest;
+import com.wisedata.core.dataset.dto.ImportFileResult;
+import com.wisedata.core.dataset.dto.RegisterOdsResult;
 
 import com.wisedata.core.entity.DsDataset;
 
@@ -69,6 +72,7 @@ import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.ss.usermodel.Workbook;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 
 import org.springframework.transaction.annotation.Transactional;
@@ -81,8 +85,9 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.time.LocalDateTime;
 
-import java.util.Arrays;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Locale;
 
 import java.util.LinkedHashMap;
 
@@ -114,7 +119,7 @@ public class DatasetService {
 
     private static final int MAX_IMPORT_ROWS = 500_000;
 
-
+    private static final int ODS_REGISTER_SAMPLE_ROWS = 10;
 
     private final DsDatasetMapper datasetMapper;
 
@@ -139,6 +144,8 @@ public class DatasetService {
     private final org.springframework.beans.factory.ObjectProvider<com.wisedata.core.knowledge.SchemaVectorService> schemaVectorService;
 
     private final ObjectMapper objectMapper;
+
+    private final ObjectProvider<DatasetSyncWorker> datasetSyncWorker;
 
 
 
@@ -268,11 +275,7 @@ public class DatasetService {
 
         entity.setSourceRef(request.getSourceRef());
 
-        entity.setStorageType(StringUtils.hasText(request.getStorageType())
-
-                ? request.getStorageType()
-
-                : StorageType.WAREHOUSE_TABLE.name());
+        entity.setStorageType(StorageType.WAREHOUSE_TABLE.name());
 
         entity.setStorageRef(storageRef);
 
@@ -330,7 +333,7 @@ public class DatasetService {
      */
     @Transactional
 
-    public DsDataset registerOds(RegisterOdsRequest request) {
+    public RegisterOdsResult registerOds(RegisterOdsRequest request) {
 
         String code = WarehouseTableNaming.normalizeCode(request.getCode());
 
@@ -338,27 +341,23 @@ public class DatasetService {
 
         SqlIdentifierValidator.validateTableName(request.getSourceTable());
 
-
-
         DataSourceConnector sourceConnector = connectorFactory.create(request.getDatasourceId());
 
         TableSchema schema = sourceConnector.readSchema(request.getSourceTable());
 
         String targetTable = WarehouseTableNaming.tableNameForContext(DatasetLayer.ODS.name(), code);
 
-
-
         DatasetRequest dsReq = buildDatasetRequest(code, request, targetTable, schema);
 
         DsDataset dataset = save(dsReq);
 
-
-
         try {
 
-            long rows = warehouseDatasetService.copyFromSource(sourceConnector, request.getSourceTable(), targetTable);
+            long sampleRows = warehouseDatasetService.copySampleFromSource(
 
-            dataset.setRowCount(rows);
+                    sourceConnector, request.getSourceTable(), targetTable, ODS_REGISTER_SAMPLE_ROWS);
+
+            dataset.setRowCount(sampleRows);
 
             datasetMapper.updateById(dataset);
 
@@ -369,8 +368,6 @@ public class DatasetService {
             throw new BizException("register ODS failed: " + e.getMessage());
 
         }
-
-
 
         DsSyncTask task = new DsSyncTask();
 
@@ -386,23 +383,130 @@ public class DatasetService {
 
         syncTaskMapper.insert(task);
 
-        return dataset;
+        DsSyncLog fullSyncLog = insertRunningSyncLog(dataset.getId());
+
+        datasetSyncWorker.getObject().runFullSync(fullSyncLog.getId(), captureProjectContext());
+
+        return new RegisterOdsResult(dataset, fullSyncLog);
 
     }
 
 
 
     /**
-     * 手动同步数据集，从外部数据源复制到数仓。
-     *
-     * @param datasetId 数据集 ID
-     * @return 同步日志
+     * 提交异步全量同步（先做源表字段与数据集字段设计一致性校验）。
      */
-    @Transactional
-
-    public DsSyncLog syncDataset(Long datasetId) {
+    public DsSyncLog startSyncDataset(Long datasetId) {
 
         DsDataset dataset = getById(datasetId);
+
+        assertNoRunningSync(datasetId);
+
+        if (dataset.getDatasourceId() == null || !StringUtils.hasText(dataset.getSourceRef())) {
+
+            throw new BizException("dataset has no external source to sync");
+
+        }
+
+        assertSourceSupportsDatasetColumns(dataset);
+
+        DsSyncLog log = insertRunningSyncLog(datasetId);
+
+        datasetSyncWorker.getObject().runFullSync(log.getId(), captureProjectContext());
+
+        return log;
+
+    }
+
+
+
+    /**
+     * 异步任务：执行全量同步并更新日志（由 {@link DatasetSyncWorker} 调用）。
+     */
+    public void completeFullSync(long syncLogId) {
+
+        DsSyncLog syncLog = syncLogMapper.selectById(syncLogId);
+
+        if (syncLog == null) {
+
+            return;
+
+        }
+
+        if (!"RUNNING".equals(syncLog.getStatus())) {
+
+            return;
+
+        }
+
+        try {
+
+            DsDataset dataset = getById(syncLog.getDatasetId());
+
+            SqlIdentifierValidator.validateTableName(dataset.getSourceRef());
+
+            DataSourceConnector sourceConnector = connectorFactory.create(dataset.getDatasourceId());
+
+            assertSourceSupportsDatasetColumns(dataset);
+
+            String targetTable = resolveWarehouseTable(dataset);
+
+            long rows = warehouseDatasetService.copyFromSource(
+
+                    sourceConnector, dataset.getSourceRef(), targetTable);
+
+            dataset.setRowCount(rows);
+
+            dataset.setStorageRef(targetTable);
+
+            dataset.setUpdatedAt(LocalDateTime.now());
+
+            datasetMapper.updateById(dataset);
+
+            syncLog.setRowsSynced(rows);
+
+            syncLog.setStatus("SUCCESS");
+
+            schemaVectorService.ifAvailable(s -> s.reindexDataset(dataset.getId()));
+
+        } catch (Exception e) {
+
+            syncLog.setStatus("FAILED");
+
+            syncLog.setErrorMsg(e.getMessage());
+
+            log.warn("full sync failed, datasetId={}, syncLogId={}: {}", syncLog.getDatasetId(), syncLogId, e.getMessage());
+
+        }
+
+        syncLog.setFinishedAt(LocalDateTime.now());
+
+        syncLogMapper.updateById(syncLog);
+
+    }
+
+
+
+    /**
+     * 最近一条同步日志。
+     */
+    public DsSyncLog latestSyncLog(Long datasetId) {
+
+        getById(datasetId);
+
+        return syncLogMapper.selectOne(new LambdaQueryWrapper<DsSyncLog>()
+
+                .eq(DsSyncLog::getDatasetId, datasetId)
+
+                .orderByDesc(DsSyncLog::getId)
+
+                .last("LIMIT 1"));
+
+    }
+
+
+
+    private DsSyncLog insertRunningSyncLog(Long datasetId) {
 
         DsSyncLog log = new DsSyncLog();
 
@@ -416,55 +520,90 @@ public class DatasetService {
 
         syncLogMapper.insert(log);
 
-        try {
+        return log;
 
-            if (dataset.getDatasourceId() == null || !StringUtils.hasText(dataset.getSourceRef())) {
+    }
 
-                throw new BizException("dataset has no external source to sync");
 
-            }
 
-            SqlIdentifierValidator.validateTableName(dataset.getSourceRef());
+    private void assertNoRunningSync(Long datasetId) {
 
-            DataSourceConnector sourceConnector = connectorFactory.create(dataset.getDatasourceId());
+        Long running = syncLogMapper.selectCount(new LambdaQueryWrapper<DsSyncLog>()
 
-            String targetTable = resolveWarehouseTable(dataset);
+                .eq(DsSyncLog::getDatasetId, datasetId)
 
-            long rows = warehouseDatasetService.copyFromSource(
+                .eq(DsSyncLog::getStatus, "RUNNING"));
 
-                    sourceConnector, dataset.getSourceRef(), targetTable);
+        if (running != null && running > 0) {
 
-            refreshColumnsFromSchema(datasetId, sourceConnector.readSchema(dataset.getSourceRef()));
-
-            log.setRowsSynced(rows);
-
-            log.setStatus("SUCCESS");
-
-            dataset.setRowCount(rows);
-
-            dataset.setStorageRef(targetTable);
-
-            datasetMapper.updateById(dataset);
-
-        } catch (Exception e) {
-
-            log.setStatus("FAILED");
-
-            log.setErrorMsg(e.getMessage());
-
-            log.setFinishedAt(LocalDateTime.now());
-
-            syncLogMapper.updateById(log);
-
-            throw new BizException("sync failed: " + e.getMessage());
+            throw new BizException("已有全量同步进行中，请稍后再试");
 
         }
 
-        log.setFinishedAt(LocalDateTime.now());
+    }
 
-        syncLogMapper.updateById(log);
 
-        return log;
+
+    /**
+     * 校验数据集「字段设计」中的列在源表中仍存在（源表删字段时需先在字段设计中调整）。
+     */
+    public void assertSourceSupportsDatasetColumns(DsDataset dataset) {
+
+        List<DsDatasetColumn> defined = listColumns(dataset.getId());
+
+        if (defined.isEmpty()) {
+
+            return;
+
+        }
+
+        DataSourceConnector sourceConnector = connectorFactory.create(dataset.getDatasourceId());
+
+        TableSchema sourceSchema = sourceConnector.readSchema(dataset.getSourceRef());
+
+        Set<String> sourceNames = sourceSchema.getColumns().stream()
+
+                .map(ColumnSchema::getName)
+
+                .filter(StringUtils::hasText)
+
+                .map(name -> name.toLowerCase(Locale.ROOT))
+
+                .collect(Collectors.toCollection(LinkedHashSet::new));
+
+        List<String> missing = defined.stream()
+
+                .map(DsDatasetColumn::getColumnName)
+
+                .filter(StringUtils::hasText)
+
+                .filter(name -> !sourceNames.contains(name.toLowerCase(Locale.ROOT)))
+
+                .toList();
+
+        if (!missing.isEmpty()) {
+
+            throw new BizException("同步失败：源表字段已变更，缺少字段 " + String.join(", ", missing)
+
+                    + "。请在「字段设计」中调整列定义后再同步");
+
+        }
+
+    }
+
+
+
+    private ProjectContext captureProjectContext() {
+
+        ProjectContext ctx = ProjectContextHolder.get();
+
+        if (ctx != null) {
+
+            return ctx;
+
+        }
+
+        return new ProjectContext(ProjectContextHolder.requireProjectId(), ProjectContextHolder.requireProjectCode());
 
     }
 
@@ -482,7 +621,7 @@ public class DatasetService {
      */
     @Transactional
 
-    public DsDataset importCsv(MultipartFile file, String code, String name, String layer, String remark) throws Exception {
+    public ImportFileResult importCsv(MultipartFile file, String code, String name, String layer, String remark) throws Exception {
 
         validateUploadFile(file, "csv");
 
@@ -518,7 +657,7 @@ public class DatasetService {
      */
     @Transactional
 
-    public DsDataset importCsv(MultipartFile file, String code, String name) throws Exception {
+    public ImportFileResult importCsv(MultipartFile file, String code, String name) throws Exception {
 
         return importCsv(file, code, name, DatasetLayer.ODS.name(), null);
 
@@ -536,7 +675,7 @@ public class DatasetService {
      */
     @Transactional
 
-    public DsDataset importExcel(MultipartFile file, String code, String name) throws Exception {
+    public ImportFileResult importExcel(MultipartFile file, String code, String name) throws Exception {
 
         validateUploadFile(file, "xlsx");
 
@@ -752,7 +891,7 @@ public class DatasetService {
      * @param rows    数据行
      * @return 导入后的数据集
      */
-    private DsDataset importTabular(String code, String name, String layer, String remark,
+    private ImportFileResult importTabular(String code, String name, String layer, String remark,
 
                                     String[] headers, List<Map<String, Object>> rows) {
 
@@ -818,13 +957,15 @@ public class DatasetService {
 
         DsDataset dataset = save(request);
 
+        List<Map<String, Object>> sampleRows = physicalRows.subList(
 
+                0, Math.min(ODS_REGISTER_SAMPLE_ROWS, physicalRows.size()));
 
         try {
 
-            warehouseDatasetService.replaceTable(tableName, columnSchemas, physicalRows);
+            warehouseDatasetService.replaceTable(tableName, columnSchemas, sampleRows);
 
-            dataset.setRowCount((long) physicalRows.size());
+            dataset.setRowCount((long) sampleRows.size());
 
             dataset.setSchemaJson(toSchemaJson(columns));
 
@@ -840,7 +981,68 @@ public class DatasetService {
 
         }
 
-        return dataset;
+        DsSyncLog importLog = insertRunningSyncLog(dataset.getId());
+
+        datasetSyncWorker.getObject().runTabularImport(
+
+                importLog.getId(), captureProjectContext(), dataset.getId(), tableName, columnSchemas,
+
+                new ArrayList<>(physicalRows));
+
+        return new ImportFileResult(dataset, importLog);
+
+    }
+
+
+
+    /**
+     * 文件导入后台任务：全量写入数仓表。
+     */
+    public void completeTabularImport(long syncLogId, Long datasetId, String tableName,
+
+                                      List<ColumnSchema> columnSchemas, List<Map<String, Object>> rows) {
+
+        DsSyncLog syncLog = syncLogMapper.selectById(syncLogId);
+
+        if (syncLog == null || !"RUNNING".equals(syncLog.getStatus())) {
+
+            return;
+
+        }
+
+        try {
+
+            DsDataset dataset = getById(datasetId);
+
+            long rowCount = warehouseDatasetService.replaceTable(tableName, columnSchemas, rows);
+
+            dataset.setRowCount(rowCount);
+
+            dataset.setStorageRef(tableName);
+
+            dataset.setUpdatedAt(LocalDateTime.now());
+
+            datasetMapper.updateById(dataset);
+
+            syncLog.setRowsSynced(rowCount);
+
+            syncLog.setStatus("SUCCESS");
+
+            schemaVectorService.ifAvailable(s -> s.reindexDataset(datasetId));
+
+        } catch (Exception e) {
+
+            syncLog.setStatus("FAILED");
+
+            syncLog.setErrorMsg(e.getMessage());
+
+            log.warn("tabular import async failed, datasetId={}, syncLogId={}: {}", datasetId, syncLogId, e.getMessage());
+
+        }
+
+        syncLog.setFinishedAt(LocalDateTime.now());
+
+        syncLogMapper.updateById(syncLog);
 
     }
 
@@ -942,6 +1144,28 @@ public class DatasetService {
     }
 
 
+
+    /**
+     * 删除数据集：可选删除数仓物理表，并清理同步记录与 Schema 向量。
+     *
+     * @param id                数据集 ID
+     * @param dropPhysicalTable 是否 DROP 数仓物理表（仅 WAREHOUSE_TABLE）
+     */
+    @Transactional
+    public void delete(Long id, boolean dropPhysicalTable) {
+        DsDataset dataset = getById(id);
+        schemaVectorService.ifAvailable(s -> s.purgeDataset(id));
+
+        if (dropPhysicalTable
+                && StorageType.WAREHOUSE_TABLE.name().equals(dataset.getStorageType())
+                && StringUtils.hasText(dataset.getStorageRef())) {
+            warehouseDatasetService.dropTableIfExists(dataset.getStorageRef());
+        }
+
+        syncLogMapper.delete(new LambdaQueryWrapper<DsSyncLog>().eq(DsSyncLog::getDatasetId, id));
+        syncTaskMapper.delete(new LambdaQueryWrapper<DsSyncTask>().eq(DsSyncTask::getDatasetId, id));
+        deleteDatasetMetadata(id);
+    }
 
     /**
      * 删除数据集元数据及其列定义。

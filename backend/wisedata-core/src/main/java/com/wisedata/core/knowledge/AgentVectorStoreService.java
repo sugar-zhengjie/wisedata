@@ -13,6 +13,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
@@ -21,6 +22,24 @@ import java.util.stream.Collectors;
 @Service
 @RequiredArgsConstructor
 public class AgentVectorStoreService {
+
+    private static final Set<String> UPSERT_DELETE_KEYS = Set.of(
+            "projectId",
+            "vectorType",
+            "chunkId",
+            "businessTermId",
+            "agentKnowledgeId",
+            "agentId",
+            "sourceType",
+            "sourceId",
+            "datasetId",
+            "columnName",
+            "tableName",
+            "flowId",
+            "jobRunId",
+            "nodeId",
+            "nodeKey",
+            "layer");
 
     private final AiModelRegistry modelRegistry;
 
@@ -48,8 +67,34 @@ public class AgentVectorStoreService {
      * @param document 待 upsert 的文档
      */
     public void upsert(Document document) {
-        deleteByMetadata(document.getMetadata());
+        deleteByMetadata(deleteKeysForUpsert(document.getMetadata()));
         add(document);
+    }
+
+    /**
+     * upsert 前删除旧向量时只用稳定标识字段，避免对 summary 等长文本做 filter 导致 PG 删除失败。
+     */
+    private Map<String, Object> deleteKeysForUpsert(Map<String, Object> metadata) {
+        if (metadata == null || metadata.isEmpty()) {
+            return Map.of();
+        }
+        LinkedHashMap<String, Object> keys = new LinkedHashMap<>();
+        for (String key : UPSERT_DELETE_KEYS) {
+            Object value = metadata.get(key);
+            if (value != null) {
+                keys.put(key, value);
+            }
+        }
+        if (keys.containsKey("chunkId") && keys.containsKey("vectorType")) {
+            LinkedHashMap<String, Object> narrow = new LinkedHashMap<>();
+            if (keys.containsKey("projectId")) {
+                narrow.put("projectId", keys.get("projectId"));
+            }
+            narrow.put("vectorType", keys.get("vectorType"));
+            narrow.put("chunkId", keys.get("chunkId"));
+            return narrow;
+        }
+        return keys;
     }
 
     /**

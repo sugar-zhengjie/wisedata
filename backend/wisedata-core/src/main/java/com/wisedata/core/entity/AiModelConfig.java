@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import io.swagger.annotations.ApiModel;
 import io.swagger.annotations.ApiModelProperty;
 import lombok.Data;
@@ -39,9 +40,14 @@ public class AiModelConfig {
     @ApiModelProperty(value = "API基础地址")
     private String baseUrl;
 
+    @JsonIgnore
     @TableField("api_key_cipher")
-    @ApiModelProperty(value = "API Key密文")
+    @ApiModelProperty(value = "API Key密文", hidden = true)
     private String apiKeyCipher;
+
+    @TableField(exist = false)
+    @ApiModelProperty(value = "API Key明文，查询与保存后回显")
+    private String apiKey;
 
     @TableField("model_name")
     @ApiModelProperty(value = "模型名称")

@@ -1,21 +1,27 @@
-import { Button, Input, Space, Table, Upload, message } from 'antd'
+import { Alert, Button, Input, Progress, Select, Space, Table, Typography, Upload, message } from 'antd'
+import type { UploadProps } from 'antd'
 import { useEffect, useState } from 'react'
-import { knowledgeApi } from '../api'
-import type { AgentKnowledgeDoc } from '../api/types'
+import { datasetApi, knowledgeApi, resolveBrowserFile } from '../api'
+import type { AgentKnowledgeDoc, DsDataset } from '../api/types'
 import { useAsyncAction } from '../hooks/useAsyncAction'
 
 export default function KnowledgeDocsPage() {
   const [list, setList] = useState<AgentKnowledgeDoc[]>([])
   const [loading, setLoading] = useState(false)
+  const [datasets, setDatasets] = useState<DsDataset[]>([])
   const [schemaQ, setSchemaQ] = useState('')
   const [schemaResult, setSchemaResult] = useState<{ text: string }[]>([])
-  const [reindexId, setReindexId] = useState('')
+  const [reindexId, setReindexId] = useState<number>()
+  const [uploadPct, setUploadPct] = useState<number | null>(null)
+  const [uploadPhase, setUploadPhase] = useState<'upload' | 'merge'>('upload')
   const { withLoading, isLoading } = useAsyncAction()
 
   const load = async () => {
     setLoading(true)
     try {
-      setList(await knowledgeApi.listDocs())
+      const [docs, ds] = await Promise.all([knowledgeApi.listDocs(), datasetApi.list()])
+      setList(docs)
+      setDatasets(ds)
     } finally {
       setLoading(false)
     }
@@ -25,30 +31,52 @@ export default function KnowledgeDocsPage() {
     load()
   }, [])
 
-  const upload = (file: File) => {
-    withLoading('upload', async () => {
-      await knowledgeApi.uploadDoc(file)
+  const runDocUpload = async (raw: File | Blob) => {
+    const file = resolveBrowserFile(raw)
+    const large = file.size > 8 * 1024 * 1024
+    await withLoading('upload', async () => {
+      setUploadPct(0)
+      const doc = await knowledgeApi.uploadDoc(file, 'etl', (pct, phase) => {
+        setUploadPct(pct)
+        setUploadPhase(phase)
+      })
+      setUploadPct(null)
       await load()
-    }, { successMessage: '上传成功' })
-    return false
+      if (doc.status === 'PROCESSING' || large) {
+        message.success('文件已上传，正在后台解析并向量化，可稍后刷新查看状态')
+      }
+    }, { successMessage: large ? undefined : '上传并向量化完成' })
   }
 
-  const searchSchema = () => {
-    if (!schemaQ.trim()) return
+  const customUpload: UploadProps['customRequest'] = (options) => {
+    const { file, onSuccess, onError } = options
+    runDocUpload(file as File)
+      .then(() => onSuccess?.({}))
+      .catch((err) => onError?.(err as Error))
+  }
+
+  const searchSchema = (value?: string) => {
+    const q = (value ?? schemaQ).trim()
+    if (!q) {
+      message.warning('请输入 Schema 检索关键词')
+      return
+    }
     withLoading('search-schema', async () => {
-      const docs = await knowledgeApi.searchSchema(schemaQ)
+      const docs = await knowledgeApi.searchSchema(q)
       setSchemaResult(docs.map((d) => ({ text: d.text })))
+      if (docs.length === 0) {
+        message.info('未命中向量，请确认已对该数据集执行「重建索引」且 EMBEDDING / 向量库可用')
+      }
     })
   }
 
   const reindex = () => {
-    const id = Number(reindexId)
-    if (!id) {
-      message.warning('请输入 datasetId')
+    if (!reindexId) {
+      message.warning('请选择要重建的数据集')
       return
     }
     withLoading('reindex', async () => {
-      await knowledgeApi.reindexSchema(id)
+      await knowledgeApi.reindexSchema(reindexId)
     }, { successMessage: 'Schema 向量重建成功' })
   }
 
@@ -56,10 +84,23 @@ export default function KnowledgeDocsPage() {
     <div>
       <Space style={{ marginBottom: 16 }} wrap>
         <h2 style={{ margin: 0 }}>知识文档</h2>
-        <Upload beforeUpload={upload} showUploadList={false} accept=".txt,.md,.pdf,.doc,.docx" disabled={isLoading('upload')}>
+        <Upload
+          customRequest={customUpload}
+          showUploadList={false}
+          accept=".txt,.md,.pdf,.doc,.docx"
+          disabled={isLoading('upload')}
+        >
           <Button type="primary" loading={isLoading('upload')}>上传文档</Button>
         </Upload>
       </Space>
+      {uploadPct != null && (
+        <Progress
+          percent={uploadPct}
+          style={{ marginBottom: 16, maxWidth: 480 }}
+          status="active"
+          format={() => (uploadPhase === 'merge' ? '合并文件…' : '上传分片…')}
+        />
+      )}
 
       <Table
         rowKey="id"
@@ -76,18 +117,45 @@ export default function KnowledgeDocsPage() {
       />
 
       <div style={{ marginTop: 32 }}>
-        <h3>Schema 向量</h3>
-        <Space wrap style={{ marginBottom: 12 }}>
+        <Typography.Title level={4} style={{ marginTop: 0 }}>Schema 向量</Typography.Title>
+        <Alert
+          type="info"
+          showIcon
+          style={{ marginBottom: 12 }}
+          message="表结构语义检索"
+          description={
+            <>
+              <strong>重建索引</strong>：把所选数据集的表名、字段名与注释写入 PostgreSQL 向量库（需已配置 EMBEDDING 与 pgvector）。
+              保存数据集、CSV 导入或「数据集」页的 Reindex 也会触发重建。
+              <br />
+              <strong>搜索</strong>：在已向量化入库的 Schema 中做语义检索（调用 GET /api/knowledge/schema/search）。
+            </>
+          }
+        />
+        <Space wrap style={{ marginBottom: 12 }} align="start">
           <Input.Search
-            placeholder="Schema 语义检索"
+            placeholder="例如：订单金额、医学编码字段"
             value={schemaQ}
             onChange={(e) => setSchemaQ(e.target.value)}
-            onSearch={searchSchema}
+            onSearch={(v) => searchSchema(v)}
+            enterButton="搜索"
             loading={isLoading('search-schema')}
-            style={{ width: 320 }}
+            style={{ width: 360 }}
           />
-          <Input placeholder="datasetId" value={reindexId} onChange={(e) => setReindexId(e.target.value)} style={{ width: 120 }} />
-          <Button loading={isLoading('reindex')} onClick={reindex}>重建索引</Button>
+          <Select
+            allowClear
+            placeholder="选择数据集重建索引"
+            style={{ width: 280 }}
+            value={reindexId}
+            options={datasets.filter((d) => d.id != null).map((d) => ({
+              value: d.id as number,
+              label: `#${d.id} ${d.code} (${d.layer ?? '-'})`,
+            }))}
+            onChange={(v) => setReindexId(v)}
+          />
+          <Button type="primary" loading={isLoading('reindex')} onClick={reindex}>
+            重建索引
+          </Button>
         </Space>
         {schemaResult.length > 0 && (
           <ul>{schemaResult.map((r, i) => <li key={i}>{r.text}</li>)}</ul>

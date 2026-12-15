@@ -6,6 +6,7 @@ import com.wisedata.common.enums.SemanticStatus;
 import com.wisedata.core.dataset.DatasetService;
 import com.wisedata.core.entity.DsDataset;
 import com.wisedata.core.entity.SemBinding;
+import com.wisedata.core.entity.SemDimension;
 import com.wisedata.core.entity.SemMetric;
 import com.wisedata.core.config.AskReadyProperties;
 import com.wisedata.core.knowledge.HybridKnowledgeRetriever;
@@ -18,8 +19,11 @@ import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 @Service
@@ -27,7 +31,8 @@ import java.util.Set;
 public class WarehouseReuseService {
 
     private static final Set<String> REUSE_LAYERS = Set.of(
-            DatasetLayer.DWS.name(), DatasetLayer.ADS.name(), DatasetLayer.DWD.name());
+            DatasetLayer.DWS.name(), DatasetLayer.ADS.name(), DatasetLayer.DWD.name(),
+            DatasetLayer.DIM.name(), DatasetLayer.ODS.name());
 
     private final DatasetService datasetService;
     private final SemanticService semanticService;
@@ -60,71 +65,203 @@ public class WarehouseReuseService {
         }
         double ragBoost = Math.min(0.2, rag.size() * 0.03);
         boolean ragWeak = rag.isEmpty() && askReadyProperties.isRequireRagEvidenceForBuild();
-        List<SemMetric> published = semanticService.listPublishedMetrics();
-        SemMetric matched = published.stream()
-                .filter(m -> q.contains(m.getName()) || q.toLowerCase(Locale.ROOT).contains(m.getCode().toLowerCase(Locale.ROOT)))
-                .findFirst()
-                .orElse(null);
-        if (matched != null) {
-            SemBinding binding = semBindingMapper.selectOne(new LambdaQueryWrapper<SemBinding>()
-                    .eq(SemBinding::getLogicalType, "METRIC")
-                    .eq(SemBinding::getLogicalId, matched.getId())
-                    .eq(SemBinding::getStatus, SemanticStatus.PUBLISHED.name())
-                    .last("LIMIT 1"));
-            if (binding != null && binding.getDatasetId() != null) {
-                DsDataset ds = datasetService.getById(binding.getDatasetId());
-                if (REUSE_LAYERS.contains(ds.getLayer())) {
-                    return WarehouseBuildPlan.builder()
-                            .action("REUSE")
-                            .startDatasetId(ds.getId())
-                            .startLayer(ds.getLayer())
-                            .skipLayers(List.of("ODS", "DWD"))
-                            .confidence(0.86 + ragBoost)
-                            .needClarify(false)
-                            .evidence(List.of("metric:" + matched.getCode(), "dataset:" + ds.getId(), "layer:" + ds.getLayer()))
-                            .build();
-                }
+
+        List<String> targetLayers = WarehouseLayerIntentHelper.resolveTargetLayers(q);
+        List<DsDataset> projectSets = datasetService.list();
+        Map<String, Long> reuseByLayer = resolveReuseByLayer(q, targetLayers, projectSets, evidence);
+
+        String highestTarget = targetLayers.get(targetLayers.size() - 1);
+        boolean highestSatisfied = reuseByLayer.containsKey(highestTarget);
+
+        List<String> buildLayers = new ArrayList<>();
+        for (String layer : targetLayers) {
+            if (!reuseByLayer.containsKey(layer)) {
+                buildLayers.add(layer);
             }
         }
-        List<DsDataset> projectSets = datasetService.list();
-        DsDataset dwd = projectSets.stream()
-                .filter(d -> DatasetLayer.DWD.name().equalsIgnoreCase(d.getLayer()))
-                .findFirst()
-                .orElse(null);
-        if (dwd != null) {
-            evidence.add("dwd_candidate:" + dwd.getCode());
-            double conf = 0.62 + ragBoost;
-            boolean clarify = q.length() < 8 || conf < askReadyProperties.getMinConfidenceForExec() || ragWeak;
+
+        Long startDatasetId = null;
+        String startLayer = null;
+        for (int i = targetLayers.size() - 1; i >= 0; i--) {
+            String layer = targetLayers.get(i);
+            if (reuseByLayer.containsKey(layer)) {
+                startDatasetId = reuseByLayer.get(layer);
+                startLayer = layer;
+                break;
+            }
+        }
+        if (startDatasetId == null) {
+            DsDataset ods = firstAtLayer(projectSets, DatasetLayer.ODS.name());
+            if (ods != null) {
+                startDatasetId = ods.getId();
+                startLayer = DatasetLayer.ODS.name();
+            }
+        }
+
+        List<String> skipLayers = new ArrayList<>();
+        for (String layer : targetLayers) {
+            if (reuseByLayer.containsKey(layer) && !buildLayers.contains(layer)) {
+                skipLayers.add(layer);
+            }
+        }
+
+        if (buildLayers.isEmpty() && highestSatisfied && startDatasetId != null) {
+            evidence.add("reuse_layers:" + reuseByLayer.keySet());
             return WarehouseBuildPlan.builder()
-                    .action("PARTIAL")
-                    .startDatasetId(dwd.getId())
-                    .startLayer(DatasetLayer.DWD.name())
-                    .skipLayers(List.of("ODS", "DWD"))
-                    .missingLayers(List.of("DWS", "ADS"))
-                    .confidence(conf)
-                    .needClarify(clarify)
-                    .clarifyHint(clarify ? (ragWeak ? "未检索到足够知识片段，请补充指标、时间范围与维度。" : "请补充时间粒度或维度以便汇总。") : null)
+                    .action("REUSE")
+                    .startDatasetId(startDatasetId)
+                    .startLayer(startLayer)
+                    .targetLayers(targetLayers)
+                    .buildLayers(List.of())
+                    .reuseDatasetByLayer(reuseByLayer)
+                    .skipLayers(skipLayers)
+                    .missingLayers(List.of())
+                    .confidence(0.84 + ragBoost)
+                    .needClarify(false)
                     .evidence(evidence)
                     .build();
         }
-        DsDataset ods = projectSets.stream()
-                .filter(d -> DatasetLayer.ODS.name().equalsIgnoreCase(d.getLayer()))
-                .findFirst()
-                .orElse(null);
-        if (ods != null) {
-            evidence.add("ods:" + ods.getId());
+
+        if (buildLayers.isEmpty() && startDatasetId == null) {
+            double conf = 0.45 + ragBoost;
+            boolean clarify = ragWeak || conf < askReadyProperties.getMinConfidenceForExec();
+            if (projectSets.isEmpty()) {
+                clarify = true;
+            }
+            return WarehouseBuildPlan.builder()
+                    .action("FULL")
+                    .startDatasetId(null)
+                    .startLayer(DatasetLayer.ODS.name())
+                    .targetLayers(targetLayers)
+                    .buildLayers(new ArrayList<>(targetLayers))
+                    .reuseDatasetByLayer(reuseByLayer)
+                    .skipLayers(skipLayers)
+                    .missingLayers(new ArrayList<>(targetLayers))
+                    .confidence(conf)
+                    .needClarify(clarify)
+                    .clarifyHint(clarify ? "当前项目缺少可复用的分层表，且无 ODS 入口；请先注册 ODS 或说明从哪一层接入。" : null)
+                    .evidence(evidence)
+                    .build();
         }
-        double conf = 0.45 + ragBoost;
-        boolean clarify = ragWeak || conf < askReadyProperties.getMinConfidenceForExec() || ods == null;
+
+        double conf = 0.58 + ragBoost + Math.min(0.15, reuseByLayer.size() * 0.05);
+        boolean clarify = q.length() < 8 || conf < askReadyProperties.getMinConfidenceForExec() || ragWeak;
+        String action = reuseByLayer.isEmpty() && DatasetLayer.ODS.name().equalsIgnoreCase(startLayer)
+                ? "FULL" : "PARTIAL";
+        evidence.add("target_layers:" + targetLayers);
+        evidence.add("build_layers:" + buildLayers);
+        evidence.add("reuse:" + reuseByLayer);
         return WarehouseBuildPlan.builder()
-                .action("FULL")
-                .startDatasetId(ods != null ? ods.getId() : null)
-                .startLayer(DatasetLayer.ODS.name())
-                .missingLayers(List.of("DWD", "DWS", "ADS"))
+                .action(action)
+                .startDatasetId(startDatasetId)
+                .startLayer(startLayer)
+                .targetLayers(targetLayers)
+                .buildLayers(buildLayers)
+                .reuseDatasetByLayer(reuseByLayer)
+                .skipLayers(skipLayers)
+                .missingLayers(buildLayers)
                 .confidence(conf)
                 .needClarify(clarify)
-                .clarifyHint(clarify ? (ods == null ? "当前项目无 ODS 数据集，请先导入或注册 ODS。" : "将从 ODS 建仓；知识检索不足或置信度偏低，请确认业务口径与时间范围。") : null)
+                .clarifyHint(clarify ? (ragWeak
+                        ? "未检索到足够知识片段，请补充指标、时间范围与维度。"
+                        : "将复用 " + reuseByLayer.keySet() + "，并仅为 " + buildLayers + " 生成 ETL；请确认口径与时间范围。") : null)
                 .evidence(evidence)
                 .build();
+    }
+
+    /**
+     * 按目标分层扫描：语义指标/维度绑定 + 项目内同层数据集（名称/code 与问句相关）可复用则不入仓。
+     */
+    private Map<String, Long> resolveReuseByLayer(String q, List<String> targetLayers,
+                                                    List<DsDataset> projectSets, List<String> evidence) {
+        Map<String, Long> reuse = new LinkedHashMap<>();
+        String lower = q.toLowerCase(Locale.ROOT);
+
+        for (SemMetric m : semanticService.listPublishedMetrics()) {
+            if (!mentionsSemantic(q, lower, m.getName(), m.getCode())) {
+                continue;
+            }
+            bindDatasetAtLayer(m.getId(), "METRIC", m.getCode(), targetLayers, reuse, evidence);
+        }
+        for (SemDimension d : semanticService.listDimensions(SemanticStatus.PUBLISHED.name())) {
+            if (!mentionsSemantic(q, lower, d.getName(), d.getCode())) {
+                continue;
+            }
+            bindDatasetAtLayer(d.getId(), "DIMENSION", d.getCode(), targetLayers, reuse, evidence);
+        }
+
+        for (String layer : targetLayers) {
+            if (reuse.containsKey(layer)) {
+                continue;
+            }
+            pickDatasetForLayer(layer, projectSets, q, lower).ifPresent(ds -> {
+                reuse.put(layer, ds.getId());
+                evidence.add("dataset_reuse:" + layer + ":" + ds.getCode());
+            });
+        }
+        return reuse;
+    }
+
+    private void bindDatasetAtLayer(Long logicalId, String logicalType, String code,
+                                    List<String> targetLayers, Map<String, Long> reuse, List<String> evidence) {
+        List<SemBinding> bindings = semBindingMapper.selectList(new LambdaQueryWrapper<SemBinding>()
+                .eq(SemBinding::getLogicalType, logicalType)
+                .eq(SemBinding::getLogicalId, logicalId)
+                .eq(SemBinding::getStatus, SemanticStatus.PUBLISHED.name()));
+        for (SemBinding binding : bindings) {
+            if (binding.getDatasetId() == null) {
+                continue;
+            }
+            DsDataset ds = datasetService.getById(binding.getDatasetId());
+            if (ds == null || ds.getLayer() == null) {
+                continue;
+            }
+            String layer = ds.getLayer().toUpperCase(Locale.ROOT);
+            if (!REUSE_LAYERS.contains(layer) || !layerInTargets(targetLayers, layer)) {
+                continue;
+            }
+            reuse.putIfAbsent(layer, ds.getId());
+            evidence.add("semantic_" + logicalType.toLowerCase(Locale.ROOT) + ":" + code + "@" + layer);
+        }
+    }
+
+    private static Optional<DsDataset> pickDatasetForLayer(String layer, List<DsDataset> projectSets,
+                                                           String q, String lower) {
+        List<DsDataset> atLayer = projectSets.stream()
+                .filter(d -> layer.equalsIgnoreCase(d.getLayer()))
+                .toList();
+        if (atLayer.isEmpty()) {
+            return Optional.empty();
+        }
+        for (DsDataset d : atLayer) {
+            if (d.getCode() != null && lower.contains(d.getCode().toLowerCase(Locale.ROOT))) {
+                return Optional.of(d);
+            }
+            if (d.getName() != null && q.contains(d.getName())) {
+                return Optional.of(d);
+            }
+        }
+        if (atLayer.size() == 1) {
+            return Optional.of(atLayer.getFirst());
+        }
+        return Optional.empty();
+    }
+
+    private static DsDataset firstAtLayer(List<DsDataset> sets, String layer) {
+        return sets.stream()
+                .filter(d -> layer.equalsIgnoreCase(d.getLayer()))
+                .findFirst()
+                .orElse(null);
+    }
+
+    private static boolean layerInTargets(List<String> targetLayers, String layer) {
+        return targetLayers.stream().anyMatch(t -> t.equalsIgnoreCase(layer));
+    }
+
+    private static boolean mentionsSemantic(String q, String lower, String name, String code) {
+        if (StringUtils.hasText(name) && q.contains(name)) {
+            return true;
+        }
+        return StringUtils.hasText(code) && lower.contains(code.toLowerCase(Locale.ROOT));
     }
 }

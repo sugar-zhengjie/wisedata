@@ -29,7 +29,7 @@ class FlowGraphLogicHasherTest {
         FlowNodeRequest node = new FlowNodeRequest();
         node.setNodeKey("n1");
         node.setNodeName("清洗");
-        node.setNodeType("CLEAN");
+        node.setNodeType("FILTER_ROWS");
         node.setPrompt(prompt);
         node.setTargetLayer(layer);
         node.setOutputDatasetCode(code);

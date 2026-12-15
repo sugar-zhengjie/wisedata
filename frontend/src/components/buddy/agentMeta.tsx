@@ -27,7 +27,7 @@ export const SUGGESTED_PROMPTS = [
 ]
 
 export const ROUTE_HINTS: Record<string, string> = {
-  '/etl/flows': 'ETL 流程',
+  '/etl/flows': '数据清洗 ETL',
   '/catalog/volumes': 'Volume Catalog',
   '/semantic/metrics': '语义指标',
   '/governance/approvals': '治理审批',

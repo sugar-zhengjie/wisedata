@@ -4,6 +4,11 @@ server:
 spring:
   application:
     name: wisedata-server
+  servlet:
+    multipart:
+      # 知识文档 / 数据集 CSV 等上传（默认 10MB 不足）
+      max-file-size: ${WISEDATA_MAX_UPLOAD_SIZE:64MB}
+      max-request-size: ${WISEDATA_MAX_UPLOAD_SIZE:64MB}
   datasource:
     url: jdbc:mysql://localhost:3306/wise_data?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
     username: root
@@ -34,12 +39,12 @@ wisedata:
     planner-enabled-for-analytics: true
     auto-resume-after-etl: true
   pgvector:
-    url: jdbc:postgresql://localhost:5432/wise_data_vector
+    url: jdbc:postgresql://localhost:5433/wise_data_vector
     username: postgres
     password: postgres
     driver-class-name: org.postgresql.Driver
   etl:
-    preview-max-rows: 100
+    preview-max-rows: 1000
     temp-table-prefix: etl_tmp_
     require-approval-for-full: true
     reapproval-on-graph-change: true
@@ -90,6 +95,11 @@ wisedata:
       rag-query-max-chars: 1024
   knowledge:
     storage-path: ./data/knowledge
+    # 分片上传单文件上限（默认 5GB）；超过请拆分文件或调大
+    max-file-bytes: ${WISEDATA_KNOWLEDGE_MAX_FILE_BYTES:5368709120}
+    chunk-size-bytes: ${WISEDATA_KNOWLEDGE_CHUNK_BYTES:8388608}
+    # 大于此值前端走分片接口，避免单次超大 multipart
+    direct-multipart-max-bytes: 33554432
 
 mybatis-plus:
   configuration:

@@ -5,7 +5,12 @@ import com.wisedata.common.web.R;
 import com.wisedata.core.entity.EtlFlow;
 import com.wisedata.core.entity.EtlJobRun;
 import com.wisedata.core.entity.EtlNodeTemplate;
+import com.wisedata.core.entity.ConversationMessage;
+import com.wisedata.etl.flow.EtlFlowAiService;
 import com.wisedata.etl.flow.FlowService;
+import com.wisedata.etl.flow.dto.EtlAiDraftRequest;
+import com.wisedata.etl.flow.dto.EtlAiDraftResponse;
+import com.wisedata.etl.flow.dto.EtlFlowChatRequest;
 import com.wisedata.etl.flow.dto.FlowDetailResponse;
 import com.wisedata.etl.flow.dto.FlowSaveRequest;
 import com.wisedata.etl.flow.dto.JobDetailResponse;
@@ -21,6 +26,7 @@ import java.util.Map;
 public class EtlFlowController {
 
     private final FlowService flowService;
+    private final EtlFlowAiService etlFlowAiService;
 
     /**
      * 查询全部 ETL 流程列表。
@@ -57,6 +63,26 @@ public class EtlFlowController {
     @PostMapping("/api/etl/flows/{id}/submit")
     public R<EtlFlow> submit(@PathVariable Long id, @RequestParam(defaultValue = "system") String triggerBy) {
         return R.ok(flowService.submitForApproval(id, triggerBy));
+    }
+
+    @PostMapping("/api/etl/flows/ai/draft")
+    public R<EtlAiDraftResponse> draftFromAi(@RequestBody EtlAiDraftRequest request) {
+        return R.ok(etlFlowAiService.draftFromAi(request));
+    }
+
+    @PostMapping("/api/etl/flows/{id}/chat")
+    public R<EtlAiDraftResponse> chat(@PathVariable Long id, @RequestBody EtlFlowChatRequest request) {
+        return R.ok(etlFlowAiService.chat(id, request));
+    }
+
+    @GetMapping("/api/etl/flows/{id}/chat/messages")
+    public R<List<ConversationMessage>> chatMessages(@PathVariable Long id) {
+        return R.ok(etlFlowAiService.listChatMessages(id));
+    }
+
+    @PostMapping("/api/etl/flows/{id}/migrate-io")
+    public R<FlowDetailResponse> migrateIo(@PathVariable Long id) {
+        return R.ok(flowService.migrateToInputOutputModel(id));
     }
 
     /**

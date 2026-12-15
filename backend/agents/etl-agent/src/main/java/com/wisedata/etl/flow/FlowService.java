@@ -26,6 +26,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
 
 import java.time.LocalDateTime;
 import java.util.*;
@@ -48,6 +49,7 @@ public class FlowService {
     private final EtlProperties etlProperties;
     private final GovApprovalMapper govApprovalMapper;
     private final ProjectAuthorizationService projectAuthorizationService;
+    private final EtlFlowGraphValidator flowGraphValidator;
     private final PlatformJobService platformJobService;
 
     /**
@@ -132,7 +134,7 @@ public class FlowService {
                 node.setFlowId(flow.getId());
                 node.setNodeKey(n.getNodeKey());
                 node.setNodeName(n.getNodeName());
-                node.setNodeType(n.getNodeType() != null ? EtlNodeType.from(n.getNodeType()).name() : EtlNodeType.CLEAN.name());
+                node.setNodeType(n.getNodeType() != null ? EtlNodeType.from(n.getNodeType()).name() : EtlNodeType.FILTER_ROWS.name());
                 node.setPositionX(n.getPositionX());
                 node.setPositionY(n.getPositionY());
                 node.setInputDatasetRefs(n.getInputDatasetRefs());
@@ -152,6 +154,7 @@ public class FlowService {
                 nodeMapper.insert(node);
             }
         }
+        syncFlowOutputHint(flow, request.getNodes());
         if (request.getEdges() != null) {
             Set<String> nodeKeys = request.getNodes() == null ? Set.of()
                     : request.getNodes().stream().map(com.wisedata.etl.flow.dto.FlowNodeRequest::getNodeKey).collect(Collectors.toSet());
@@ -211,6 +214,7 @@ public class FlowService {
             if (!EtlFlowStatus.APPROVED.name().equals(flow.getStatus())) {
                 throw new BizException("flow must be APPROVED before FULL run, current: " + flow.getStatus());
             }
+            flowGraphValidator.validateForFullRun(flowId);
         }
         Long platformJobId = null;
         if (mode == RunMode.FULL
@@ -242,6 +246,7 @@ public class FlowService {
                 && !EtlFlowStatus.REJECTED.name().equals(flow.getStatus())) {
             throw new BizException("only DRAFT/REJECTED flow can be submitted");
         }
+        flowGraphValidator.validateForApproval(flowId);
         flow.setStatus(EtlFlowStatus.PENDING_APPROVAL.name());
         flow.setSubmittedBy(submittedBy);
         flow.setUpdatedAt(LocalDateTime.now());
@@ -397,6 +402,117 @@ public class FlowService {
         return template
                 .replace("{inputDatasets}", node.getInputDatasetRefs() != null ? node.getInputDatasetRefs() : "")
                 .replace("{userPrompt}", node.getPrompt() != null ? node.getPrompt() : "");
+    }
+
+    /**
+     * 将旧版图（无 INPUT/OUTPUT）升级为显式输入/输出节点，保留原有清洗链。
+     */
+    @Transactional
+    public FlowDetailResponse migrateToInputOutputModel(Long flowId) {
+        projectAuthorizationService.assertPermission(ProjectPermission.ETL_WRITE);
+        EtlFlow flow = requireFlow(flowId);
+        List<EtlFlowNode> nodes = nodeMapper.selectList(new LambdaQueryWrapper<EtlFlowNode>()
+                .eq(EtlFlowNode::getFlowId, flowId));
+        List<EtlFlowEdge> edges = edgeMapper.selectList(new LambdaQueryWrapper<EtlFlowEdge>()
+                .eq(EtlFlowEdge::getFlowId, flowId));
+        boolean hasIo = nodes.stream().anyMatch(n -> EtlNodeType.INPUT.name().equalsIgnoreCase(n.getNodeType()))
+                && nodes.stream().anyMatch(n -> EtlNodeType.OUTPUT.name().equalsIgnoreCase(n.getNodeType()));
+        if (hasIo) {
+            return getFlow(flowId);
+        }
+        String inputRefs = "[]";
+        for (EtlFlowNode n : nodes) {
+            if (n.getInputDatasetRefs() != null && !n.getInputDatasetRefs().isBlank()
+                    && !"[]".equals(n.getInputDatasetRefs())) {
+                inputRefs = n.getInputDatasetRefs();
+                break;
+            }
+        }
+        EtlFlowNode sinkClean = null;
+        for (int i = nodes.size() - 1; i >= 0; i--) {
+            EtlFlowNode n = nodes.get(i);
+            if (StringUtils.hasText(n.getOutputDatasetCode()) && StringUtils.hasText(n.getTargetLayer())) {
+                sinkClean = n;
+                break;
+            }
+        }
+        String outLayer = sinkClean != null ? sinkClean.getTargetLayer() : "dwd";
+        String outCode = sinkClean != null ? sinkClean.getOutputDatasetCode() : "migrated_out";
+        if (sinkClean != null) {
+            sinkClean.setTargetLayer(null);
+            sinkClean.setOutputDatasetCode(null);
+            sinkClean.setUpdatedAt(LocalDateTime.now());
+            nodeMapper.updateById(sinkClean);
+        }
+        EtlFlowNode inputNode = new EtlFlowNode();
+        inputNode.setFlowId(flowId);
+        inputNode.setNodeKey("input_migrated");
+        inputNode.setNodeName("数据输入");
+        inputNode.setNodeType(EtlNodeType.INPUT.name());
+        inputNode.setInputDatasetRefs(inputRefs);
+        inputNode.setPositionX(0);
+        inputNode.setPositionY(0);
+        inputNode.setCreatedAt(LocalDateTime.now());
+        inputNode.setUpdatedAt(LocalDateTime.now());
+        nodeMapper.insert(inputNode);
+
+        EtlFlowNode outputNode = new EtlFlowNode();
+        outputNode.setFlowId(flowId);
+        outputNode.setNodeKey("output_migrated");
+        outputNode.setNodeName("输出登记");
+        outputNode.setNodeType(EtlNodeType.OUTPUT.name());
+        outputNode.setTargetLayer(outLayer);
+        outputNode.setOutputDatasetCode(outCode);
+        outputNode.setPositionX(800);
+        outputNode.setPositionY(0);
+        outputNode.setCreatedAt(LocalDateTime.now());
+        outputNode.setUpdatedAt(LocalDateTime.now());
+        nodeMapper.insert(outputNode);
+
+        Set<String> sources = nodes.stream()
+                .filter(n -> edges.stream().noneMatch(e -> e.getToNodeKey().equals(n.getNodeKey())))
+                .map(EtlFlowNode::getNodeKey)
+                .collect(Collectors.toSet());
+        if (sources.isEmpty() && !nodes.isEmpty()) {
+            sources.add(nodes.getFirst().getNodeKey());
+        }
+        for (String src : sources) {
+            EtlFlowEdge e = new EtlFlowEdge();
+            e.setFlowId(flowId);
+            e.setFromNodeKey("input_migrated");
+            e.setToNodeKey(src);
+            e.setCreatedAt(LocalDateTime.now());
+            edgeMapper.insert(e);
+        }
+        String upstreamOfOutput = sinkClean != null ? sinkClean.getNodeKey()
+                : (nodes.isEmpty() ? "input_migrated" : nodes.get(nodes.size() - 1).getNodeKey());
+        EtlFlowEdge outEdge = new EtlFlowEdge();
+        outEdge.setFlowId(flowId);
+        outEdge.setFromNodeKey(upstreamOfOutput);
+        outEdge.setToNodeKey("output_migrated");
+        outEdge.setCreatedAt(LocalDateTime.now());
+        edgeMapper.insert(outEdge);
+
+        flow.setStatus(EtlFlowStatus.DRAFT.name());
+        flow.setUpdatedAt(LocalDateTime.now());
+        flowMapper.updateById(flow);
+        cancelPendingApprovals(flowId);
+        return getFlow(flowId);
+    }
+
+    private void syncFlowOutputHint(EtlFlow flow, List<com.wisedata.etl.flow.dto.FlowNodeRequest> nodes) {
+        if (nodes == null) {
+            return;
+        }
+        com.wisedata.etl.flow.dto.FlowNodeRequest output = null;
+        for (var n : nodes) {
+            if (EtlNodeType.OUTPUT.name().equalsIgnoreCase(n.getNodeType())) {
+                output = n;
+            }
+        }
+        if (output == null) {
+            return;
+        }
     }
 
     /**

@@ -12,7 +12,7 @@ import org.springframework.context.annotation.Configuration;
 @ConfigurationProperties(prefix = "wisedata.etl")
 public class EtlProperties {
 
-    private int previewMaxRows = 100;
+    private int previewMaxRows = 1000;
     private String tempTablePrefix = "etl_tmp_";
     private boolean requireApprovalForFull = true;
     private boolean reapprovalOnGraphChange = true;

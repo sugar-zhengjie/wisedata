@@ -1,4 +1,9 @@
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
+import { BrowserRouter, Navigate, Route, Routes, useParams } from 'react-router-dom'
+
+function EtlGraphLegacyRedirect() {
+  const { id } = useParams()
+  return <Navigate to={`/etl/flows/${id}`} replace />
+}
 import AppLayout from './components/AppLayout'
 import RequireAuth from './components/RequireAuth'
 import LoginPage from './pages/LoginPage'
@@ -48,8 +53,10 @@ export default function App() {
           <Route path="datasources" element={<DatasourcesPage />} />
           <Route path="datasets" element={<DatasetsPage />} />
           <Route path="etl/flows" element={<EtlFlowsPage />} />
-          <Route path="etl/flows/:id" element={<EtlFlowEditPage />} />
-          <Route path="etl/flows/:id/graph" element={<EtlFlowGraphPage />} />
+          <Route path="etl/flows/new" element={<EtlFlowGraphPage />} />
+          <Route path="etl/flows/:id/table" element={<EtlFlowEditPage />} />
+          <Route path="etl/flows/:id" element={<EtlFlowGraphPage />} />
+          <Route path="etl/flows/:id/graph" element={<EtlGraphLegacyRedirect />} />
           <Route path="etl/jobs" element={<EtlJobsPage />} />
           <Route path="knowledge/terms" element={<KnowledgeTermsPage />} />
           <Route path="knowledge/docs" element={<KnowledgeDocsPage />} />

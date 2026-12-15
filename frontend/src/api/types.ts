@@ -85,6 +85,16 @@ export interface RegisterOdsRequest {
   remark?: string
 }
 
+export interface RegisterOdsResult {
+  dataset: DsDataset
+  fullSyncLog: DsSyncLog
+}
+
+export interface ImportFileResult {
+  dataset: DsDataset
+  fullImportLog: DsSyncLog
+}
+
 export interface DsSyncLog {
   id?: number
   datasetId?: number
@@ -153,13 +163,18 @@ export interface AiModelConfig {
   modelType: string
   provider: string
   baseUrl?: string
-  apiKeyCipher?: string
+  apiKey?: string
   modelName: string
   extraParams?: string
   isDefault?: boolean
   enabled?: boolean
   createdAt?: string
   updatedAt?: string
+}
+
+export interface ModelTestResult {
+  modelType: string
+  message: string
 }
 
 export interface ModelConfigRequest {
@@ -188,9 +203,20 @@ export interface EtlFlow {
   status?: string
   outputDatasetId?: number
   description?: string
+  /** 非空表示由问数 Workflow 规划器生成的草案，不等于独立的数据清洗设计 */
+  sourceSessionKey?: string
   enabled?: boolean
   createdAt?: string
   updatedAt?: string
+}
+
+/** 数据清洗流程 vs 问数会话衍生的 ETL 草案 */
+export type EtlFlowOrigin = 'cleaning' | 'workflow_spawn'
+
+export function resolveEtlFlowOrigin(flow: EtlFlow): EtlFlowOrigin {
+  if (flow.sourceSessionKey) return 'workflow_spawn'
+  if (flow.name?.startsWith('问数建仓')) return 'workflow_spawn'
+  return 'cleaning'
 }
 
 export interface EtlFlowNode {
@@ -260,6 +286,21 @@ export interface FlowDetailResponse {
   outputDatasetId?: number
   nodes: EtlFlowNode[]
   edges: EtlFlowEdge[]
+}
+
+export interface EtlAiDraftRequest {
+  message: string
+  name?: string
+  datasetIds?: number[]
+  flowId?: number
+}
+
+export interface EtlAiDraftResponse {
+  flow: EtlFlow
+  conversationSessionKey?: string
+  warnings?: string[]
+  clarifyHint?: string
+  draftGraph?: FlowSaveRequest
 }
 
 export interface PlatformUser {
