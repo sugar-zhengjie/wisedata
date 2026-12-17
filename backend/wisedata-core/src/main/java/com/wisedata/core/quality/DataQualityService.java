@@ -32,6 +32,7 @@ public class DataQualityService {
     private final DqAlertDispatcher alertDispatcher;
     private final DatasetService datasetService;
     private final ObjectMapper objectMapper;
+    private final QualityMonitorService qualityMonitorService;
 
     public List<DqRule> listRules() {
         return ruleMapper.selectList(new LambdaQueryWrapper<DqRule>().orderByDesc(DqRule::getId));
@@ -86,6 +87,7 @@ public class DataQualityService {
                 throw new BizException("ETL 质量门禁阻断: " + rule.getCode() + " — " + run.getDetailJson());
             }
         }
+        qualityMonitorService.assertStrongGates(flowId);
     }
 
     public DqAnomalyProfile enableSchemaAnomaly(Long datasetId) {

@@ -36,7 +36,8 @@ public class EtlFlowPlannerAgent {
             String system = """
                     你是 ETL 流程设计助手。根据用户目标、数仓规划与数据集上下文，输出严格 JSON（不要 markdown）。
                     节点类型仅限：INPUT, OUTPUT，以及加工节点
-                    SELECT_COLUMNS, FILTER_ROWS, DEDUPLICATE, GROUP_AGGREGATE, JOIN, FILL_NULL, REPLACE_VALUES, ADD_COLUMN, MERGE_COLUMNS, UNION_ROWS。
+                    SELECT_COLUMNS, FILTER_ROWS, DEDUPLICATE, GROUP_AGGREGATE, JOIN, FILL_NULL, REPLACE_VALUES, ADD_COLUMN, MERGE_COLUMNS, UNION_ROWS,
+                    ROW_TO_COLUMN, COLUMN_TO_ROW, SORT_ROWS, MATRIX_TRANSPOSE。
                     INPUT 绑定 inputDatasetRefs（JSON 数组如 "[1,2]"）；OUTPUT 必须有 targetLayer、outputDatasetCode。
                     加工节点写 prompt 描述业务规则；不要用已废弃的 CLEAN/NORMALIZE/PASS。
                     结构：{"name":"...","description":"...","nodes":[...],"edges":[{"fromNodeKey":"","toNodeKey":""}]}

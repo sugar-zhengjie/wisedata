@@ -17,13 +17,17 @@ import java.util.List;
 public class DqAlertDispatcher {
 
     public void dispatch(String channelsCsv, DqRuleRun run, String ruleName) {
+        String body = "质量规则「" + ruleName + "」状态=" + run.getStatus()
+                + " 指标=" + run.getMetricValue() + " 阈值=" + run.getThreshold();
+        dispatch(channelsCsv, body);
+    }
+
+    public void dispatch(String channelsCsv, String body) {
         if (channelsCsv == null || channelsCsv.isBlank()) {
             return;
         }
         List<String> channels = Arrays.stream(channelsCsv.split(","))
                 .map(String::trim).filter(s -> !s.isEmpty()).toList();
-        String body = "DQ rule " + ruleName + " status=" + run.getStatus()
-                + " metric=" + run.getMetricValue() + " threshold=" + run.getThreshold();
         for (String ch : channels) {
             if (ch.startsWith("webhook:")) {
                 postWebhook(ch.substring("webhook:".length()), body);

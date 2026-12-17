@@ -1,6 +1,7 @@
 package com.wisedata.core.semantic;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.wisedata.common.enums.MetricType;
 import com.wisedata.common.enums.SemanticStatus;
 import com.wisedata.common.exception.BizException;
 import com.wisedata.common.context.ProjectContextHolder;
@@ -71,6 +72,8 @@ public class SemanticDiscoveryService {
                     m.setCode(code);
                     m.setName(displayName);
                     m.setFormula("SUM(" + col.getColumnName() + ")");
+                    m.setMetricType(MetricType.ATOMIC.name());
+                    m.setAggFn("SUM");
                     m.setDescription(autoDescription(dataset, col, "指标候选"));
                     m.setOrigin(ORIGIN_AUTO);
                     m.setConfidence(Math.min(confidence, 0.95));

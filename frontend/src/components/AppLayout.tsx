@@ -11,6 +11,7 @@ import {
   RobotOutlined,
   TableOutlined,
   MessageOutlined,
+  ApartmentOutlined,
   FolderOpenOutlined,
   AuditOutlined,
   CloudSyncOutlined,
@@ -60,6 +61,7 @@ const menuItems: MenuProps['items'] = [
         label: <Link to={BRAND.workbenchPath}>{BRAND.menuWorkbench}</Link>,
       },
       { key: '/bi/charts', icon: <PieChartOutlined />, label: <Link to="/bi/charts">BI 报表</Link> },
+      { key: '/bi/dashboards', icon: <PieChartOutlined />, label: <Link to="/bi/dashboards">BI 看板</Link> },
     ],
   },
   {
@@ -68,13 +70,9 @@ const menuItems: MenuProps['items'] = [
     children: [
       { key: '/datasources', icon: <DatabaseOutlined />, label: <Link to="/datasources">数据源</Link> },
       { key: '/datasets', icon: <TableOutlined />, label: <Link to="/datasets">数据集</Link> },
+      { key: '/warehouse/planning', icon: <TableOutlined />, label: <Link to="/warehouse/planning">数仓规划</Link> },
       { key: '/etl/flows', icon: <NodeIndexOutlined />, label: <Link to="/etl/flows">数据清洗 ETL</Link> },
       { key: '/etl/jobs', icon: <DeploymentUnitOutlined />, label: <Link to="/etl/jobs">ETL 作业</Link> },
-      {
-        key: '/project/graphs',
-        icon: <ShareAltOutlined />,
-        label: <Link to="/project/graphs">ODS·血缘图谱</Link>,
-      },
     ],
   },
   {
@@ -100,6 +98,7 @@ const menuItems: MenuProps['items'] = [
     type: 'group',
     label: '知识库',
     children: [
+      { key: '/standards', icon: <ReadOutlined />, label: <Link to="/standards">数据标准</Link> },
       { key: '/knowledge/terms', icon: <ReadOutlined />, label: <Link to="/knowledge/terms">业务术语</Link> },
       { key: '/knowledge/docs', icon: <FileTextOutlined />, label: <Link to="/knowledge/docs">知识文档</Link> },
     ],
@@ -108,14 +107,16 @@ const menuItems: MenuProps['items'] = [
     type: 'group',
     label: '数据资产',
     children: [
-      { key: '/catalog/tccatalog', icon: <FolderOpenOutlined />, label: <Link to="/catalog/tccatalog">TC Catalog</Link> },
-      { key: '/catalog/volumes', icon: <FolderOpenOutlined />, label: <Link to="/catalog/volumes">Volume Catalog</Link> },
+      { key: '/catalog/tccatalog', icon: <FolderOpenOutlined />, label: <Link to="/catalog/tccatalog">资产目录总览</Link> },
+      { key: '/catalog/volumes', icon: <FolderOpenOutlined />, label: <Link to="/catalog/volumes">文件卷管理</Link> },
     ],
   },
   {
     type: 'group',
     label: '治理与质量',
     children: [
+      { key: '/catalog/map', icon: <ApartmentOutlined />, label: <Link to="/catalog/map">数据地图</Link> },
+      { key: '/project/graphs', icon: <ShareAltOutlined />, label: <Link to="/project/graphs">数据血缘</Link> },
       { key: '/quality/rules', icon: <TableOutlined />, label: <Link to="/quality/rules">数据质量</Link> },
       { key: '/governance/approvals', icon: <AuditOutlined />, label: <Link to="/governance/approvals">治理审批</Link> },
     ],
@@ -154,6 +155,26 @@ export default function AppLayout() {
   const { token } = theme.useToken()
   const isWorkbench =
     location.pathname.startsWith(BRAND.workbenchPath) || location.pathname.startsWith('/buddy')
+  const isQuality = location.pathname.startsWith('/quality')
+  /** 顶栏下通栏画布：灰底 + 页内自管留白，避免 Layout 外边距形成顶上一片灰 */
+  const isCanvasPage =
+    isQuality || /^\/etl\/flows\/(new|\d+)$/.test(location.pathname)
+
+  const contentStyle = useMemo(() => {
+    const base = { flex: 1, minHeight: 0, margin: 0, overflowX: 'hidden' as const }
+    if (isWorkbench) {
+      return { ...base, padding: 0, overflow: 'hidden' as const }
+    }
+    if (isCanvasPage) {
+      return { ...base, padding: 0, overflowY: 'auto' as const, background: '#f5f5f5' }
+    }
+    return {
+      ...base,
+      padding: '16px 24px 24px',
+      overflowY: 'auto' as const,
+      background: token.colorBgContainer,
+    }
+  }, [isWorkbench, isCanvasPage, token.colorBgContainer])
 
   const [apiKey, setApiKeyState] = useState(getApiKey())
   const [projects, setProjects] = useState<PlatformProject[]>([])
@@ -196,7 +217,7 @@ export default function AppLayout() {
   }
 
   return (
-    <Layout style={{ minHeight: '100vh' }}>
+    <Layout style={{ height: '100vh', overflow: 'hidden' }}>
       <Sider
         breakpoint="lg"
         collapsedWidth={64}
@@ -227,7 +248,16 @@ export default function AppLayout() {
           </div>
         </div>
       </Sider>
-      <Layout>
+      <Layout
+        style={{
+          flex: 1,
+          minHeight: 0,
+          display: 'flex',
+          flexDirection: 'column',
+          overflow: 'hidden',
+          background: token.colorBgContainer,
+        }}
+      >
         <Header
           style={{
             background: token.colorBgContainer,
@@ -237,6 +267,7 @@ export default function AppLayout() {
             justifyContent: 'space-between',
             borderBottom: `1px solid ${token.colorBorderSecondary}`,
             height: 56,
+            flexShrink: 0,
           }}
         >
           <Typography.Text type="secondary">
@@ -271,13 +302,7 @@ export default function AppLayout() {
             />
           </Space>
         </Header>
-        <Content
-          style={
-            isWorkbench
-              ? { margin: 0, padding: 0, height: 'calc(100vh - 56px)', overflow: 'hidden' }
-              : { margin: 24, minHeight: 280 }
-          }
-        >
+        <Content style={contentStyle}>
           <Outlet />
         </Content>
       </Layout>

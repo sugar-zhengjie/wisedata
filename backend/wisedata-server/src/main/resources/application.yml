@@ -63,6 +63,12 @@ wisedata:
     type: mock
   context:
     enabled: true
+  analytics:
+    schedule-default-role: VIEWER
+    query-timeout-seconds: 60
+    quality-null-rate-threshold: 0.3
+    quality-min-distinct: 2
+    quality-min-sample-rows: 10
   harness:
     enabled: true
     ingest-pool-size: 4

@@ -16,12 +16,15 @@ export default function TcCatalogPage() {
 
   return (
     <div>
-      <h2>TC Catalog 多模态数据目录</h2>
+      <h2>资产目录总览</h2>
+      <p style={{ color: '#666', marginTop: 0, maxWidth: 720 }}>
+        汇总当前项目里已登记的表、文件卷、模型与外部镜像数量，并查看加工血缘边（与「数据血缘」同源，此处偏资产视角列表/图）。
+      </p>
       <Row gutter={16} style={{ marginBottom: 24 }}>
-        <Col span={6}><Card><Statistic title="Table Catalog" value={overview.tables ?? 0} /></Card></Col>
-        <Col span={6}><Card><Statistic title="Volume Catalog" value={overview.volumes ?? 0} /></Card></Col>
-        <Col span={6}><Card><Statistic title="Model Catalog" value={overview.models ?? 0} /></Card></Col>
-        <Col span={6}><Card><Statistic title="External Catalog" value={overview.externalMirrors ?? 0} /></Card></Col>
+        <Col span={6}><Card><Statistic title="表资产" value={overview.tables ?? 0} /></Card></Col>
+        <Col span={6}><Card><Statistic title="文件卷" value={overview.volumes ?? 0} /></Card></Col>
+        <Col span={6}><Card><Statistic title="模型资产" value={overview.models ?? 0} /></Card></Col>
+        <Col span={6}><Card><Statistic title="外部镜像" value={overview.externalMirrors ?? 0} /></Card></Col>
       </Row>
       <Tabs
         items={[
@@ -34,8 +37,8 @@ export default function TcCatalogPage() {
                 dataSource={list}
                 columns={[
                   { title: 'ID', dataIndex: 'id' },
-                  { title: 'From', dataIndex: 'fromRef' },
-                  { title: 'To', dataIndex: 'toRef' },
+                  { title: '起点', dataIndex: 'fromRef', ellipsis: true },
+                  { title: '终点', dataIndex: 'toRef', ellipsis: true },
                   { title: '类型', dataIndex: 'edgeType' },
                 ]}
               />
@@ -49,8 +52,8 @@ export default function TcCatalogPage() {
                 rowKey={(r) => `${r.from}-${r.to}`}
                 dataSource={edges}
                 columns={[
-                  { title: 'From', dataIndex: 'from' },
-                  { title: 'To', dataIndex: 'to' },
+                  { title: '起点', dataIndex: 'from', ellipsis: true },
+                  { title: '终点', dataIndex: 'to', ellipsis: true },
                   { title: '类型', dataIndex: 'type' },
                 ]}
               />

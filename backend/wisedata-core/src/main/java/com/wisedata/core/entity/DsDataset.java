@@ -59,6 +59,12 @@ public class DsDataset {
     @ApiModelProperty(value = "行数")
     private Long rowCount;
 
+    @TableField("domain_id")
+    private Long domainId;
+
+    @TableField("business_process_id")
+    private Long businessProcessId;
+
     @TableField("remark")
     @ApiModelProperty(value = "备注")
     private String remark;

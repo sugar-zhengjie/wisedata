@@ -8,6 +8,7 @@ import java.time.LocalDateTime;
 @Data
 public class BiChartCard {
     private String id;
+    private Long reportId;
     private String sessionKey;
     private String question;
     private String title;
@@ -16,4 +17,8 @@ public class BiChartCard {
     private String source;
     private LocalDateTime createdAt;
     private ChartSpec chart;
+    private String narrative;
+    private com.wisedata.core.analytics.dto.AnalyticsQuery query;
+    private String cronExpr;
+    private String error;
 }

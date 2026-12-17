@@ -2,6 +2,11 @@ package com.wisedata.server.controller;
 
 import com.wisedata.common.web.R;
 import com.wisedata.core.entity.*;
+import com.wisedata.core.analytics.dto.AnalyticsQuery;
+import com.wisedata.core.semantic.DimModelingService;
+import com.wisedata.core.semantic.MetricCatalogService;
+import com.wisedata.core.semantic.MetricMaterializePlanner;
+import com.wisedata.core.semantic.MetricSqlPreviewService;
 import com.wisedata.core.semantic.SemanticDiscoveryService;
 import com.wisedata.core.semantic.SemanticService;
 import lombok.RequiredArgsConstructor;
@@ -16,6 +21,10 @@ public class SemanticController {
 
     private final SemanticService semanticService;
     private final SemanticDiscoveryService discoveryService;
+    private final MetricSqlPreviewService sqlPreviewService;
+    private final MetricMaterializePlanner materializePlanner;
+    private final MetricCatalogService metricCatalogService;
+    private final DimModelingService dimModelingService;
 
     @GetMapping("/metrics")
     public R<List<SemMetric>> metrics(@RequestParam(required = false) String status) {
@@ -41,6 +50,41 @@ public class SemanticController {
     @GetMapping("/metrics/published")
     public R<List<SemMetric>> published() {
         return R.ok(semanticService.listPublishedMetrics());
+    }
+
+    @GetMapping("/metrics/{code}/detail")
+    public R<java.util.Map<String, Object>> metricDetail(@PathVariable String code) {
+        return R.ok(metricCatalogService.detail(code));
+    }
+
+    @PostMapping("/metrics/{code}/sql-preview")
+    public R<?> sqlPreview(@PathVariable String code, @RequestBody(required = false) AnalyticsQuery query) {
+        return R.ok(sqlPreviewService.preview(code, query));
+    }
+
+    @PostMapping("/metrics/materialize-plan")
+    public R<java.util.Map<String, Object>> materializePlan(@RequestBody java.util.Map<String, Object> body) {
+        String tableCode = body.get("tableCode") == null ? null : String.valueOf(body.get("tableCode"));
+        @SuppressWarnings("unchecked")
+        java.util.List<String> dimensions = body.get("dimensionColumns") instanceof java.util.List<?> list
+                ? (java.util.List<String>) list
+                : java.util.List.of();
+        @SuppressWarnings("unchecked")
+        java.util.List<String> metrics = body.get("metricColumns") instanceof java.util.List<?> list
+                ? (java.util.List<String>) list
+                : java.util.List.of();
+        return R.ok(materializePlanner.plan(tableCode, dimensions, metrics));
+    }
+
+    @PostMapping("/dim-model/reverse/{datasetId}")
+    public R<java.util.Map<String, Object>> reverseDimModel(@PathVariable Long datasetId,
+                                                             @RequestParam(defaultValue = "ui") String triggeredBy) {
+        return R.ok(dimModelingService.reverseDraftFromDwd(datasetId, triggeredBy));
+    }
+
+    @GetMapping("/dim-model/facts")
+    public R<List<com.wisedata.core.entity.SemFact>> listFacts() {
+        return R.ok(dimModelingService.listFacts());
     }
 
     @GetMapping("/dimensions")

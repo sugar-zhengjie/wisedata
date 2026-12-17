@@ -33,5 +33,7 @@ export const ROUTE_HINTS: Record<string, string> = {
   '/governance/approvals': '治理审批',
   '/platform/jobs': '平台作业',
   '/datasets': '数据集',
+  '/catalog/map': '数据地图',
   '/bi/charts': 'BI 报表',
+  '/bi/dashboards': 'BI 看板',
 }

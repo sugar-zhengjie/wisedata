@@ -57,7 +57,7 @@ export default function ProjectGraphPage() {
 
   return (
     <div>
-      <h2>项目图谱</h2>
+      <h2>数据血缘</h2>
       <Tabs
         items={[
           {

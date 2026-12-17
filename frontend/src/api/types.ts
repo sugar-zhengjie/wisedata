@@ -420,18 +420,75 @@ export interface ChartSpec {
   title?: string
   xField?: string[]
   yField?: string[]
+  seriesField?: string
+  sort?: string
   data?: Record<string, unknown>[]
+}
+
+export interface AnalyticsQuery {
+  metricId?: number
+  metricCode?: string
+  metricName?: string
+  datasetId?: number
+  dimensions?: string[]
+  filters?: { column?: string; op?: string; value?: string }[]
+  timeColumn?: string
+  timeGrain?: string
+  timeStart?: string
+  timeEnd?: string
+  comparison?: string
+  chartType?: string
+  question?: string
+  limit?: number
 }
 
 export interface BiChartCard {
   id: string
+  reportId?: number
   sessionKey?: string
   question?: string
   title?: string
   chartType?: string
   source?: 'chart_spec' | 'dataset_preview' | 'question_aggregate'
   createdAt?: string
-  chart: ChartSpec
+  chart?: ChartSpec
+  narrative?: string
+  query?: AnalyticsQuery
+  cronExpr?: string
+  error?: string
+}
+
+export interface BiDashboard {
+  id: number
+  title: string
+  itemCount?: number
+  createdAt?: string
+  cronExpr?: string
+  timezone?: string
+  filters?: {
+    timeStart?: string
+    timeEnd?: string
+    filters?: { column?: string; op?: string; value?: string }[]
+  }
+  items?: BiChartCard[]
+}
+
+export interface BiRowPolicy {
+  id?: number
+  datasetId: number
+  roleCode: string
+  columnName: string
+  op: string
+  valueText: string
+}
+
+export interface BiMandatoryFilter {
+  id?: number
+  datasetId?: number
+  columnName: string
+  op: string
+  valueText: string
+  enabled?: boolean
 }
 
 export type WorkflowStepStatus =
@@ -509,11 +566,61 @@ export interface SemMetric {
   code: string
   name: string
   formula?: string
+  metricType?: string
+  aggFn?: string
+  baseMetricId?: number
+  timePeriod?: string
+  modifierJson?: string
+  preferredGrain?: string
+  unitCode?: string
+  domainId?: number
+  businessProcessId?: number
   description?: string
   origin?: string
   confidence?: number
   sourceDatasetId?: number
   status?: string
+}
+
+export interface DwDataDomain {
+  id?: number
+  code: string
+  name: string
+  owner?: string
+  description?: string
+}
+
+export interface DwBusinessProcess {
+  id?: number
+  domainId?: number
+  code: string
+  name: string
+  owner?: string
+  description?: string
+}
+
+export interface StdUnit {
+  id?: number
+  code: string
+  name: string
+  scaleFactor?: number
+  symbol?: string
+}
+
+export interface StdCodeSet {
+  id?: number
+  code: string
+  name: string
+  description?: string
+}
+
+export interface StdField {
+  id?: number
+  code: string
+  name: string
+  dataType?: string
+  piiLevel?: string
+  definition?: string
 }
 
 export interface SemDimension {
@@ -578,4 +685,136 @@ export interface PlatformJob {
   startedAt?: string
   finishedAt?: string
   createdAt?: string
+}
+
+export interface DqTemplate {
+  type: string
+  name: string
+  dimension?: string
+  explanation: string
+  fields: string[]
+}
+
+export interface DqMonitor {
+  id?: number
+  name: string
+  datasetId: number
+  dataScope?: string
+  partitionColumn?: string
+  triggerMode?: string
+  flowId?: number
+  enabled?: boolean
+}
+
+export interface DqCheck {
+  id?: number
+  monitorId?: number
+  name?: string
+  ruleType: string
+  columnName?: string
+  severity?: string
+  threshold?: number
+  minValue?: number
+  maxValue?: number
+  enumValues?: string
+  maxLagHours?: number
+  enabled?: boolean
+}
+
+export interface DqCheckView {
+  check: DqCheck
+  summary?: string
+  lastStatus?: string
+  lastDetail?: string
+}
+
+export interface DqAlertSubscription {
+  id?: number
+  monitorId?: number
+  subscriberRole?: string
+  channel?: string
+  target: string
+}
+
+export interface DqCheckRun {
+  id?: number
+  checkId?: number
+  status?: string
+  detail?: string
+  severity?: string
+}
+
+export interface DqAiApplyResult {
+  applied: boolean
+  message?: string
+  checks?: DqCheckView[]
+}
+
+export interface DqOverview {
+  updatedAt?: string
+  passPercent?: number | null
+  passed: number
+  failed: number
+  notRun: number
+  dimensions: { name: string; configured: number; passed: number; failed: number; notRun: number }[]
+  rules: {
+    configured: number
+    enabled: number
+    strong: number
+    weak: number
+    failed: number
+    strongFailed: number
+    weakFailed: number
+    notRun: number
+  }
+  monitors: {
+    total: number
+    enabled: number
+    manual: number
+    afterEtl: number
+    fullScope: number
+    partitionScope: number
+    withoutRules: number
+    withoutSubscription: number
+    afterEtlMissingFlow: number
+  }
+  problemTables: {
+    rank: number
+    datasetId?: number
+    tableName: string
+    location: string
+    monitorName: string
+    failedRules: number
+    strongFailed: number
+    weakFailed: number
+  }[]
+  coverage: {
+    datasets: number
+    withMonitor: number
+    withoutMonitor: number
+    rulesNeverRun: number
+    failedWithoutAlert: number
+    afterEtlMissingFlow: number
+  }
+  gaps: {
+    datasetId?: number
+    tableName: string
+    location: string
+    gap: string
+  }[]
+  periods?: {
+    key: string
+    label: string
+    countExecutions: boolean
+    passPercent?: number | null
+    passed: number
+    failed: number
+    strongFailed: number
+    weakFailed: number
+    notRun: number
+    failedWithoutAlert: number
+    dimensions: { name: string; configured: number; passed: number; failed: number; notRun: number }[]
+    problemTables: DqOverview['problemTables']
+    alertGaps: DqOverview['gaps']
+  }[]
 }

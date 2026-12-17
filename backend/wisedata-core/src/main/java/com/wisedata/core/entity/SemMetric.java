@@ -16,6 +16,15 @@ public class SemMetric {
     private String code;
     private String name;
     private String formula;
+    private String metricType;
+    private String aggFn;
+    private Long baseMetricId;
+    private String timePeriod;
+    private String modifierJson;
+    private String preferredGrain;
+    private String unitCode;
+    private Long domainId;
+    private Long businessProcessId;
     private String description;
     private String origin;
     private Double confidence;

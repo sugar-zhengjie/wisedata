@@ -162,7 +162,7 @@ export const etlApi = {
   migrateIo: (id: number) => unwrap<FlowDetailResponse>(http.post(`/etl/flows/${id}/migrate-io`)),
 }
 
-/** 建仓规划 / 清洗 DAG 草案（与问数 Workflow 共用规划器，ETL 页调用时不写 sourceSessionKey） */
+/** 建仓规划 / 清洗 DAG / 数据域与 DWS 收敛 */
 export const warehouseApi = {
   plan: (message: string) =>
     unwrap<{ action?: string; confidence?: number; startDatasetId?: number; clarifyHint?: string }>(
@@ -170,6 +170,15 @@ export const warehouseApi = {
     ),
   draftCleaningFlow: (body: { message: string; name?: string; inputDatasetIds?: number[] }) =>
     unwrap<EtlFlow>(http.post('/warehouse/flows/draft-from-plan', body)),
+  listDomains: () => unwrap<import('./types').DwDataDomain[]>(http.get('/warehouse/planning/domains')),
+  saveDomain: (body: import('./types').DwDataDomain) =>
+    unwrap<import('./types').DwDataDomain>(http.post('/warehouse/planning/domains', body)),
+  deleteDomain: (id: number) => unwrap<void>(http.delete(`/warehouse/planning/domains/${id}`)),
+  planningMatrix: () => unwrap<Record<string, unknown>>(http.get('/warehouse/planning/matrix')),
+  dwsPlan: (body: { metricCodes: string[]; dimensionColumns?: string[]; tableCode?: string }) =>
+    unwrap<Record<string, unknown>>(http.post('/warehouse/dws-convergence/plan', body)),
+  dwsApply: (body: { metricCodes: string[]; dimensionColumns?: string[]; tableCode?: string; switchReadPath?: boolean }) =>
+    unwrap<Record<string, unknown>>(http.post('/warehouse/dws-convergence/apply', body)),
 }
 
 export const projectApi = {
@@ -252,6 +261,37 @@ export const modelApi = {
 
 export const biApi = {
   listCharts: () => unwrap<import('./types').BiChartCard[]>(http.get('/bi/charts')),
+  refreshReport: (id: number) => unwrap<import('./types').BiChartCard>(http.post(`/bi/reports/${id}/refresh`)),
+  drillReport: (id: number, column: string, value: string) =>
+    unwrap<{ chart?: import('./types').ChartSpec; narrative?: string; query?: import('./types').AnalyticsQuery; success?: boolean; message?: string }>(
+      http.post(`/bi/reports/${id}/drill`, { column, value }),
+    ),
+  scheduleReport: (id: number, cron: string, timezone = 'Asia/Shanghai') =>
+    unwrap<void>(http.post(`/bi/reports/${id}/schedule`, { cron, timezone })),
+  exportXlsx: (id: number) => http.get(`/bi/reports/${id}/export`, { responseType: 'blob' }),
+  markVerified: (question: string, query: import('./types').AnalyticsQuery) =>
+    unwrap<void>(http.post('/bi/verified', { question, query })),
+  listDashboards: () => unwrap<import('./types').BiDashboard[]>(http.get('/bi/dashboards')),
+  getDashboard: (id: number) => unwrap<import('./types').BiDashboard>(http.get(`/bi/dashboards/${id}`)),
+  saveDashboard: (body: { title: string; reportIds: number[]; chartTypes?: string[]; cron?: string; timezone?: string; filters?: import('./types').BiDashboard['filters'] }) =>
+    unwrap<import('./types').BiDashboard>(http.post('/bi/dashboards', body)),
+  updateDashboard: (id: number, body: { title?: string; reportIds?: number[]; chartTypes?: string[]; cron?: string; timezone?: string; filters?: import('./types').BiDashboard['filters'] }) =>
+    unwrap<import('./types').BiDashboard>(http.put(`/bi/dashboards/${id}`, body)),
+  composeDashboard: (body: { prompt: string; dashboardId?: number }) =>
+    unwrap<import('./types').BiDashboard>(http.post('/bi/dashboards/ai', body)),
+  runDashboard: (id: number, filters?: import('./types').BiDashboard['filters']) =>
+    unwrap<import('./types').BiDashboard>(http.post(`/bi/dashboards/${id}/run`, filters ?? {})),
+  deleteDashboard: (id: number) => unwrap<void>(http.delete(`/bi/dashboards/${id}`)),
+  listRowPolicies: (datasetId?: number) =>
+    unwrap<import('./types').BiRowPolicy[]>(http.get('/bi/row-policies', { params: { datasetId } })),
+  saveRowPolicy: (body: import('./types').BiRowPolicy) =>
+    unwrap<import('./types').BiRowPolicy>(http.post('/bi/row-policies', body)),
+  deleteRowPolicy: (id: number) => unwrap<void>(http.delete(`/bi/row-policies/${id}`)),
+  listMandatoryFilters: (datasetId?: number) =>
+    unwrap<import('./types').BiMandatoryFilter[]>(http.get('/bi/mandatory-filters', { params: { datasetId } })),
+  saveMandatoryFilter: (body: import('./types').BiMandatoryFilter) =>
+    unwrap<import('./types').BiMandatoryFilter>(http.post('/bi/mandatory-filters', body)),
+  deleteMandatoryFilter: (id: number) => unwrap<void>(http.delete(`/bi/mandatory-filters/${id}`)),
 }
 
 export const conversationApi = {
@@ -306,6 +346,22 @@ export const semanticApi = {
     unwrap<import('./types').SemDiscoverRun>(http.post(`/semantic/discover/dataset/${datasetId}`)),
   listDiscoverRuns: (limit = 50) =>
     unwrap<import('./types').SemDiscoverRun[]>(http.get('/semantic/discover/runs', { params: { limit } })),
+  listPublishedMetrics: () => unwrap<import('./types').SemMetric[]>(http.get('/semantic/metrics/published')),
+  metricDetail: (code: string) =>
+    unwrap<Record<string, unknown>>(http.get(`/semantic/metrics/${encodeURIComponent(code)}/detail`)),
+  sqlPreview: (code: string, query?: import('./types').AnalyticsQuery) =>
+    unwrap<unknown>(http.post(`/semantic/metrics/${encodeURIComponent(code)}/sql-preview`, query ?? {})),
+  materializePlan: (body: { tableCode?: string; dimensionColumns?: string[]; metricColumns?: string[] }) =>
+    unwrap<Record<string, unknown>>(http.post('/semantic/metrics/materialize-plan', body)),
+}
+
+export const standardsApi = {
+  listUnits: () => unwrap<import('./types').StdUnit[]>(http.get('/standards/units')),
+  saveUnit: (body: import('./types').StdUnit) => unwrap(http.post('/standards/units', body)),
+  listCodeSets: () => unwrap<import('./types').StdCodeSet[]>(http.get('/standards/code-sets')),
+  saveCodeSet: (body: import('./types').StdCodeSet) => unwrap(http.post('/standards/code-sets', body)),
+  listFields: () => unwrap<import('./types').StdField[]>(http.get('/standards/fields')),
+  saveField: (body: import('./types').StdField) => unwrap(http.post('/standards/fields', body)),
 }
 
 export const governanceApi = {
@@ -317,6 +373,30 @@ export const governanceApi = {
 export const platformJobApi = {
   list: (limit = 50) => unwrap<import('./types').PlatformJob[]>(http.get('/platform/jobs', { params: { limit } })),
   get: (id: number) => unwrap<import('./types').PlatformJob>(http.get(`/platform/jobs/${id}`)),
+}
+
+export const qualityApi = {
+  overview: () => unwrap<import('./types').DqOverview>(http.get('/quality/overview')),
+  templates: () => unwrap<import('./types').DqTemplate[]>(http.get('/quality/templates')),
+  monitors: (datasetId?: number) =>
+    unwrap<import('./types').DqMonitor[]>(http.get('/quality/monitors', { params: datasetId ? { datasetId } : {} })),
+  saveMonitor: (body: Partial<import('./types').DqMonitor>) =>
+    unwrap<import('./types').DqMonitor>(http.post('/quality/monitors', body)),
+  deleteMonitor: (id: number) => unwrap<void>(http.delete(`/quality/monitors/${id}`)),
+  checks: (monitorId: number) =>
+    unwrap<import('./types').DqCheckView[]>(http.get(`/quality/monitors/${monitorId}/checks`)),
+  saveCheck: (monitorId: number, body: Partial<import('./types').DqCheck>) =>
+    unwrap<import('./types').DqCheck>(http.post(`/quality/monitors/${monitorId}/checks`, body)),
+  deleteCheck: (id: number) => unwrap<void>(http.delete(`/quality/checks/${id}`)),
+  aiApply: (monitorId: number, text: string) =>
+    unwrap<import('./types').DqAiApplyResult>(http.post(`/quality/monitors/${monitorId}/ai-apply`, { text })),
+  subscriptions: (monitorId: number) =>
+    unwrap<import('./types').DqAlertSubscription[]>(http.get(`/quality/monitors/${monitorId}/subscriptions`)),
+  saveSubscription: (monitorId: number, body: Partial<import('./types').DqAlertSubscription>) =>
+    unwrap<import('./types').DqAlertSubscription>(http.post(`/quality/monitors/${monitorId}/subscriptions`, body)),
+  deleteSubscription: (id: number) => unwrap<void>(http.delete(`/quality/subscriptions/${id}`)),
+  run: (monitorId: number) =>
+    unwrap<import('./types').DqCheckRun[]>(http.post(`/quality/monitors/${monitorId}/run`)),
 }
 
 export const pillarsApi = {

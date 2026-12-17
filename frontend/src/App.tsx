@@ -23,6 +23,7 @@ import KnowledgeDocsPage from './pages/KnowledgeDocsPage'
 import ModelsPage from './pages/ModelsPage'
 import BuddyPage from './pages/BuddyPage'
 import BiChartsPage from './pages/BiChartsPage'
+import BiDashboardsPage from './pages/BiDashboardsPage'
 import CatalogVolumesPage from './pages/CatalogVolumesPage'
 import SemanticMetricsPage from './pages/SemanticMetricsPage'
 import SemanticDimensionsPage from './pages/SemanticDimensionsPage'
@@ -36,7 +37,10 @@ import PlatformCapabilitiesPage from './pages/PlatformCapabilitiesPage'
 import DataQualityPage from './pages/DataQualityPage'
 import UnitySemanticsPage from './pages/UnitySemanticsPage'
 import TcCatalogPage from './pages/TcCatalogPage'
+import DataMapPage from './pages/DataMapPage'
 import SecurityGuardPage from './pages/SecurityGuardPage'
+import WarehousePlanningPage from './pages/WarehousePlanningPage'
+import DataStandardsPage from './pages/DataStandardsPage'
 
 export default function App() {
   return (
@@ -64,6 +68,7 @@ export default function App() {
           <Route path="models" element={<ModelsPage />} />
           <Route path="workbench" element={<BuddyPage />} />
           <Route path="bi/charts" element={<BiChartsPage />} />
+          <Route path="bi/dashboards" element={<BiDashboardsPage />} />
           <Route path="buddy" element={<Navigate to="/workbench" replace />} />
           <Route path="catalog/volumes" element={<CatalogVolumesPage />} />
           <Route path="semantic/metrics" element={<SemanticMetricsPage />} />
@@ -71,6 +76,8 @@ export default function App() {
           <Route path="semantic/entities" element={<SemanticEntitiesPage />} />
           <Route path="semantic/bindings" element={<SemanticBindingsPage />} />
           <Route path="semantic/discover" element={<SemanticDiscoverPage />} />
+          <Route path="warehouse/planning" element={<WarehousePlanningPage />} />
+          <Route path="standards" element={<DataStandardsPage />} />
           <Route path="governance/approvals" element={<GovernanceApprovalsPage />} />
           <Route path="platform/jobs" element={<PlatformJobsPage />} />
           <Route path="harness/eval" element={<HarnessEvalPage />} />
@@ -78,6 +85,7 @@ export default function App() {
           <Route path="quality/rules" element={<DataQualityPage />} />
           <Route path="unity/semantics" element={<UnitySemanticsPage />} />
           <Route path="catalog/tccatalog" element={<TcCatalogPage />} />
+          <Route path="catalog/map" element={<DataMapPage />} />
           <Route path="security/guardrails" element={<SecurityGuardPage />} />
           <Route path="admin/users" element={<AdminUsersPage />} />
           <Route path="admin/projects" element={<AdminProjectsPage />} />

@@ -6,5 +6,7 @@ public enum PlatformJobType {
     EXTERNAL_SYNC,
     SEMANTIC_PUBLISH,
     /** 业务术语批量重新向量化 */
-    TERM_REVECTORIZE
+    TERM_REVECTORIZE,
+    /** 报表或看板按 cron 重跑查询 */
+    BI_REFRESH
 }

@@ -12,6 +12,10 @@ export type EtlNodeTypeCode =
   | 'ADD_COLUMN'
   | 'MERGE_COLUMNS'
   | 'UNION_ROWS'
+  | 'ROW_TO_COLUMN'
+  | 'COLUMN_TO_ROW'
+  | 'SORT_ROWS'
+  | 'MATRIX_TRANSPOSE'
 
 export interface EtlNodeTypeMeta {
   value: EtlNodeTypeCode
@@ -136,6 +140,46 @@ export const ETL_NODE_TYPES: EtlNodeTypeMeta[] = [
     promptPlaceholder: '例如：合并本月与上月明细，列对齐',
   },
   {
+    value: 'ROW_TO_COLUMN',
+    label: '行转列',
+    short: '透视',
+    description: '透视列取值展开为宽表新列',
+    defaultNodeName: '行转列',
+    color: '#531dab',
+    group: 'transform',
+    promptPlaceholder: '例如：按 region 保留，month 展开为列，汇总 amount',
+  },
+  {
+    value: 'COLUMN_TO_ROW',
+    label: '列转行',
+    short: '熔化',
+    description: '多列熔化为属性名 + 属性值',
+    defaultNodeName: '列转行',
+    color: '#08979c',
+    group: 'transform',
+    promptPlaceholder: '例如：jan/feb 列熔化为 month 与 value',
+  },
+  {
+    value: 'SORT_ROWS',
+    label: '排序',
+    short: '排序',
+    description: '按一个或多个字段排序',
+    defaultNodeName: '排序',
+    color: '#096dd9',
+    group: 'transform',
+    promptPlaceholder: '例如：按 amount 降序，再按 region 升序',
+  },
+  {
+    value: 'MATRIX_TRANSPOSE',
+    label: '矩阵转置',
+    short: '转置',
+    description: '行列互换（原字段名为行）',
+    defaultNodeName: '矩阵转置',
+    color: '#ad4e00',
+    group: 'transform',
+    promptPlaceholder: '例如：用 id 列作为转置后动态列标题',
+  },
+  {
     value: 'OUTPUT',
     label: '输出登记',
     short: '输出',
@@ -190,6 +234,10 @@ export const ETL_NODE_GROUPS: { key: string; title: string; types: EtlNodeTypeCo
       'ADD_COLUMN',
       'MERGE_COLUMNS',
       'UNION_ROWS',
+      'ROW_TO_COLUMN',
+      'COLUMN_TO_ROW',
+      'SORT_ROWS',
+      'MATRIX_TRANSPOSE',
     ],
   },
   { key: 'output', title: '输出', types: ['OUTPUT'] },

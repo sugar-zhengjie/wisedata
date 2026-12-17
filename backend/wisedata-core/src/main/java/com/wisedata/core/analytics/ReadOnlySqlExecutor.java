@@ -1,6 +1,7 @@
 package com.wisedata.core.analytics;
 
 import com.wisedata.common.exception.BizException;
+import com.wisedata.core.config.AnalyticsProperties;
 import com.wisedata.core.config.HarnessProperties;
 import com.wisedata.core.datasource.model.QueryResult;
 import com.wisedata.core.warehouse.WarehouseDatasetService;
@@ -18,6 +19,7 @@ public class ReadOnlySqlExecutor {
 
     private final WarehouseDatasetService warehouseDatasetService;
     private final HarnessProperties harnessProperties;
+    private final AnalyticsProperties analyticsProperties;
 
     public QueryResult execute(String sql, Integer limit) {
         if (sql == null || sql.isBlank()) {
@@ -29,6 +31,7 @@ public class ReadOnlySqlExecutor {
         }
         int capped = limit != null ? limit : harnessProperties.getAnalyticsRowLimit();
         capped = Math.min(Math.max(capped, 1), harnessProperties.getAnalyticsRowLimit());
-        return warehouseDatasetService.warehouse().executeQuery(trimmed, capped);
+        int timeout = analyticsProperties.getQueryTimeoutSeconds();
+        return warehouseDatasetService.warehouse().executeQuery(trimmed, capped, timeout);
     }
 }

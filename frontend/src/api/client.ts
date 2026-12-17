@@ -59,6 +59,9 @@ http.interceptors.request.use((config) => {
 
 http.interceptors.response.use(
   (response) => {
+    if (response.config.responseType === 'blob' || response.config.responseType === 'arraybuffer') {
+      return response
+    }
     const body = response.data as ApiResponse<unknown>
     if (body && typeof body.code === 'number' && body.code !== 200) {
       message.error(body.message || '请求失败')

@@ -150,16 +150,21 @@ public class DagExecutionEngine {
                     } else if (nodeType == EtlNodeType.OUTPUT) {
                         agentResult = "output sink";
                     } else if (nodeType.isTransform()) {
-                        String rawPrompt = EtlNodePromptComposer.compose(
-                                nodeType, node.getNodeConfigJson(), node.getPrompt());
-                        NormalizedQueryResult normalized = queryClarifyNormalizeAgent.normalize(
-                                rawPrompt, nodeRun.getInputSchema(), inputContextDesc, inputDatasetIds,
-                                flowId, node.getId(), sessionId);
-                        nodeRun.setNormalizedQuery(objectMapper.writeValueAsString(normalized));
-                        log.info("Node {} ({}) normalized: {}", node.getNodeKey(), nodeType, normalized.getCanonicalQuery());
-                        agentResult = etlCleanAgent.executeNode(
-                                normalized.getCanonicalQuery(), nodeRun.getInputSchema(), inputContextDesc,
-                                inputDatasetIds, storageKey, flowId, node.getId(), sessionId);
+                        if (EtlStructuredTransformApplier.applyIfStructured(
+                                nodeType, node.getNodeConfigJson(), tempStore, storageKey)) {
+                            agentResult = "structured transform applied";
+                        } else {
+                            String rawPrompt = EtlNodePromptComposer.compose(
+                                    nodeType, node.getNodeConfigJson(), node.getPrompt());
+                            NormalizedQueryResult normalized = queryClarifyNormalizeAgent.normalize(
+                                    rawPrompt, nodeRun.getInputSchema(), inputContextDesc, inputDatasetIds,
+                                    flowId, node.getId(), sessionId);
+                            nodeRun.setNormalizedQuery(objectMapper.writeValueAsString(normalized));
+                            log.info("Node {} ({}) normalized: {}", node.getNodeKey(), nodeType, normalized.getCanonicalQuery());
+                            agentResult = etlCleanAgent.executeNode(
+                                    normalized.getCanonicalQuery(), nodeRun.getInputSchema(), inputContextDesc,
+                                    inputDatasetIds, storageKey, flowId, node.getId(), sessionId);
+                        }
                     } else {
                         throw new BizException("unsupported node type: " + node.getNodeType());
                     }

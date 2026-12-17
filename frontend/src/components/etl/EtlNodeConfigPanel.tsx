@@ -383,6 +383,240 @@ export default function EtlNodeConfigPanel({ nodeType, value, onChange, upstream
     )
   }
 
+  if (t === 'ROW_TO_COLUMN') {
+    const rowKeys = (value.rowKeys as string[]) ?? ['']
+  return (
+    <>
+      {modeSelector}
+      <Card size="small" title="行转列" style={{ marginBottom: 12, opacity: mode === 'PROMPT' ? 0.5 : 1 }}>
+        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+          保留的行键字段（分组标识）
+        </Typography.Text>
+        {rowKeys.map((col, idx) => (
+          <Space key={idx} style={{ display: 'flex', marginBottom: 8, marginTop: 4 }}>
+            <Input
+              placeholder="如 region"
+              value={col}
+              onChange={(e) => {
+                const next = [...rowKeys]
+                next[idx] = e.target.value
+                patch({ rowKeys: next })
+              }}
+            />
+            {rowKeys.length > 1 ? (
+              <Button
+                type="text"
+                danger
+                icon={<MinusCircleOutlined />}
+                onClick={() => patch({ rowKeys: rowKeys.filter((_, i) => i !== idx) })}
+              />
+            ) : null}
+          </Space>
+        ))}
+        <Button
+          type="dashed"
+          block
+          size="small"
+          style={{ marginBottom: 12 }}
+          onClick={() => patch({ rowKeys: [...rowKeys, ''] })}
+        >
+          添加行键
+        </Button>
+        <motionRow label="透视列（取值变新列名）">
+          <Input
+            value={(value.pivotColumn as string) ?? ''}
+            onChange={(e) => patch({ pivotColumn: e.target.value })}
+            placeholder="如 month"
+          />
+        </motionRow>
+        <motionRow label="值列">
+          <Input
+            value={(value.valueColumn as string) ?? ''}
+            onChange={(e) => patch({ valueColumn: e.target.value })}
+            placeholder="如 amount"
+          />
+        </motionRow>
+        <motionRow label="聚合函数">
+          <Select
+            style={{ width: '100%' }}
+            value={(value.aggFunc as string) || 'SUM'}
+            onChange={(v) => patch({ aggFunc: v })}
+            options={['SUM', 'COUNT', 'AVG', 'MAX', 'MIN', 'FIRST'].map((f) => ({ value: f, label: f }))}
+          />
+        </motionRow>
+      </Card>
+    </>
+  )
+  }
+
+  if (t === 'COLUMN_TO_ROW') {
+    const idColumns = (value.idColumns as string[]) ?? ['']
+    const valueColumns = (value.valueColumns as string[]) ?? ['']
+    return (
+      <>
+        {modeSelector}
+        <Card size="small" title="列转行" style={{ marginBottom: 12, opacity: mode === 'PROMPT' ? 0.5 : 1 }}>
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            保留标识列
+          </Typography.Text>
+          {idColumns.map((col, idx) => (
+            <Space key={`id-${idx}`} style={{ display: 'flex', marginBottom: 8, marginTop: 4 }}>
+              <Input
+                value={col}
+                placeholder="如 id"
+                onChange={(e) => {
+                  const next = [...idColumns]
+                  next[idx] = e.target.value
+                  patch({ idColumns: next })
+                }}
+              />
+              {idColumns.length > 1 ? (
+                <Button
+                  type="text"
+                  danger
+                  icon={<MinusCircleOutlined />}
+                  onClick={() => patch({ idColumns: idColumns.filter((_, i) => i !== idx) })}
+                />
+              ) : null}
+            </Space>
+          ))}
+          <Button
+            type="dashed"
+            block
+            size="small"
+            style={{ marginBottom: 12 }}
+            onClick={() => patch({ idColumns: [...idColumns, ''] })}
+          >
+            添加标识列
+          </Button>
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            待熔化列
+          </Typography.Text>
+          {valueColumns.map((col, idx) => (
+            <Space key={`v-${idx}`} style={{ display: 'flex', marginBottom: 8, marginTop: 4 }}>
+              <Input
+                value={col}
+                placeholder="如 jan"
+                onChange={(e) => {
+                  const next = [...valueColumns]
+                  next[idx] = e.target.value
+                  patch({ valueColumns: next })
+                }}
+              />
+              {valueColumns.length > 1 ? (
+                <Button
+                  type="text"
+                  danger
+                  icon={<MinusCircleOutlined />}
+                  onClick={() => patch({ valueColumns: valueColumns.filter((_, i) => i !== idx) })}
+                />
+              ) : null}
+            </Space>
+          ))}
+          <Button
+            type="dashed"
+            block
+            size="small"
+            style={{ marginBottom: 12 }}
+            onClick={() => patch({ valueColumns: [...valueColumns, ''] })}
+          >
+            添加熔化列
+          </Button>
+          <motionRow label="属性名列名">
+            <Input
+              value={(value.attributeColumn as string) ?? 'attribute'}
+              onChange={(e) => patch({ attributeColumn: e.target.value })}
+            />
+          </motionRow>
+          <motionRow label="值列列名">
+            <Input
+              value={(value.valueColumn as string) ?? 'value'}
+              onChange={(e) => patch({ valueColumn: e.target.value })}
+            />
+          </motionRow>
+        </Card>
+      </>
+    )
+  }
+
+  if (t === 'SORT_ROWS') {
+    const orders =
+      (value.orders as { column: string; direction: string }[]) ?? [{ column: '', direction: 'ASC' }]
+    return (
+      <>
+        {modeSelector}
+        <Card size="small" title="排序" style={{ marginBottom: 12, opacity: mode === 'PROMPT' ? 0.5 : 1 }}>
+          {orders.map((o, idx) => (
+            <Space key={idx} wrap style={{ marginBottom: 8 }}>
+              <Input
+                placeholder="字段名"
+                style={{ width: 120 }}
+                value={o.column}
+                onChange={(e) => {
+                  const next = [...orders]
+                  next[idx] = { ...o, column: e.target.value }
+                  patch({ orders: next })
+                }}
+              />
+              <Select
+                style={{ width: 100 }}
+                value={o.direction || 'ASC'}
+                onChange={(d) => {
+                  const next = [...orders]
+                  next[idx] = { ...o, direction: d }
+                  patch({ orders: next })
+                }}
+                options={[
+                  { value: 'ASC', label: '升序' },
+                  { value: 'DESC', label: '降序' },
+                ]}
+              />
+              {orders.length > 1 ? (
+                <Button
+                  type="text"
+                  danger
+                  icon={<MinusCircleOutlined />}
+                  onClick={() => patch({ orders: orders.filter((_, i) => i !== idx) })}
+                />
+              ) : null}
+            </Space>
+          ))}
+          <Button
+            type="dashed"
+            block
+            icon={<PlusOutlined />}
+            onClick={() => patch({ orders: [...orders, { column: '', direction: 'ASC' }] })}
+          >
+            添加排序字段
+          </Button>
+        </Card>
+      </>
+    )
+  }
+
+  if (t === 'MATRIX_TRANSPOSE') {
+    return (
+      <>
+        {modeSelector}
+        <Card size="small" title="矩阵转置" style={{ marginBottom: 12, opacity: mode === 'PROMPT' ? 0.5 : 1 }}>
+          <Alert
+            type="info"
+            showIcon
+            style={{ marginBottom: 12 }}
+            message="原表每个字段变为一行，原每行数据变为一列。"
+          />
+          <motionRow label="动态列标题字段（可选）">
+            <Input
+              placeholder="留空则用 row_1、row_2…"
+              value={(value.headerColumn as string) ?? ''}
+              onChange={(e) => patch({ headerColumn: e.target.value })}
+            />
+          </motionRow>
+        </Card>
+      </>
+    )
+  }
+
   if (t === 'FILL_NULL' || t === 'REPLACE_VALUES') {
     const rules =
       (value.rules as { column: string; value?: string; from?: string; to?: string }[]) ?? [

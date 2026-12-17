@@ -47,6 +47,33 @@ export interface GroupAggregateNodeConfig {
   aggregates: AggregateRule[]
 }
 
+export interface RowToColumnNodeConfig {
+  rowKeys: string[]
+  pivotColumn: string
+  valueColumn: string
+  aggFunc: string
+}
+
+export interface ColumnToRowNodeConfig {
+  idColumns: string[]
+  valueColumns: string[]
+  attributeColumn: string
+  valueColumn: string
+}
+
+export interface SortOrderRule {
+  column: string
+  direction: 'ASC' | 'DESC'
+}
+
+export interface SortRowsNodeConfig {
+  orders: SortOrderRule[]
+}
+
+export interface MatrixTransposeNodeConfig {
+  headerColumn?: string
+}
+
 export interface FillNullRule {
   column: string
   value: string
@@ -124,6 +151,32 @@ export function defaultNodeConfig(nodeType?: string): Record<string, unknown> {
       return { ...base, rules: [{ column: '', value: '' }] }
     case 'REPLACE_VALUES':
       return { ...base, rules: [{ column: '', from: '', to: '' }] }
+    case 'ROW_TO_COLUMN':
+      return {
+        ...base,
+        executionMode: 'STRUCTURED' as NodeExecutionMode,
+        rowKeys: [''],
+        pivotColumn: '',
+        valueColumn: '',
+        aggFunc: 'SUM',
+      }
+    case 'COLUMN_TO_ROW':
+      return {
+        ...base,
+        executionMode: 'STRUCTURED' as NodeExecutionMode,
+        idColumns: [''],
+        valueColumns: [''],
+        attributeColumn: 'attribute',
+        valueColumn: 'value',
+      }
+    case 'SORT_ROWS':
+      return {
+        ...base,
+        executionMode: 'STRUCTURED' as NodeExecutionMode,
+        orders: [{ column: '', direction: 'ASC' }],
+      }
+    case 'MATRIX_TRANSPOSE':
+      return { ...base, executionMode: 'STRUCTURED' as NodeExecutionMode, headerColumn: '' }
     default:
       return base
   }
@@ -156,6 +209,10 @@ export function supportsStructuredConfig(nodeType?: string): boolean {
       'GROUP_AGGREGATE',
       'FILL_NULL',
       'REPLACE_VALUES',
+      'ROW_TO_COLUMN',
+      'COLUMN_TO_ROW',
+      'SORT_ROWS',
+      'MATRIX_TRANSPOSE',
     ] as EtlNodeTypeCode[]
   ).includes(t as EtlNodeTypeCode)
 }

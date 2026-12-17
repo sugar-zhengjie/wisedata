@@ -1,5 +1,6 @@
 import { Button, Form, Input, InputNumber, Modal, Popconfirm, Select, Table, Tag } from 'antd'
 import { useEffect, useState } from 'react'
+import RowPolicyPanel from '../components/bi/RowPolicyPanel'
 import { datasetApi, semanticApi } from '../api'
 import type { DsDataset, SemBinding } from '../api/types'
 
@@ -85,6 +86,7 @@ export default function SemanticBindingsPage() {
           </Form.Item>
         </Form>
       </Modal>
+      <RowPolicyPanel />
     </>
   )
 }

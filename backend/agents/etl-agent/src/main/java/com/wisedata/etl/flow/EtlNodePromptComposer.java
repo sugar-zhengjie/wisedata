@@ -87,6 +87,10 @@ public final class EtlNodePromptComposer {
                 case GROUP_AGGREGATE -> formatGroupAggregate(root);
                 case FILL_NULL -> formatFillNull(root);
                 case REPLACE_VALUES -> formatReplaceValues(root);
+                case ROW_TO_COLUMN -> formatRowToColumn(root);
+                case COLUMN_TO_ROW -> formatColumnToRow(root);
+                case SORT_ROWS -> formatSortRows(root);
+                case MATRIX_TRANSPOSE -> formatMatrixTranspose(root);
                 default -> "";
             };
         } catch (Exception e) {
@@ -206,6 +210,62 @@ public final class EtlNodePromptComposer {
                     .append(" 改为 ").append(r.path("to").asText("?"));
         }
         return sb.toString();
+    }
+
+    private static String formatRowToColumn(JsonNode root) {
+        JsonNode rowKeys = root.path("rowKeys");
+        if (!rowKeys.isArray() || rowKeys.isEmpty()) {
+            return "";
+        }
+        String pivot = root.path("pivotColumn").asText("");
+        String value = root.path("valueColumn").asText("");
+        if (!StringUtils.hasText(pivot) || !StringUtils.hasText(value)) {
+            return "";
+        }
+        return "行转列：保留键 " + joinTextArray(rowKeys)
+                + "；透视列=" + pivot + "；值列=" + value
+                + "；聚合=" + root.path("aggFunc").asText("SUM")
+                + "；请使用 pivotRowsToColumns。";
+    }
+
+    private static String formatColumnToRow(JsonNode root) {
+        JsonNode ids = root.path("idColumns");
+        JsonNode vals = root.path("valueColumns");
+        if (!ids.isArray() || ids.isEmpty() || !vals.isArray() || vals.isEmpty()) {
+            return "";
+        }
+        return "列转行：标识列 " + joinTextArray(ids)
+                + "；熔化列 " + joinTextArray(vals)
+                + "；属性列=" + root.path("attributeColumn").asText("attribute")
+                + "；值列=" + root.path("valueColumn").asText("value")
+                + "；请使用 unpivotColumnsToRows。";
+    }
+
+    private static String formatSortRows(JsonNode root) {
+        JsonNode orders = root.path("orders");
+        if (!orders.isArray() || orders.isEmpty()) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder("排序：");
+        for (int i = 0; i < orders.size(); i++) {
+            JsonNode o = orders.get(i);
+            if (i > 0) {
+                sb.append("，");
+            }
+            sb.append(o.path("column").asText("?"))
+                    .append(' ')
+                    .append(o.path("direction").asText("ASC"));
+        }
+        sb.append("；请使用 sortRows。");
+        return sb.toString();
+    }
+
+    private static String formatMatrixTranspose(JsonNode root) {
+        String header = root.path("headerColumn").asText("");
+        if (!StringUtils.hasText(header)) {
+            return "矩阵转置：按行序号展开为新列；请使用 matrixTranspose。";
+        }
+        return "矩阵转置：动态列标题字段=" + header + "；请使用 matrixTranspose。";
     }
 
     private static String joinTextArray(JsonNode array) {

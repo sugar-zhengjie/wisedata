@@ -1,8 +1,11 @@
 package com.wisedata.core.analytics;
 
 import com.wisedata.core.dataset.DatasetService;
+import com.wisedata.core.datasource.JdbcDataSourceConnector;
 import com.wisedata.core.datasource.model.QueryResult;
+import com.wisedata.core.entity.DsDataset;
 import com.wisedata.core.entity.DsDatasetColumn;
+import com.wisedata.core.warehouse.WarehouseDatasetService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
@@ -14,6 +17,8 @@ public class DatasetProfileService {
 
     private final AnalyticsQueryService analyticsQueryService;
     private final DatasetService datasetService;
+    private final WarehouseDatasetService warehouseDatasetService;
+    private final ReadOnlySqlExecutor readOnlySqlExecutor;
 
     public Map<String, Object> describe(Long datasetId, int sampleLimit) {
         QueryResult sample = analyticsQueryService.previewDataset(datasetId, sampleLimit);
@@ -68,30 +73,17 @@ public class DatasetProfileService {
         if (dimensionField == null || dimensionField.isBlank()) {
             throw new com.wisedata.common.exception.BizException("dimensionField required");
         }
-        QueryResult sample = analyticsQueryService.previewDataset(datasetId, sampleLimit);
-        List<Map<String, Object>> rows = sample.getRows() != null ? sample.getRows() : List.of();
-        Map<String, Double> buckets = new LinkedHashMap<>();
-        for (Map<String, Object> row : rows) {
-            Object dim = row.get(dimensionField);
-            String key = dim != null ? dim.toString() : "(null)";
-            double val = 0;
-            if (measureField != null && !measureField.isBlank()) {
-                Double n = toNumber(row.get(measureField));
-                val = n != null ? n : 0;
-            } else {
-                val = 1;
-            }
-            buckets.merge(key, val, Double::sum);
-        }
-        List<Map<String, Object>> pivoted = new ArrayList<>();
-        for (Map.Entry<String, Double> e : buckets.entrySet()) {
-            pivoted.add(Map.of(dimensionField, e.getKey(), "value", e.getValue()));
-        }
+        DsDataset dataset = datasetService.getById(datasetId);
+        String dialect = warehouseDatasetService.warehouse().getDialect();
+        String table = JdbcDataSourceConnector.quoteStatic(datasetService.resolveWarehouseTable(dataset), dialect);
+        String sql = AnalyticsSqlCompiler.pivotSql(dialect, table, dimensionField, measureField);
+        QueryResult result = readOnlySqlExecutor.execute(sql, sampleLimit);
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("datasetId", datasetId);
         out.put("dimensionField", dimensionField);
         out.put("measureField", measureField);
-        out.put("rows", pivoted);
+        out.put("sql", sql);
+        out.put("rows", result.getRows() == null ? List.of() : result.getRows());
         return out;
     }
 

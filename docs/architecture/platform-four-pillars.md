@@ -9,8 +9,9 @@
 
 ## Data Quality
 
-- YAML 规则：`rules[].type` 支持 `null_rate` / `uniqueness` / `range` / `volatility` / `timeliness` / `custom_sql`
-- `etlGate: true` 规则在 `DagExecutionEngine` 执行前阻断失败作业
+- 质量监控：选数据集 → 新建监控任务（全表或时间字段、手动 / ETL 完成后触发）→ 按中文模板加规则 → 告警订阅
+- 规则按常见质量逻辑：缺失、数据量、取值不重复、整行重复、数值边界、允许取值、格式、长度、必须是数、字段关系、条件必填、最新时间、过期占比、时间不超前。强规则在关联 ETL 开跑前阻断，弱规则只告警
+- `POST /api/quality/monitors/{id}/ai-apply`：自然语言生成规则，解析失败则不写入
 - 剖析：`POST /api/quality/profile/{datasetId}?mode=SNAPSHOT|TIME_SERIES|INFERENCE`（KS、PSI）
 - 异常：`POST /api/quality/anomaly/{datasetId}/enable` Schema 级自学习基线
 
@@ -24,13 +25,3 @@
 - 双向 Guardrails、OBO、`PolicyEngine`、SQL 安全、限流、API Key Scope
 - **三要素**：`TripleFactorGateService` — 不可信输入 + 状态改变 + 敏感数据 → `human_confirmation_required` 事件
 - `GET /api/security/owasp-llm` OWASP LLM Top10 覆盖矩阵
-
-```yaml
-# 示例 DQ YAML（datasetId 按环境修改）
-rules:
-  - id: null_check
-    type: null_rate
-    datasetId: 1
-    column: id
-    threshold: 0.01
-```

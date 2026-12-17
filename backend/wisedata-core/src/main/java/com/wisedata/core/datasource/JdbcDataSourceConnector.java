@@ -239,12 +239,16 @@ public class JdbcDataSourceConnector implements DataSourceConnector {
      */
     @Override
     public QueryResult executeQuery(String sql, Integer limit) {
+        return executeQuery(sql, limit, 0);
+    }
+
+    public QueryResult executeQuery(String sql, Integer limit, int queryTimeoutSeconds) {
         String finalSql = sql;
         if (limit != null && limit > 0 && !containsLimitClause(sql)) {
             finalSql = sql + " LIMIT " + limit;
         }
         try (Connection conn = getConnection()) {
-            List<Map<String, Object>> rows = fetchRows(conn, finalSql, limit);
+            List<Map<String, Object>> rows = fetchRows(conn, finalSql, limit, queryTimeoutSeconds);
             List<ColumnSchema> columns = new ArrayList<>();
             if (!rows.isEmpty()) {
                 for (String key : rows.getFirst().keySet()) {
@@ -253,8 +257,26 @@ public class JdbcDataSourceConnector implements DataSourceConnector {
             }
             return QueryResult.builder().columns(columns).rows(rows).totalRows(rows.size()).build();
         } catch (SQLException e) {
+            if (isQueryTimeout(e)) {
+                throw new BizException("QUERY_TIMEOUT: 查询超时");
+            }
             throw new BizException("query failed: " + e.getMessage());
         }
+    }
+
+    private static boolean isQueryTimeout(SQLException e) {
+        if (e instanceof java.sql.SQLTimeoutException) {
+            return true;
+        }
+        SQLException next = e.getNextException();
+        while (next != null) {
+            if (next instanceof java.sql.SQLTimeoutException) {
+                return true;
+            }
+            next = next.getNextException();
+        }
+        String msg = e.getMessage();
+        return msg != null && msg.toLowerCase(java.util.Locale.ROOT).contains("timeout");
     }
 
     /**
@@ -559,9 +581,17 @@ public class JdbcDataSourceConnector implements DataSourceConnector {
      * @throws SQLException 查询失败时抛出
      */
     private List<Map<String, Object>> fetchRows(Connection conn, String sql, Integer limit) throws SQLException {
+        return fetchRows(conn, sql, limit, 0);
+    }
+
+    private List<Map<String, Object>> fetchRows(Connection conn, String sql, Integer limit, int queryTimeoutSeconds)
+            throws SQLException {
         List<Map<String, Object>> rows = new ArrayList<>();
-        try (PreparedStatement ps = conn.prepareStatement(sql);
-             ResultSet rs = ps.executeQuery()) {
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            if (queryTimeoutSeconds > 0) {
+                ps.setQueryTimeout(queryTimeoutSeconds);
+            }
+            try (ResultSet rs = ps.executeQuery()) {
             ResultSetMetaData meta = rs.getMetaData();
             int colCount = meta.getColumnCount();
             while (rs.next()) {
@@ -573,6 +603,7 @@ public class JdbcDataSourceConnector implements DataSourceConnector {
                 if (limit != null && rows.size() >= limit) {
                     break;
                 }
+            }
             }
         }
         return rows;

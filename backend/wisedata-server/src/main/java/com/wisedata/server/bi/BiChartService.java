@@ -4,6 +4,12 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.wisedata.common.context.ProjectContextHolder;
+import com.wisedata.common.context.UserContextHolder;
+import com.wisedata.core.analytics.AnalyticsExecutionService;
+import com.wisedata.core.analytics.BiReportStore;
+import com.wisedata.core.analytics.RowPolicyService;
+import com.wisedata.core.analytics.dto.AnalyticsExecution;
+import com.wisedata.core.analytics.dto.AnalyticsQuery;
 import com.wisedata.core.analytics.AnalyticsQueryService;
 import com.wisedata.core.analytics.BiReportIntent;
 import com.wisedata.core.analytics.dto.ChartSpec;
@@ -40,6 +46,9 @@ public class BiChartService {
     private final DsDatasetMapper datasetMapper;
     private final AnalyticsQueryService analyticsQueryService;
     private final HarnessSessionService harnessSessionService;
+    private final BiReportStore biReportStore;
+    private final AnalyticsExecutionService analyticsExecutionService;
+    private final RowPolicyService rowPolicyService;
     private final ObjectMapper objectMapper;
 
     public List<BiChartCard> listRecent() {
@@ -51,20 +60,10 @@ public class BiChartService {
                 .last("LIMIT 40"));
         List<BiChartCard> cards = new ArrayList<>();
         for (BiReport report : reports) {
-            ChartSpec chart = readChart(report.getChartJson());
-            if (chart == null || chart.getData() == null || chart.getData().isEmpty()) {
-                continue;
+            BiChartCard card = present(report);
+            if (card != null) {
+                cards.add(card);
             }
-            BiChartCard card = new BiChartCard();
-            card.setId("report-" + report.getId());
-            card.setSessionKey(report.getSessionKey());
-            card.setQuestion(report.getQuestion());
-            card.setTitle(report.getTitle() != null ? report.getTitle() : chart.getTitle());
-            card.setChartType(report.getChartType() != null ? report.getChartType() : chart.getChartType());
-            card.setSource("chart_spec");
-            card.setCreatedAt(report.getCreatedAt());
-            card.setChart(chart);
-            cards.add(card);
         }
         if (!cards.isEmpty()) {
             return cards;
@@ -165,6 +164,19 @@ public class BiChartService {
         if (session == null) {
             return null;
         }
+        Object raw = harnessSessionService.findSlotsOrEmpty(sessionKey).get("analyticsQuery");
+        if (raw != null) {
+            try {
+                AnalyticsQuery query = objectMapper.convertValue(raw, AnalyticsQuery.class);
+                AnalyticsExecution execution = analyticsExecutionService.execute(query, true);
+                if (execution.isSuccess()) {
+                    biReportStore.upsert(sessionKey, execution);
+                    return execution.getChart();
+                }
+            } catch (RuntimeException ex) {
+                log.warn("replay analytics query failed session {}: {}", sessionKey, ex.getMessage());
+            }
+        }
         List<ConversationMessage> messages = messageMapper.selectList(new LambdaQueryWrapper<ConversationMessage>()
                 .eq(ConversationMessage::getSessionId, session.getId())
                 .orderByAsc(ConversationMessage::getId));
@@ -259,6 +271,51 @@ public class BiChartService {
         } catch (Exception ex) {
             log.warn("insert bi_report failed session {}: {}", sessionKey, ex.getMessage());
         }
+    }
+
+    private BiChartCard present(BiReport report) {
+        ChartSpec chart = readChart(report.getChartJson());
+        String narrative = report.getNarrative();
+        AnalyticsQuery query = biReportStore.readQuery(report);
+        String error = null;
+        if (query != null) {
+            try {
+                AnalyticsExecution execution = biReportStore.refresh(report.getId(), false);
+                if (execution.isSuccess() && execution.getChart() != null) {
+                    chart = execution.getChart();
+                    narrative = execution.getNarrative();
+                    query = execution.getQuery();
+                } else if (rowPolicyService.hasPolicies(report.getDatasetId()) && !UserContextHolder.isPlatformAdmin()) {
+                    chart = null;
+                    error = execution.getUserMessage() != null ? execution.getUserMessage() : execution.getMessage();
+                } else {
+                    error = execution.getUserMessage() != null ? execution.getUserMessage() : execution.getMessage();
+                }
+            } catch (RuntimeException ex) {
+                error = ex.getMessage();
+                if (rowPolicyService.hasPolicies(report.getDatasetId()) && !UserContextHolder.isPlatformAdmin()) {
+                    chart = null;
+                }
+            }
+        }
+        if (chart == null && error == null) {
+            return null;
+        }
+        BiChartCard card = new BiChartCard();
+        card.setId("report-" + report.getId());
+        card.setReportId(report.getId());
+        card.setSessionKey(report.getSessionKey());
+        card.setQuestion(report.getQuestion());
+        card.setTitle(report.getTitle() != null ? report.getTitle() : (chart != null ? chart.getTitle() : "查询结果"));
+        card.setChartType(report.getChartType() != null ? report.getChartType() : (chart != null ? chart.getChartType() : null));
+        card.setSource("chart_spec");
+        card.setCreatedAt(report.getRefreshedAt() != null ? report.getRefreshedAt() : report.getCreatedAt());
+        card.setChart(chart);
+        card.setNarrative(narrative);
+        card.setQuery(query);
+        card.setCronExpr(report.getCronExpr());
+        card.setError(error);
+        return card;
     }
 
     private boolean reportExists(String sessionKey) {

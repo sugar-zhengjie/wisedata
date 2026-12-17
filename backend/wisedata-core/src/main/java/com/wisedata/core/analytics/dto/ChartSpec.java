@@ -20,5 +20,8 @@ public class ChartSpec {
     @JsonProperty("yField")
     @JsonAlias({"yfield", "YField"})
     private List<String> yField;
+    @JsonProperty("seriesField")
+    private String seriesField;
+    private String sort;
     private List<Map<String, Object>> data;
 }

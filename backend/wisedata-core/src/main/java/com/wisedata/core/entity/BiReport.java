@@ -18,5 +18,15 @@ public class BiReport {
     private String title;
     private String chartType;
     private String chartJson;
+    private Long datasetId;
+    private String queryJson;
+    private String sqlText;
+    private String narrative;
+    private LocalDateTime refreshedAt;
+    private String cronExpr;
+    private String timezone;
+    private LocalDateTime nextRunAt;
+    private Long savedUserId;
+    private String savedRoleCode;
     private LocalDateTime createdAt;
 }

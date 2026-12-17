@@ -15,9 +15,9 @@
 |------|------|------|
 | 数据源 | `/datasources` | JDBC 等数据源 |
 | 数据集 | `/datasets` | 分层 Tab、ODS 导入、DWD+ **字段设计** |
+| 数仓规划 | `/warehouse/planning` | 数据域、分层覆盖矩阵 |
 | 数据清洗 ETL | `/etl/flows` | 流程列表、画布 `/etl/flows/:id` |
 | ETL 作业 | `/etl/jobs` | 运行记录 |
-| ODS·血缘图谱 | `/project/graphs` | ODS 语义关系 + 数据血缘 |
 
 ## 指标与语义
 
@@ -34,6 +34,7 @@
 
 | 菜单 | 路由 | 说明 |
 |------|------|------|
+| 数据标准 | `/standards` | 单位、字段标准、标准代码集 |
 | 业务术语 | `/knowledge/terms` | 项目内术语与向量化 |
 | 知识文档 | `/knowledge/docs` | 文档与 RAG |
 
@@ -41,13 +42,15 @@
 
 | 菜单 | 路由 | 说明 |
 |------|------|------|
-| TC Catalog | `/catalog/tccatalog` | 多模态目录总览 |
-| Volume Catalog | `/catalog/volumes` | 卷摄取 |
+| 资产目录总览 | `/catalog/tccatalog` | 表/卷/模型/外部资产计数 + 血缘边列表与图 |
+| 文件卷管理 | `/catalog/volumes` | 登记本地目录、扫描非结构化文件、提交摄取 |
 
 ## 治理与质量
 
 | 菜单 | 路由 | 说明 |
 |------|------|------|
+| 数据地图 | `/catalog/map` | 按 ODS/DWD/DIM/DWS/ADS 查看当前项目数仓表、字段与上下游 |
+| 数据血缘 | `/project/graphs` | 加工血缘与 ODS 语义关系 |
 | 数据质量 | `/quality/rules` | 质量规则 |
 | 治理审批 | `/governance/approvals` | Flow/指标等审批 |
 

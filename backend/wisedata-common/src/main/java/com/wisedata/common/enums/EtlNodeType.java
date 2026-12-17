@@ -28,7 +28,15 @@ public enum EtlNodeType {
     /** 合并列 */
     MERGE_COLUMNS(true, "将多列合并为一列。请使用 mergeColumns。"),
     /** 行合并 */
-    UNION_ROWS(true, "纵向合并多数据集。请使用 unionRows。");
+    UNION_ROWS(true, "纵向合并多数据集。请使用 unionRows。"),
+    /** 行转列（透视） */
+    ROW_TO_COLUMN(true, "行转列：将透视列取值展开为新列。请使用 pivotRowsToColumns。"),
+    /** 列转行（逆透视） */
+    COLUMN_TO_ROW(true, "列转行：将多列熔化为属性名+属性值。请使用 unpivotColumnsToRows。"),
+    /** 排序 */
+    SORT_ROWS(true, "按字段排序。请使用 sortRows。"),
+    /** 矩阵转置 */
+    MATRIX_TRANSPOSE(true, "行列转置。请使用 matrixTranspose。");
 
     private static final Set<String> LEGACY_CLEAN = Set.of("NORMALIZE", "CLEAN", "PASS");
 

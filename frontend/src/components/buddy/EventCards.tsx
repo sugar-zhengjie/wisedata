@@ -107,6 +107,34 @@ export function RenderConversationEvents({
             </Card>
           )
         }
+        if (ev.type === 'analytics_degrade') {
+          const msg = typeof ev.payload?.userMessage === 'string' ? ev.payload.userMessage : ''
+          if (!msg) return null
+          return (
+            <Alert
+              key={i}
+              type="warning"
+              showIcon
+              style={{ marginTop: 8 }}
+              message="查询提示"
+              description={msg}
+            />
+          )
+        }
+        if (ev.type === 'insight') {
+          const narrative = typeof ev.payload?.narrative === 'string' ? ev.payload.narrative : ''
+          if (!narrative) return null
+          return (
+            <Alert
+              key={i}
+              type="info"
+              showIcon
+              style={{ marginTop: 8 }}
+              message="解读"
+              description={narrative}
+            />
+          )
+        }
         if (ev.type === 'query_result') {
           return (
             <Alert
@@ -237,7 +265,9 @@ export function RenderConversationEvents({
           )
         }
         if (ev.type === 'clarification_required') {
-          const hint = typeof ev.payload?.hint === 'string' ? ev.payload.hint : '请补充业务意图与时间范围等信息。'
+          const hint = typeof ev.payload?.message === 'string'
+            ? ev.payload.message
+            : (typeof ev.payload?.hint === 'string' ? ev.payload.hint : '请补充业务意图与时间范围等信息。')
           return (
             <Alert
               key={i}

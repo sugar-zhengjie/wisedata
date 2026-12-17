@@ -1,5 +1,7 @@
 package com.wisedata.core.semantic;
 
+import com.wisedata.common.context.ProjectContextHolder;
+import com.wisedata.common.enums.MetricType;
 import com.wisedata.common.enums.SemanticStatus;
 import com.wisedata.common.exception.BizException;
 import com.wisedata.core.dataset.DatasetService;
@@ -29,9 +31,13 @@ public class SemanticService {
     private final SemDimensionMapper dimensionMapper;
     private final GovApprovalMapper approvalMapper;
     private final SemBindingMapper bindingMapper;
+    private final MetricModelValidator metricModelValidator;
+    private final MetricLineageRecorder metricLineageRecorder;
 
     public List<SemMetric> listMetrics(String status) {
-        var q = new LambdaQueryWrapper<SemMetric>().orderByDesc(SemMetric::getId);
+        var q = new LambdaQueryWrapper<SemMetric>()
+                .eq(SemMetric::getProjectId, ProjectContextHolder.requireProjectId())
+                .orderByDesc(SemMetric::getId);
         if (status != null && !status.isBlank()) {
             q.eq(SemMetric::getStatus, status);
         }
@@ -39,11 +45,16 @@ public class SemanticService {
     }
 
     public SemMetric saveMetricDraft(SemMetric metric) {
+        metric.setProjectId(ProjectContextHolder.requireProjectId());
         metric.setStatus(SemanticStatus.DRAFT.name());
         metric.setVersionNo(metric.getVersionNo() != null ? metric.getVersionNo() : 0);
         if (metric.getOrigin() == null || metric.getOrigin().isBlank()) {
             metric.setOrigin("MANUAL");
         }
+        if (metric.getMetricType() == null || metric.getMetricType().isBlank()) {
+            metric.setMetricType(MetricType.ATOMIC.name());
+        }
+        metricModelValidator.normalizeDraft(metric);
         if (metric.getId() == null) {
             metric.setCreatedAt(LocalDateTime.now());
             metricMapper.insert(metric);
@@ -179,8 +190,10 @@ public class SemanticService {
         if (metric == null) {
             throw new BizException("metric not found");
         }
+        metricModelValidator.validateForPublish(metric);
         metric.setStatus(SemanticStatus.PUBLISHED.name());
         metricMapper.updateById(metric);
+        metricLineageRecorder.onMetricPublished(metric);
         bindingMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<SemBinding>()
                 .eq(SemBinding::getLogicalType, "METRIC")
                 .eq(SemBinding::getLogicalId, id)

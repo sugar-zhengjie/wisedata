@@ -85,6 +85,29 @@ public final class EtlNodeConfigValidator {
                         throw missing(label, "至少一条规则");
                     }
                 }
+                case ROW_TO_COLUMN -> {
+                    requireNonEmptyArray(root, "rowKeys", label, "行键字段");
+                    requireText(root, "pivotColumn", label, "透视列");
+                    requireText(root, "valueColumn", label, "值列");
+                }
+                case COLUMN_TO_ROW -> {
+                    requireNonEmptyArray(root, "idColumns", label, "标识列");
+                    requireNonEmptyArray(root, "valueColumns", label, "待熔化列");
+                }
+                case SORT_ROWS -> {
+                    JsonNode orders = root.path("orders");
+                    if (!orders.isArray() || orders.isEmpty()) {
+                        throw missing(label, "至少一条排序字段");
+                    }
+                    for (JsonNode o : orders) {
+                        if (!StringUtils.hasText(o.path("column").asText())) {
+                            throw missing(label, "排序字段名");
+                        }
+                    }
+                }
+                case MATRIX_TRANSPOSE -> {
+                    // headerColumn 可选
+                }
                 default -> {
                 }
             }

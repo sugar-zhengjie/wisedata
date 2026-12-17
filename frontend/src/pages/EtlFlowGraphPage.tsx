@@ -561,7 +561,16 @@ export default function EtlFlowGraphPage() {
   const title = isNew ? '新建数据清洗 DAG' : `数据清洗画布 · 流程 #${flowId ?? routeId ?? ''}`
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 12, minHeight: 'calc(100vh - 140px)' }}>
+    <div
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 12,
+        minHeight: 'calc(100vh - 56px)',
+        padding: '16px 24px 24px',
+        boxSizing: 'border-box',
+      }}
+    >
       <Space wrap style={{ justifyContent: 'space-between', width: '100%' }} align="start">
         <Space direction="vertical" size={4}>
           <Typography.Title level={4} style={{ margin: 0 }}>

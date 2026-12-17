@@ -5,6 +5,7 @@ import com.wisedata.core.datasource.model.ColumnSchema;
 import com.wisedata.core.datasource.model.QueryResult;
 import com.wisedata.etl.python.PythonExecutor;
 import com.wisedata.etl.store.NodeTempDatasetStore;
+import com.wisedata.etl.transform.EtlDatasetTransforms;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.Getter;
@@ -297,6 +298,54 @@ public class EtlTransformTools {
      * @param limit 最大返回行数
      * @return 操作结果 JSON
      */
+    @Tool(description = "Pivot long to wide: rowKeysCsv, pivotColumn, valueColumn, aggFunc (SUM/COUNT/AVG/MAX/MIN/FIRST)")
+    public String pivotRowsToColumns(String rowKeysCsv, String pivotColumn, String valueColumn, String aggFunc) {
+        List<String> rowKeys = Arrays.stream(rowKeysCsv.split(",")).map(String::trim).filter(s -> !s.isEmpty()).toList();
+        NodeTempDatasetStore.TempDataset ds = store.get(currentKey);
+        EtlDatasetTransforms.TransformResult result = EtlDatasetTransforms.pivotRowsToColumns(
+                ds.getColumns(), ds.getRows(), rowKeys, pivotColumn, valueColumn, aggFunc);
+        store.save(currentKey, result.columns(), result.rows());
+        return resultJson(result.columns(), result.rows());
+    }
+
+    @Tool(description = "Unpivot wide to long: idColumnsCsv, valueColumnsCsv, attributeColumn name, valueColumn name")
+    public String unpivotColumnsToRows(String idColumnsCsv, String valueColumnsCsv, String attributeColumn, String valueColumn) {
+        List<String> ids = Arrays.stream(idColumnsCsv.split(",")).map(String::trim).filter(s -> !s.isEmpty()).toList();
+        List<String> vals = Arrays.stream(valueColumnsCsv.split(",")).map(String::trim).filter(s -> !s.isEmpty()).toList();
+        NodeTempDatasetStore.TempDataset ds = store.get(currentKey);
+        EtlDatasetTransforms.TransformResult result = EtlDatasetTransforms.unpivotColumnsToRows(
+                ds.getColumns(), ds.getRows(), ids, vals, attributeColumn, valueColumn);
+        store.save(currentKey, result.columns(), result.rows());
+        return resultJson(result.columns(), result.rows());
+    }
+
+    @Tool(description = "Sort rows: ordersCsv like col:ASC,col2:DESC")
+    public String sortRows(String ordersCsv) {
+        List<EtlDatasetTransforms.SortKey> keys = new ArrayList<>();
+        for (String part : ordersCsv.split(",")) {
+            String[] seg = part.trim().split(":", 2);
+            if (seg.length == 0 || seg[0].isBlank()) {
+                continue;
+            }
+            boolean desc = seg.length > 1 && "DESC".equalsIgnoreCase(seg[1].trim());
+            keys.add(new EtlDatasetTransforms.SortKey(seg[0].trim(), desc));
+        }
+        NodeTempDatasetStore.TempDataset ds = store.get(currentKey);
+        EtlDatasetTransforms.TransformResult result = EtlDatasetTransforms.sortRows(ds.getColumns(), ds.getRows(), keys);
+        store.save(currentKey, result.columns(), result.rows());
+        return resultJson(result.columns(), result.rows());
+    }
+
+    @Tool(description = "Transpose matrix: optional headerColumn for dynamic column titles, or empty for row_1,row_2,...")
+    public String matrixTranspose(String headerColumn) {
+        NodeTempDatasetStore.TempDataset ds = store.get(currentKey);
+        String header = headerColumn == null || headerColumn.isBlank() ? null : headerColumn.trim();
+        EtlDatasetTransforms.TransformResult result = EtlDatasetTransforms.matrixTranspose(
+                ds.getColumns(), ds.getRows(), header);
+        store.save(currentKey, result.columns(), result.rows());
+        return resultJson(result.columns(), result.rows());
+    }
+
     @Tool(description = "Preview sample rows from current dataset")
     public String previewSample(int limit) {
         QueryResult result = store.toQueryResult(currentKey, limit);

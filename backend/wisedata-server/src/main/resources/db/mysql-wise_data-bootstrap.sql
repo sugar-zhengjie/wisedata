@@ -56,3 +56,8 @@ SOURCE schema-migration-etl-flow-chat.sql;
 SOURCE schema-migration-etl-preview-cache.sql;
 SOURCE schema-migration-etl-node-run-log.sql;
 SOURCE schema-migration-etl-node-config-json.sql;
+SOURCE schema-migration-bi-report.sql;
+SOURCE schema-migration-analytics-suite.sql;
+SOURCE schema-migration-analytics-boundaries.sql;
+SOURCE schema-migration-metric-modeling.sql;
+SOURCE schema-migration-dq-monitor.sql;
