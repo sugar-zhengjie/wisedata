@@ -229,6 +229,7 @@ export interface EtlFlowNode {
   positionY?: number
   inputDatasetRefs?: string
   prompt?: string
+  nodeConfigJson?: string
   templateId?: number
   targetLayer?: string
   outputDatasetCode?: string
@@ -259,6 +260,7 @@ export interface FlowNodeRequest {
   positionY?: number
   inputDatasetRefs?: string
   prompt?: string
+  nodeConfigJson?: string
   templateId?: number
   targetLayer?: string
   outputDatasetCode?: string
@@ -348,6 +350,7 @@ export interface EtlNodeRun {
   normalizedQuery?: string
   rowCount?: number
   errorLog?: string
+  runLog?: string
   startedAt?: string
   finishedAt?: string
 }
@@ -360,14 +363,20 @@ export interface JobDetailResponse {
 export interface NodePreview {
   nodeKey: string
   nodeName?: string
-  columns: string[]
+  columns: ColumnSchema[]
   sample: Record<string, unknown>[]
   rowCount?: number
   status?: string
+  runLog?: string
+  errorLog?: string
 }
 
 export interface PreviewResult {
-  jobRunId: number
+  jobRunId?: number
+  /** 未重跑 ETL，直接读上次预览数仓 */
+  cached?: boolean
+  jobStatus?: string
+  jobErrorMsg?: string
   chain: NodePreview[]
 }
 
@@ -375,6 +384,13 @@ export interface ConversationSession {
   id?: number
   sessionKey: string
   triggerBy?: string
+}
+
+export interface ConversationSessionItem {
+  sessionKey: string
+  title: string
+  updatedAt?: string
+  messageCount: number
 }
 
 export interface ConversationMessage {
@@ -405,6 +421,70 @@ export interface ChartSpec {
   xField?: string[]
   yField?: string[]
   data?: Record<string, unknown>[]
+}
+
+export interface BiChartCard {
+  id: string
+  sessionKey?: string
+  question?: string
+  title?: string
+  chartType?: string
+  source?: 'chart_spec' | 'dataset_preview' | 'question_aggregate'
+  createdAt?: string
+  chart: ChartSpec
+}
+
+export type WorkflowStepStatus =
+  | 'pending'
+  | 'running'
+  | 'success'
+  | 'failed'
+  | 'skipped'
+  | 'waiting_user'
+
+export interface WorkflowStep {
+  id: string
+  title: string
+  status: WorkflowStepStatus
+  summary?: string
+  meta?: Record<string, unknown>
+}
+
+export interface WorkflowPlanDraft {
+  action?: string
+  startDatasetId?: number
+  startLayer?: string
+  skipLayers?: string[]
+  missingLayers?: string[]
+  targetLayers?: string[]
+  buildLayers?: string[] | string
+  needClarify?: boolean
+  clarifyHint?: string
+  confidence?: number
+  evidence?: string[]
+  biChartType?: string
+  biChartDimension?: string
+  biChartMeasure?: string
+  biChartSpecified?: boolean
+}
+
+export interface WorkflowTraceNode {
+  id: string
+  kind: string
+  label: string
+  status: WorkflowStepStatus
+  summary?: string
+  parentId?: string
+  durationMs?: number
+  startedAt?: string
+  endedAt?: string
+  meta?: Record<string, unknown>
+}
+
+export interface WorkflowStepsPayload {
+  steps: WorkflowStep[]
+  planDraft: WorkflowPlanDraft
+  trace?: WorkflowTraceNode[]
 }
 
 export interface AgentResponse {
@@ -494,4 +574,8 @@ export interface PlatformJob {
   refType?: string
   refId?: number
   sessionId?: string
+  errorMsg?: string
+  startedAt?: string
+  finishedAt?: string
+  createdAt?: string
 }

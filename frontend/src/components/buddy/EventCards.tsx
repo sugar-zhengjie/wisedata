@@ -1,38 +1,28 @@
 import { Alert, Button, Card, Table, Typography } from 'antd'
 import { Link } from 'react-router-dom'
 import type { ChartSpec, ConversationEvent, PlatformJobRef } from '../../api/types'
+import BiChartView from './BiChartView'
 
-function MiniBarChart({ chart }: { chart: ChartSpec }) {
-  const x = chart.xField?.[0]
-  const y = chart.yField?.[0]
-  if (!x || !y || chart.chartType !== 'bar') return null
+function csvCell(value: unknown) {
+  const text = value == null ? '' : String(value)
+  if (/[",\n]/.test(text)) return `"${text.replaceAll('"', '""')}"`
+  return text
+}
+
+function downloadChart(chart: ChartSpec) {
   const rows = chart.data ?? []
-  const nums = rows.map((r) => Number(r[y] ?? 0))
-  const max = Math.max(...nums, 1)
-  return (
-    <div style={{ marginTop: 12, display: 'flex', alignItems: 'flex-end', gap: 6, height: 96, overflowX: 'auto' }}>
-      {rows.slice(0, 16).map((r, i) => {
-        const val = Number(r[y] ?? 0)
-        const h = Math.round((val / max) * 72)
-        return (
-          <div key={i} style={{ textAlign: 'center', minWidth: 40 }}>
-            <div
-              title={String(val)}
-              style={{
-                height: h,
-                background: '#1677ff',
-                borderRadius: 4,
-                marginBottom: 4,
-              }}
-            />
-            <Typography.Text style={{ fontSize: 10 }} ellipsis>
-              {String(r[x] ?? '')}
-            </Typography.Text>
-          </div>
-        )
-      })}
-    </div>
-  )
+  if (!rows.length) return
+  const headers = Object.keys(rows[0])
+  const lines = [headers.join(',')]
+  for (const row of rows) {
+    lines.push(headers.map((h) => csvCell(row[h])).join(','))
+  }
+  const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8' })
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(blob)
+  a.download = `${(chart.title || 'bi-report').replace(/[\\/:*?"<>|]/g, '_')}.csv`
+  a.click()
+  window.setTimeout(() => URL.revokeObjectURL(a.href), 1000)
 }
 
 function ChartSpecCard({ chart }: { chart?: ChartSpec }) {
@@ -45,11 +35,16 @@ function ChartSpecCard({ chart }: { chart?: ChartSpec }) {
     ellipsis: true,
   }))
   return (
-    <Card size="small" title={chart.title ?? '查询结果'} style={{ marginTop: 8 }}>
+    <Card
+      size="small"
+      title={chart.title ?? '查询结果'}
+      style={{ marginTop: 8 }}
+      extra={<Button size="small" onClick={() => downloadChart(chart)}>导出</Button>}
+    >
       <Typography.Text type="secondary">
         {chart.chartType ?? 'chart'} · 预览 {chart.data.length} 行
       </Typography.Text>
-      <MiniBarChart chart={chart} />
+      <BiChartView chart={chart} />
       <Table
         size="small"
         pagination={{ pageSize: 5, hideOnSinglePage: true }}

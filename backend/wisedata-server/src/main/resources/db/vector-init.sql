@@ -77,7 +77,7 @@ CREATE INDEX IF NOT EXISTS agent_vector_store_index
 -- 初始化后：在 MySQL 业务库已有数据的情况下，通过 API 灌入向量（非 SQL）
 -- =============================================================================
 -- 1) 业务术语：POST /api/knowledge/terms（保存时自动向量化）
---    或已有术语无需重复插入，编辑保存一次即可触发 vectorize
+--    或 POST /api/knowledge/terms/reindex 异步分批重新向量化（平台作业 TERM_REVECTORIZE）
 --
 -- 2) 知识文档：POST /api/knowledge/docs（上传文件自动分块向量化）
 --

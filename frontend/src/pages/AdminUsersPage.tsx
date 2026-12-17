@@ -35,7 +35,15 @@ export default function AdminUsersPage() {
     <div>
       <Space style={{ marginBottom: 16 }}>
         <h2 style={{ margin: 0 }}>用户管理</h2>
-        <Button type="primary" onClick={() => setOpen(true)}>新建用户</Button>
+        <Button
+          type="primary"
+          onClick={() => {
+            form.resetFields()
+            setOpen(true)
+          }}
+        >
+          新建用户
+        </Button>
       </Space>
       <Table
         rowKey="id"

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Button, Layout, Menu, Input, Select, Space, theme, Typography, type MenuProps } from 'antd'
 import {
   ApiOutlined,
@@ -17,6 +17,9 @@ import {
   TeamOutlined,
   ProjectOutlined,
   ShareAltOutlined,
+  SafetyCertificateOutlined,
+  BarChartOutlined,
+  PieChartOutlined,
 } from '@ant-design/icons'
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { getApiKey, getProjectCode, setApiKey, setProjectCode } from '../api/client'
@@ -26,52 +29,109 @@ import { BRAND } from '../brand'
 
 const { Header, Sider, Content } = Layout
 
+/** 从菜单树收集路由 key（以 / 开头） */
+function collectMenuRouteKeys(items: MenuProps['items']): string[] {
+  const routes: string[] = []
+  const walk = (nodes: MenuProps['items']) => {
+    for (const node of nodes ?? []) {
+      if (!node || typeof node !== 'object') continue
+      if ('key' in node) {
+        const k = String(node.key)
+        if (k.startsWith('/')) routes.push(k)
+      }
+      if ('children' in node && node.children) {
+        walk(node.children as MenuProps['items'])
+      }
+    }
+  }
+  walk(items)
+  return routes
+}
+
 const menuItems: MenuProps['items'] = [
   {
     type: 'group',
-    label: '智能工作台',
+    label: '首页与问数',
     children: [
-      { key: '/', icon: <HomeOutlined />, label: <Link to="/">概览</Link> },
-      { key: BRAND.workbenchPath, icon: <MessageOutlined />, label: <Link to={BRAND.workbenchPath}>{BRAND.menuWorkbench}</Link> },
-      { key: '/platform/jobs', icon: <CloudSyncOutlined />, label: <Link to="/platform/jobs">平台作业</Link> },
-      { key: '/harness/eval', icon: <AuditOutlined />, label: <Link to="/harness/eval">Harness 评测</Link> },
-      { key: '/capabilities', icon: <RobotOutlined />, label: <Link to="/capabilities">四大核心能力</Link> },
+      { key: '/', icon: <HomeOutlined />, label: <Link to="/">首页</Link> },
+      {
+        key: BRAND.workbenchPath,
+        icon: <MessageOutlined />,
+        label: <Link to={BRAND.workbenchPath}>{BRAND.menuWorkbench}</Link>,
+      },
+      { key: '/bi/charts', icon: <PieChartOutlined />, label: <Link to="/bi/charts">BI 报表</Link> },
     ],
   },
   {
     type: 'group',
-    label: '数据连接',
+    label: '数仓开发',
     children: [
       { key: '/datasources', icon: <DatabaseOutlined />, label: <Link to="/datasources">数据源</Link> },
       { key: '/datasets', icon: <TableOutlined />, label: <Link to="/datasets">数据集</Link> },
-    ],
-  },
-  {
-    type: 'group',
-    label: '编排与知识',
-    children: [
       { key: '/etl/flows', icon: <NodeIndexOutlined />, label: <Link to="/etl/flows">数据清洗 ETL</Link> },
       { key: '/etl/jobs', icon: <DeploymentUnitOutlined />, label: <Link to="/etl/jobs">ETL 作业</Link> },
-      { key: '/knowledge/terms', icon: <ReadOutlined />, label: <Link to="/knowledge/terms">业务术语</Link> },
-      { key: '/knowledge/docs', icon: <FileTextOutlined />, label: <Link to="/knowledge/docs">知识文档</Link> },
-      { key: '/models', icon: <RobotOutlined />, label: <Link to="/models">模型配置</Link> },
+      {
+        key: '/project/graphs',
+        icon: <ShareAltOutlined />,
+        label: <Link to="/project/graphs">ODS·血缘图谱</Link>,
+      },
     ],
   },
   {
     type: 'group',
-    label: '资产与语义',
+    label: '指标与语义',
+    children: [
+      {
+        key: 'semantic-submenu',
+        icon: <BarChartOutlined />,
+        label: '语义建模',
+        children: [
+          { key: '/semantic/discover', label: <Link to="/semantic/discover">语义发现</Link> },
+          { key: '/semantic/metrics', label: <Link to="/semantic/metrics">指标维护</Link> },
+          { key: '/semantic/dimensions', label: <Link to="/semantic/dimensions">维度维护</Link> },
+          { key: '/semantic/entities', label: <Link to="/semantic/entities">实体维护</Link> },
+          { key: '/semantic/bindings', label: <Link to="/semantic/bindings">物理绑定</Link> },
+        ],
+      },
+      { key: '/unity/semantics', icon: <ReadOutlined />, label: <Link to="/unity/semantics">Unity 语义</Link> },
+    ],
+  },
+  {
+    type: 'group',
+    label: '知识库',
+    children: [
+      { key: '/knowledge/terms', icon: <ReadOutlined />, label: <Link to="/knowledge/terms">业务术语</Link> },
+      { key: '/knowledge/docs', icon: <FileTextOutlined />, label: <Link to="/knowledge/docs">知识文档</Link> },
+    ],
+  },
+  {
+    type: 'group',
+    label: '数据资产',
     children: [
       { key: '/catalog/tccatalog', icon: <FolderOpenOutlined />, label: <Link to="/catalog/tccatalog">TC Catalog</Link> },
       { key: '/catalog/volumes', icon: <FolderOpenOutlined />, label: <Link to="/catalog/volumes">Volume Catalog</Link> },
-      { key: '/unity/semantics', icon: <ReadOutlined />, label: <Link to="/unity/semantics">Unity 语义</Link> },
+    ],
+  },
+  {
+    type: 'group',
+    label: '治理与质量',
+    children: [
       { key: '/quality/rules', icon: <TableOutlined />, label: <Link to="/quality/rules">数据质量</Link> },
-      { key: '/security/guardrails', icon: <AuditOutlined />, label: <Link to="/security/guardrails">Agent 安全</Link> },
-      { key: '/semantic/discover', icon: <ReadOutlined />, label: <Link to="/semantic/discover">语义发现</Link> },
-      { key: '/semantic/metrics', icon: <ReadOutlined />, label: <Link to="/semantic/metrics">指标维护</Link> },
-      { key: '/semantic/dimensions', icon: <ReadOutlined />, label: <Link to="/semantic/dimensions">维度维护</Link> },
-      { key: '/semantic/entities', icon: <ReadOutlined />, label: <Link to="/semantic/entities">实体维护</Link> },
-      { key: '/semantic/bindings', icon: <ReadOutlined />, label: <Link to="/semantic/bindings">物理绑定</Link> },
       { key: '/governance/approvals', icon: <AuditOutlined />, label: <Link to="/governance/approvals">治理审批</Link> },
+    ],
+  },
+  {
+    type: 'group',
+    label: 'AI 与运维',
+    children: [
+      { key: '/models', icon: <RobotOutlined />, label: <Link to="/models">模型配置</Link> },
+      {
+        key: '/security/guardrails',
+        icon: <SafetyCertificateOutlined />,
+        label: <Link to="/security/guardrails">Agent 安全</Link>,
+      },
+      { key: '/platform/jobs', icon: <CloudSyncOutlined />, label: <Link to="/platform/jobs">平台作业</Link> },
+      { key: '/harness/eval', icon: <AuditOutlined />, label: <Link to="/harness/eval">Harness 评测</Link> },
     ],
   },
 ]
@@ -88,16 +148,6 @@ const adminMenuItems: MenuProps['items'] = [
   },
 ]
 
-const projectInsightItems: MenuProps['items'] = [
-  {
-    type: 'group',
-    label: '项目图谱',
-    children: [
-      { key: '/project/graphs', icon: <ShareAltOutlined />, label: <Link to="/project/graphs">ODS·血缘图谱</Link> },
-    ],
-  },
-]
-
 export default function AppLayout() {
   const navigate = useNavigate()
   const location = useLocation()
@@ -105,29 +155,40 @@ export default function AppLayout() {
   const isWorkbench =
     location.pathname.startsWith(BRAND.workbenchPath) || location.pathname.startsWith('/buddy')
 
-  const flatKeys = (menuItems ?? [])
-    .flatMap((g) => (g && 'children' in g && g.children ? g.children : []))
-    .map((item) => (item && 'key' in item ? String(item.key) : ''))
-
-  const selected =
-    flatKeys.find((k) => k !== '/' && location.pathname.startsWith(k)) ??
-    (location.pathname === '/' ? '/' : location.pathname)
-
   const [apiKey, setApiKeyState] = useState(getApiKey())
   const [projects, setProjects] = useState<PlatformProject[]>([])
   const [projectCode, setProjectCodeState] = useState(getProjectCode())
   const [currentUser, setCurrentUser] = useState<PlatformUser | null>(null)
+  const [openKeys, setOpenKeys] = useState<string[]>(['semantic-submenu'])
 
   useEffect(() => {
     projectApi.list().then(setProjects).catch(() => setProjects([]))
     authApi.me().then((u) => u.authenticated && setCurrentUser(u)).catch(() => setCurrentUser(null))
   }, [])
 
-  const menuWithAdmin = [
-    ...(menuItems ?? []),
-    ...(projectInsightItems ?? []),
-    ...(currentUser?.platformAdmin ? (adminMenuItems ?? []) : []),
-  ]
+  useEffect(() => {
+    if (
+      location.pathname.startsWith('/semantic')
+      || location.pathname.startsWith('/unity/semantics')
+    ) {
+      setOpenKeys((prev) => (prev.includes('semantic-submenu') ? prev : [...prev, 'semantic-submenu']))
+    }
+  }, [location.pathname])
+
+  const menuWithAdmin = useMemo(
+    () => [
+      ...(menuItems ?? []),
+      ...(currentUser?.platformAdmin ? (adminMenuItems ?? []) : []),
+    ],
+    [currentUser?.platformAdmin],
+  )
+
+  const selected = useMemo(() => {
+    const paths = collectMenuRouteKeys(menuWithAdmin).sort((a, b) => b.length - a.length)
+    const match = paths.find((k) => k !== '/' && location.pathname.startsWith(k))
+    if (match) return match
+    return location.pathname === '/' ? '/' : location.pathname
+  }, [location.pathname, menuWithAdmin])
 
   const logout = async () => {
     await authApi.logout()
@@ -140,7 +201,7 @@ export default function AppLayout() {
         breakpoint="lg"
         collapsedWidth={64}
         theme="light"
-        width={232}
+        width={236}
         style={{ height: '100vh', overflow: 'hidden' }}
       >
         <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
@@ -156,7 +217,13 @@ export default function AppLayout() {
             <ApiOutlined /> {BRAND.siderTitle}
           </div>
           <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', overflowX: 'hidden' }}>
-            <Menu mode="inline" selectedKeys={[selected || '/']} items={menuWithAdmin} />
+            <Menu
+              mode="inline"
+              selectedKeys={[selected || '/']}
+              openKeys={openKeys}
+              onOpenChange={(keys) => setOpenKeys(keys)}
+              items={menuWithAdmin}
+            />
           </div>
         </div>
       </Sider>

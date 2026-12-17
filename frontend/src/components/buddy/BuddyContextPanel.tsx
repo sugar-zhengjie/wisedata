@@ -1,15 +1,15 @@
-import { Button, Card, Divider, Space, Tag, Typography } from 'antd'
+import { Card, Divider, Space, Tag, Typography } from 'antd'
 import { Link } from 'react-router-dom'
 import { AGENT_META, ROUTE_HINTS } from './agentMeta'
 import type { BuddyContext } from './types'
-import { PlusOutlined } from '@ant-design/icons'
+import WorkflowStepper from './WorkflowStepper'
 
 type Props = {
   context: BuddyContext
-  onNewSession: () => void
+  workflowRefreshToken?: number
 }
 
-export default function BuddyContextPanel({ context, onNewSession }: Props) {
+export default function BuddyContextPanel({ context, workflowRefreshToken }: Props) {
   const meta = context.lastAgent ? AGENT_META[context.lastAgent] : null
 
   return (
@@ -18,9 +18,6 @@ export default function BuddyContextPanel({ context, onNewSession }: Props) {
         <Typography.Title level={5} style={{ margin: 0 }}>
           工作台
         </Typography.Title>
-        <Button size="small" icon={<PlusOutlined />} onClick={onNewSession}>
-          新会话
-        </Button>
       </div>
       <Typography.Text type="secondary" style={{ fontSize: 12 }}>
         Session · {context.sessionKey ? `${context.sessionKey.slice(0, 8)}…` : '—'}
@@ -56,6 +53,10 @@ export default function BuddyContextPanel({ context, onNewSession }: Props) {
           ))}
           <Link to="/platform/jobs">平台作业</Link>
         </Card>
+      ) : null}
+
+      {context.sessionKey ? (
+        <WorkflowStepper sessionKey={context.sessionKey} refreshToken={workflowRefreshToken} />
       ) : null}
 
       <Divider style={{ margin: '16px 0' }} />

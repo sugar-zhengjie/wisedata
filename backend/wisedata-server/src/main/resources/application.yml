@@ -94,6 +94,11 @@ wisedata:
       rag-query-expansion-enabled: true
       rag-query-max-chars: 1024
   knowledge:
+    term-reindex:
+      batch-size: 10
+      batch-delay-ms: 11000
+      rate-limit-backoff-ms: 65000
+      max-retries-per-term: 3
     storage-path: ./data/knowledge
     # 分片上传单文件上限（默认 5GB）；超过请拆分文件或调大
     max-file-bytes: ${WISEDATA_KNOWLEDGE_MAX_FILE_BYTES:5368709120}

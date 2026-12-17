@@ -1,6 +1,7 @@
 package com.wisedata.etl.agent;
 
 import com.wisedata.common.exception.BizException;
+import com.wisedata.common.util.StTemplateEscape;
 import com.wisedata.core.context.ContextSlotProvider;
 import com.wisedata.core.knowledge.BusinessKnowledgeService;
 import com.wisedata.core.knowledge.DocumentKnowledgeService;
@@ -76,8 +77,14 @@ public class EtlCleanAgent {
                 2. 关联多表时使用 joinDatasets(otherStorageKey, leftKey, rightKey, joinType)；
                 3. 字段名必须与 Schema 中一致；
                 4. 每次只完成当前节点任务。
-                """.formatted(storageKey, inputSchemaDesc, nullToEmpty(inputContextDesc),
-                termsText, schemaText, evidenceText, contextSlots);
+                """.formatted(
+                StTemplateEscape.escape(storageKey),
+                StTemplateEscape.escape(inputSchemaDesc),
+                StTemplateEscape.escape(nullToEmpty(inputContextDesc)),
+                StTemplateEscape.escape(termsText),
+                StTemplateEscape.escape(schemaText),
+                StTemplateEscape.escape(evidenceText),
+                StTemplateEscape.escape(String.valueOf(contextSlots)));
 
         ReactAgent agent = ReactAgent.builder()
                 .name(AGENT_NAME)
@@ -88,7 +95,7 @@ public class EtlCleanAgent {
                 .build();
 
         try {
-            AssistantMessage response = agent.call(new UserMessage(userPrompt));
+            AssistantMessage response = agent.call(new UserMessage(StTemplateEscape.escape(userPrompt)));
             return response.getText();
         } catch (GraphRunnerException e) {
             throw new BizException("ETL agent execution failed: " + e.getMessage());

@@ -12,7 +12,9 @@ import com.wisedata.core.entity.AgentKnowledgeDoc;
 
 import com.wisedata.core.entity.BizKnowledgeTerm;
 
+import com.wisedata.core.dataset.DatasetService;
 import com.wisedata.core.knowledge.BusinessKnowledgeService;
+import com.wisedata.core.knowledge.BusinessTermReindexService;
 
 import com.wisedata.core.knowledge.DocumentKnowledgeService;
 
@@ -67,8 +69,9 @@ public class KnowledgeController {
 
 
 
+    private final DatasetService datasetService;
     private final BusinessKnowledgeService businessKnowledgeService;
-
+    private final BusinessTermReindexService businessTermReindexService;
     private final DocumentKnowledgeService documentKnowledgeService;
 
     private final KnowledgeDocChunkUploadService knowledgeDocChunkUploadService;
@@ -145,6 +148,14 @@ public class KnowledgeController {
 
     }
 
+
+    /**
+     * 将当前项目全部业务术语重新向量化（MySQL 已有记录、向量库缺失时一键补齐）。
+     */
+    @PostMapping("/api/knowledge/terms/reindex")
+    public R<Map<String, Object>> reindexAllTerms() {
+        return R.ok(businessTermReindexService.enqueueAsync("ui"));
+    }
 
 
     /**

@@ -34,7 +34,16 @@ export default function ProjectMembersPage() {
           options={projects.map((p) => ({ value: p.id, label: `${p.name} (${p.code})` }))}
           onChange={(v) => setProjectId(v)}
         />
-        <Button type="primary" disabled={!projectId} onClick={() => setOpen(true)}>添加成员</Button>
+        <Button
+          type="primary"
+          disabled={!projectId}
+          onClick={() => {
+            form.resetFields()
+            setOpen(true)
+          }}
+        >
+          添加成员
+        </Button>
       </Space>
       <Table
         rowKey="memberId"

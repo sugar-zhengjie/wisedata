@@ -55,6 +55,10 @@ public class EtlNodeRun {
     @ApiModelProperty(value = "错误日志")
     private String errorLog;
 
+    @TableField("run_log")
+    @ApiModelProperty(value = "执行摘要", notes = "成功/跳过/复用等可读说明")
+    private String runLog;
+
     @TableField("started_at")
     @ApiModelProperty(value = "开始时间")
     private LocalDateTime startedAt;

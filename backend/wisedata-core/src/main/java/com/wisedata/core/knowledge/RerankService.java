@@ -1,15 +1,18 @@
 package com.wisedata.core.knowledge;
 
+import com.wisedata.common.workflow.WorkflowTraceRecorder;
 import com.wisedata.core.config.RagProperties;
 import com.wisedata.core.model.AiModelRegistry;
 import lombok.RequiredArgsConstructor;
 import org.springframework.ai.chat.model.ChatModel;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.stereotype.Service;
 
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.regex.Matcher;
@@ -23,22 +26,53 @@ public class RerankService {
 
     private final RagProperties ragProperties;
     private final AiModelRegistry aiModelRegistry;
+    private final ObjectProvider<WorkflowTraceRecorder> workflowTraceRecorder;
 
     public List<HybridKnowledgeRetriever.RankedChunk> rerank(String query, List<HybridKnowledgeRetriever.RankedChunk> candidates) {
+        return rerank(null, null, query, candidates);
+    }
+
+    public List<HybridKnowledgeRetriever.RankedChunk> rerank(String sessionId, String parentSpanId, String query,
+                                                           List<HybridKnowledgeRetriever.RankedChunk> candidates) {
         if (query == null || candidates == null || candidates.isEmpty()) {
             return candidates;
         }
-        if (ragProperties.isLlmRerankEnabled()) {
-            Optional<ChatModel> rerankModel = aiModelRegistry.getRerankChatModelOptional();
-            if (rerankModel.isPresent()) {
-                llmRerank(query, candidates, rerankModel.get());
-                return candidates.stream()
-                        .sorted(Comparator.comparingDouble(HybridKnowledgeRetriever.RankedChunk::getScore).reversed())
-                        .limit(ragProperties.getRerankTopK())
-                        .toList();
-            }
+        WorkflowTraceRecorder trace = workflowTraceRecorder.getIfAvailable();
+        String rerankSpan = null;
+        String mode = "overlap";
+        if (trace != null && sessionId != null && parentSpanId != null) {
+            rerankSpan = trace.openSpan(sessionId, "rag_rerank", "重排序 Rerank", parentSpanId, Map.of());
         }
-        return overlapRerank(query, candidates);
+        try {
+            if (ragProperties.isLlmRerankEnabled()) {
+                Optional<ChatModel> rerankModel = aiModelRegistry.getRerankChatModelOptional();
+                if (rerankModel.isPresent()) {
+                    mode = "llm";
+                    llmRerank(query, candidates, rerankModel.get());
+                    List<HybridKnowledgeRetriever.RankedChunk> out = candidates.stream()
+                            .sorted(Comparator.comparingDouble(HybridKnowledgeRetriever.RankedChunk::getScore).reversed())
+                            .limit(ragProperties.getRerankTopK())
+                            .toList();
+                    closeRerank(trace, sessionId, rerankSpan, "success", mode, out.size());
+                    return out;
+                }
+            }
+            List<HybridKnowledgeRetriever.RankedChunk> out = overlapRerank(query, candidates);
+            closeRerank(trace, sessionId, rerankSpan, "success", mode, out.size());
+            return out;
+        } catch (RuntimeException e) {
+            closeRerank(trace, sessionId, rerankSpan, "failed", mode, 0);
+            throw e;
+        }
+    }
+
+    private static void closeRerank(WorkflowTraceRecorder trace, String sessionId, String spanId, String status,
+                                    String mode, int outCount) {
+        if (trace == null || sessionId == null || spanId == null) {
+            return;
+        }
+        trace.closeSpan(sessionId, spanId, status, outCount + " 条输出",
+                Map.of("mode", mode, "outputCount", outCount));
     }
 
     private void llmRerank(String query, List<HybridKnowledgeRetriever.RankedChunk> candidates, ChatModel model) {

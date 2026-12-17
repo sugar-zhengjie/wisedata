@@ -2,6 +2,7 @@ package com.wisedata.core.semantic;
 
 import com.wisedata.common.enums.SemanticStatus;
 import com.wisedata.common.exception.BizException;
+import com.wisedata.core.dataset.DatasetService;
 import com.wisedata.core.entity.GovApproval;
 import com.wisedata.core.entity.SemBinding;
 import com.wisedata.core.entity.SemDimension;

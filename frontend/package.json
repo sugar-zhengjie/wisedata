@@ -11,13 +11,14 @@
   },
   "dependencies": {
     "@ant-design/icons": "^6.2.3",
+    "@ant-design/plots": "^2.6.8",
     "@xyflow/react": "^12.3.6",
     "antd": "^6.4.3",
     "axios": "^1.16.1",
     "dayjs": "^1.11.21",
     "react": "^19.2.6",
     "react-dom": "^19.2.6",
-    "react-router-dom": "^6.30.3"
+    "react-router-dom": "^7.18.7"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
@@ -31,6 +32,6 @@
     "globals": "^17.6.0",
     "typescript": "~5.7.2",
     "typescript-eslint": "^8.59.2",
-    "vite": "^5.4.11"
+    "vite": "^8.4.4"
   }
 }

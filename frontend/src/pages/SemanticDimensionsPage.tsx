@@ -18,9 +18,12 @@ export default function SemanticDimensionsPage() {
 
   const openEdit = (row?: SemDimension) => {
     setEditing(row ?? null)
-    form.setFieldsValue(
-      row ?? { origin: 'MANUAL', status: 'DRAFT' },
-    )
+    form.resetFields()
+    if (row) {
+      form.setFieldsValue(row)
+    } else {
+      form.setFieldsValue({ origin: 'MANUAL', status: 'DRAFT' })
+    }
     setOpen(true)
   }
 

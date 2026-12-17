@@ -13,7 +13,7 @@ export default function SemanticBindingsPage() {
   const load = () => semanticApi.listBindings(filterDs).then(setData)
 
   useEffect(() => {
-    datasetApi.list().then(setDatasets)
+    datasetApi.listWarehouse().then(setDatasets)
   }, [])
 
   useEffect(() => {

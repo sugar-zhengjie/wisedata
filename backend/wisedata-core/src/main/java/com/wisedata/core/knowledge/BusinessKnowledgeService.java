@@ -4,6 +4,7 @@ import com.wisedata.common.auth.ProjectPermission;
 import com.wisedata.common.context.ProjectContextHolder;
 import com.wisedata.common.enums.VectorType;
 import com.wisedata.core.auth.ProjectAuthorizationService;
+import com.wisedata.core.dataset.DatasetService;
 import com.wisedata.core.entity.BizKnowledgeTerm;
 import com.wisedata.core.knowledge.dto.KnowledgeTermRequest;
 import com.wisedata.core.mapper.BizKnowledgeTermMapper;
@@ -32,6 +33,7 @@ import java.util.Set;
 public class BusinessKnowledgeService {
 
     private final BizKnowledgeTermMapper termMapper;
+    private final DatasetService datasetService;
     private final AgentVectorStoreService vectorStoreService;
     private final ProjectAuthorizationService projectAuthorizationService;
     private final ObjectProvider<KnowledgeChunkStore> knowledgeChunkStore;
@@ -56,6 +58,7 @@ public class BusinessKnowledgeService {
     @Transactional
     public BizKnowledgeTerm save(KnowledgeTermRequest request) {
         projectAuthorizationService.assertPermission(ProjectPermission.KNOWLEDGE_WRITE);
+        datasetService.assertWarehouseSemanticDataset(request.getDatasetId());
         BizKnowledgeTerm entity = new BizKnowledgeTerm();
         entity.setId(request.getId());
         entity.setTerm(request.getTerm());
@@ -79,10 +82,12 @@ public class BusinessKnowledgeService {
     }
 
     /**
-     * 删除术语及其关联向量。
-     *
-     * @param id 术语 ID
+     * 单条术语写入向量库（供异步批量任务调用）。
      */
+    public void reindexOne(BizKnowledgeTerm term) {
+        vectorize(term);
+    }
+
     public void delete(Long id) {
         projectAuthorizationService.assertPermission(ProjectPermission.KNOWLEDGE_WRITE);
         termMapper.deleteById(id);

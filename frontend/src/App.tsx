@@ -22,6 +22,7 @@ import KnowledgeTermsPage from './pages/KnowledgeTermsPage'
 import KnowledgeDocsPage from './pages/KnowledgeDocsPage'
 import ModelsPage from './pages/ModelsPage'
 import BuddyPage from './pages/BuddyPage'
+import BiChartsPage from './pages/BiChartsPage'
 import CatalogVolumesPage from './pages/CatalogVolumesPage'
 import SemanticMetricsPage from './pages/SemanticMetricsPage'
 import SemanticDimensionsPage from './pages/SemanticDimensionsPage'
@@ -62,6 +63,7 @@ export default function App() {
           <Route path="knowledge/docs" element={<KnowledgeDocsPage />} />
           <Route path="models" element={<ModelsPage />} />
           <Route path="workbench" element={<BuddyPage />} />
+          <Route path="bi/charts" element={<BiChartsPage />} />
           <Route path="buddy" element={<Navigate to="/workbench" replace />} />
           <Route path="catalog/volumes" element={<CatalogVolumesPage />} />
           <Route path="semantic/metrics" element={<SemanticMetricsPage />} />

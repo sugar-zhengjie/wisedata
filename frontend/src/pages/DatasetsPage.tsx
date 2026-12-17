@@ -37,7 +37,8 @@ const DATASET_LAYER_OPTIONS = [
   { value: 'DWD', label: 'DWD - 明细数据层' },
   { value: 'DWS', label: 'DWS - 汇总数据层' },
   { value: 'DIM', label: 'DIM - 维度层' },
-  { value: 'ADS', label: 'ADS - 应用数据层' },
+  { value: 'ADS', label: '应用数据层' },
+  { value: 'ETL', label: 'ETL - 流程节点中间结果' },
 ]
 
 const LAYER_TAB_ALL = '__ALL__'
@@ -164,6 +165,7 @@ export default function DatasetsPage() {
 
   const openEdit = (record?: DsDataset) => withLoading(record?.id ? `edit-${record.id}` : 'edit-new', async () => {
     if (record?.id) {
+      form.resetFields()
       const cols = await datasetApi.columns(record.id)
       form.setFieldsValue({ ...record, columns: cols })
       setColRows(cols.map((c) => ({

@@ -2,6 +2,7 @@ package com.wisedata.server.warehouse;
 
 import com.wisedata.common.enums.AgentType;
 import com.wisedata.core.analytics.AnalyticsQueryService;
+import com.wisedata.core.analytics.BiReportIntent;
 import com.wisedata.core.config.AskReadyProperties;
 import com.wisedata.core.warehouse.dto.AnalyticsReadinessDecision;
 import com.wisedata.core.warehouse.dto.WarehouseBuildPlan;
@@ -12,6 +13,7 @@ import com.wisedata.harness.facade.AgentResponse;
 import com.wisedata.harness.facade.ConversationEvent;
 import com.wisedata.harness.session.HarnessSessionService;
 import com.wisedata.harness.skill.ClarifySkill;
+import com.wisedata.harness.workflow.WorkflowTimelineService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
@@ -30,6 +32,7 @@ public class WarehousePlanOrchestrator {
     private final AnalyticsQueryService analyticsQueryService;
     private final AskReadyProperties askReadyProperties;
     private final HarnessSessionService harnessSessionService;
+    private final WorkflowTimelineService workflowTimelineService;
 
     public AgentResponse respondForExplicitWarehouseAsk(WarehouseBuildPlan plan, String userMessage, String sessionId) {
         return buildFromPlan(plan, userMessage, sessionId, false);
@@ -37,14 +40,20 @@ public class WarehousePlanOrchestrator {
 
     public AgentResponse respondForAnalyticsPlanner(AnalyticsReadinessDecision decision, String userMessage, String sessionId) {
         return switch (decision.getOutcome()) {
-            case CLARIFY -> clarifyResponse(decision.getPlan(), userMessage, true);
+            case CLARIFY -> clarifyResponse(decision.getPlan(), userMessage, sessionId, true);
             case NEED_BUILD -> buildFromPlan(decision.getPlan(), userMessage, sessionId, true);
             case PROCEED -> throw new IllegalStateException("PROCEED should not call respondForAnalyticsPlanner");
         };
     }
 
-    private AgentResponse clarifyResponse(WarehouseBuildPlan plan, String userMessage, boolean fromAnalyticsPlanner) {
+    private AgentResponse clarifyResponse(WarehouseBuildPlan plan, String userMessage, String sessionId,
+                                          boolean fromAnalyticsPlanner) {
         String hint = plan.getClarifyHint() != null ? plan.getClarifyHint() : clarifySkill.buildClarifyHint(userMessage);
+        if (fromAnalyticsPlanner) {
+            workflowTimelineService.storePlanDraft(sessionId, plan);
+            workflowTimelineService.updateStep(sessionId, "plan", "success", planSummary(plan), Map.of());
+            workflowTimelineService.updateStep(sessionId, "clarify", "waiting_user", hint, Map.of());
+        }
         List<ConversationEvent> events = new ArrayList<>();
         events.add(planEvent(plan));
         if (fromAnalyticsPlanner) {
@@ -68,10 +77,20 @@ public class WarehousePlanOrchestrator {
             events.add(dataNotReadyEvent(plan, List.of("etl_draft", "approval", "re_ask")));
         }
         if (plan.isNeedClarify()) {
-            return clarifyResponse(plan, userMessage, fromAnalyticsPlanner);
+            return clarifyResponse(plan, userMessage, sessionId, fromAnalyticsPlanner);
+        }
+        if (fromAnalyticsPlanner) {
+            workflowTimelineService.storePlanDraft(sessionId, plan);
+            workflowTimelineService.updateStep(sessionId, "plan", "success", planSummary(plan), Map.of());
         }
         if ("REUSE".equals(plan.getAction()) && plan.getStartDatasetId() != null) {
             analyticsQueryService.previewDataset(plan.getStartDatasetId(), 50);
+            if (fromAnalyticsPlanner) {
+                workflowTimelineService.updateStep(sessionId, "etl_draft", "skipped", "复用已有数据", Map.of());
+                workflowTimelineService.updateStep(sessionId, "approval", "skipped", null, Map.of());
+                workflowTimelineService.updateStep(sessionId, "etl_run", "skipped", null, Map.of());
+                workflowTimelineService.updateStep(sessionId, "analytics_chart", "running", "基于复用数据集…", Map.of());
+            }
             String reuseHint = plan.getReuseDatasetByLayer() != null && !plan.getReuseDatasetByLayer().isEmpty()
                     ? "（已覆盖分层：" + plan.getReuseDatasetByLayer() + "）"
                     : "";
@@ -91,6 +110,9 @@ public class WarehousePlanOrchestrator {
                         .type("data_quality_low_confidence")
                         .payload(Map.of("confidence", plan.getConfidence(), "hint", hint, "evidence", plan.getEvidence()))
                         .build());
+                if (fromAnalyticsPlanner) {
+                    workflowTimelineService.updateStep(sessionId, "clarify", "waiting_user", hint, Map.of());
+                }
                 return AgentResponse.builder()
                         .replyText(hint)
                         .agentUsed(AgentType.ANALYTICS)
@@ -108,6 +130,11 @@ public class WarehousePlanOrchestrator {
                         "plannerFlowId", flow.getId(),
                         "plannerAwaitingEtl", true,
                         "activeFlowId", flow.getId()));
+                workflowTimelineService.updateStep(sessionId, "etl_draft", "success",
+                        "ETL 草案 #" + flow.getId(), Map.of("flowId", flow.getId()));
+                workflowTimelineService.updateStep(sessionId, "approval", "waiting_user",
+                        "审改画布后提交审批并 FULL 运行", Map.of("flowId", flow.getId()));
+                workflowTimelineService.updateStep(sessionId, "etl_run", "pending", "等待 FULL 运行", Map.of("flowId", flow.getId()));
             }
             events.add(ConversationEvent.builder()
                     .type("flow_draft_ready")
@@ -148,6 +175,13 @@ public class WarehousePlanOrchestrator {
                         "nextSteps", nextSteps,
                         "message", "数据未就绪，需先清洗/分层入仓后再问数"))
                 .build();
+    }
+
+    private static String planSummary(WarehouseBuildPlan plan) {
+        String bi = plan.isBiChartSpecified()
+                ? new BiReportIntent(plan.getBiChartType(), plan.getBiChartDimension(), plan.getBiChartMeasure(), true).describe()
+                : "报表按结果自动匹配";
+        return plan.getAction() + " · " + bi;
     }
 
     private static String buildLayerNote(WarehouseBuildPlan plan) {

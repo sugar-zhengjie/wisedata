@@ -53,6 +53,9 @@ public class LayerDatasetRegistrar {
                 : WarehouseTableNaming.tableName(projectCode, layer, code);
 
         DsDataset existing = findByProjectAndCode(code);
+        SchemaVectorService.DatasetSchemaSnapshot schemaBefore = existing != null
+                ? schemaVectorService.captureDatasetSchemaSnapshot(existing.getId())
+                : null;
         DatasetRequest req = new DatasetRequest();
         if (existing != null) {
             req.setId(existing.getId());

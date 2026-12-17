@@ -50,4 +50,12 @@ public class EtlJobRun {
     @TableField("created_at")
     @ApiModelProperty(value = "创建时间")
     private LocalDateTime createdAt;
+
+    @TableField("logic_graph_hash")
+    @ApiModelProperty(value = "预览/运行时流程逻辑指纹，用于预览缓存命中")
+    private String logicGraphHash;
+
+    @TableField("node_logic_hashes_json")
+    @ApiModelProperty(value = "各节点 nodeKey->逻辑指纹 JSON，用于增量预览复用")
+    private String nodeLogicHashesJson;
 }

@@ -61,12 +61,15 @@ public class DatasetController {
      *
      * @return 数据集列表
      */
+    /**
+     * @param scope 默认全部；{@code warehouse} 仅 ODS/DWD/DWS/DIM/ADS（业务语义/术语/问数下拉）
+     */
     @GetMapping
-
-    public R<List<DsDataset>> list() {
-
+    public R<List<DsDataset>> list(@RequestParam(required = false) String scope) {
+        if ("warehouse".equalsIgnoreCase(scope) || "semantic".equalsIgnoreCase(scope)) {
+            return R.ok(datasetService.listWarehouseSemantic());
+        }
         return R.ok(datasetService.list());
-
     }
 
 

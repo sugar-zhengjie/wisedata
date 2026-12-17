@@ -38,7 +38,15 @@ export default function SemanticEntitiesPage() {
             title: '操作',
             render: (_, row) => (
               <>
-                <Button size="small" onClick={() => { setEditing(row); form.setFieldsValue(row); setOpen(true) }}>
+                <Button
+                  size="small"
+                  onClick={() => {
+                    setEditing(row)
+                    form.resetFields()
+                    form.setFieldsValue(row)
+                    setOpen(true)
+                  }}
+                >
                   编辑
                 </Button>
                 <Popconfirm title="删除？" onConfirm={() => semanticApi.deleteEntity(row.id!).then(load)}>

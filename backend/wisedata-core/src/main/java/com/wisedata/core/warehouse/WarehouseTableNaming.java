@@ -86,25 +86,41 @@ public final class WarehouseTableNaming {
     }
 
     /**
-     * 生成 ETL 节点运行中间表名：{prefix}{flowId}_r{jobRunId}_n{nodeId}。
-     *
-     * @param prefix   表名前缀
-     * @param flowId   流程 ID
-     * @param jobRunId 作业运行 ID
-     * @param nodeId   节点 ID
-     * @return 物理表名
+     * 生成 ETL 节点运行物理表名：{projectCode}_etl_f{flowId}_r{jobRunId}_n{nodeId}。
+     * 与分层表命名一致，便于按项目隔离中间结果。
      */
-    public static String etlNodeRunTable(String prefix, long flowId, long jobRunId, long nodeId) {
-        String normalizedPrefix = normalizeSegment(prefix == null || prefix.isBlank() ? "etl_tmp_" : prefix);
-        if (!normalizedPrefix.endsWith("_")) {
-            normalizedPrefix = normalizedPrefix + "_";
-        }
-        String tableName = normalizedPrefix + flowId + "_r" + jobRunId + "_n" + nodeId;
+    /**
+     * 节点稳定数仓表（不随 jobRunId 变化），重跑时优先覆盖 {@link com.wisedata.core.entity.DsDataset#getStorageRef()}，否则使用该表名。
+     */
+    public static String etlNodeCanonicalTable(String projectCode, long flowId, long nodeId) {
+        String project = normalizeProjectCode(projectCode);
+        String suffix = "f" + flowId + "_n" + nodeId;
+        String tableName = project + "_etl_" + suffix;
         if (tableName.length() > 64) {
             throw new BizException("etl warehouse table name too long: " + tableName);
         }
         SqlIdentifierValidator.validateTableName(tableName);
         return tableName;
+    }
+
+    public static String etlNodeRunTable(String projectCode, long flowId, long jobRunId, long nodeId) {
+        String project = normalizeProjectCode(projectCode);
+        String suffix = "f" + flowId + "_r" + jobRunId + "_n" + nodeId;
+        String tableName = project + "_etl_" + suffix;
+        if (tableName.length() > 64) {
+            throw new BizException("etl warehouse table name too long: " + tableName);
+        }
+        SqlIdentifierValidator.validateTableName(tableName);
+        return tableName;
+    }
+
+    /** ETL 节点在数据集目录中的 code：f{flowId}_{nodeKey} */
+    public static String etlNodeDatasetCode(long flowId, String nodeKey) {
+        String nk = normalizeSegment(nodeKey != null ? nodeKey : "node");
+        if (!CODE_PATTERN.matcher(nk).matches()) {
+            nk = "n" + Math.abs((nodeKey != null ? nodeKey : "x").hashCode());
+        }
+        return normalizeCode("f" + flowId + "_" + nk);
     }
 
     /**

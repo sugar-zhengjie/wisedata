@@ -41,11 +41,12 @@ export default function DatasourcesPage() {
 
   const openEdit = (record?: DsDatasource) => {
     setEditing(record || null)
-    form.setFieldsValue(
-      record
-        ? { ...record, password: '' }
-        : { type: 'MYSQL', enabled: true },
-    )
+    form.resetFields()
+    if (record) {
+      form.setFieldsValue({ ...record, password: '' })
+    } else {
+      form.setFieldsValue({ type: 'MYSQL', enabled: true })
+    }
     setOpen(true)
   }
 

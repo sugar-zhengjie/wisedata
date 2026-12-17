@@ -3,11 +3,13 @@ package com.wisedata.core.warehouse;
 import com.wisedata.common.context.ProjectContextHolder;
 import com.wisedata.common.enums.DatasetLayer;
 import com.wisedata.common.enums.SemanticStatus;
+import com.wisedata.core.analytics.BiReportIntent;
 import com.wisedata.core.dataset.DatasetService;
 import com.wisedata.core.entity.DsDataset;
 import com.wisedata.core.entity.SemBinding;
 import com.wisedata.core.entity.SemDimension;
 import com.wisedata.core.entity.SemMetric;
+import com.wisedata.common.workflow.WorkflowTraceContext;
 import com.wisedata.core.config.AskReadyProperties;
 import com.wisedata.core.knowledge.HybridKnowledgeRetriever;
 import com.wisedata.core.mapper.SemBindingMapper;
@@ -49,14 +51,15 @@ public class WarehouseReuseService {
         String ragQ = StringUtils.hasText(ragSearchQuery) ? ragSearchQuery.trim() : q;
         List<String> evidence = new ArrayList<>();
         if (!StringUtils.hasText(q)) {
-            return WarehouseBuildPlan.builder()
+            return annotate(WarehouseBuildPlan.builder()
                     .action("CLARIFY")
                     .needClarify(true)
                     .clarifyHint("请说明要分析的指标、时间范围与维度。")
                     .confidence(0)
                     .evidence(evidence)
-                    .build();
+                    .build(), q);
         }
+        WorkflowTraceContext.setAttribute("traceSource", "warehouse_plan");
         var rag = hybridKnowledgeRetriever.retrieve(ragQ, null, null);
         for (var c : rag) {
             if (c.getSummary() != null) {
@@ -67,7 +70,7 @@ public class WarehouseReuseService {
         boolean ragWeak = rag.isEmpty() && askReadyProperties.isRequireRagEvidenceForBuild();
 
         List<String> targetLayers = WarehouseLayerIntentHelper.resolveTargetLayers(q);
-        List<DsDataset> projectSets = datasetService.list();
+        List<DsDataset> projectSets = datasetService.listWarehouseSemantic();
         Map<String, Long> reuseByLayer = resolveReuseByLayer(q, targetLayers, projectSets, evidence);
 
         String highestTarget = targetLayers.get(targetLayers.size() - 1);
@@ -107,7 +110,7 @@ public class WarehouseReuseService {
 
         if (buildLayers.isEmpty() && highestSatisfied && startDatasetId != null) {
             evidence.add("reuse_layers:" + reuseByLayer.keySet());
-            return WarehouseBuildPlan.builder()
+            return annotate(WarehouseBuildPlan.builder()
                     .action("REUSE")
                     .startDatasetId(startDatasetId)
                     .startLayer(startLayer)
@@ -119,7 +122,7 @@ public class WarehouseReuseService {
                     .confidence(0.84 + ragBoost)
                     .needClarify(false)
                     .evidence(evidence)
-                    .build();
+                    .build(), q);
         }
 
         if (buildLayers.isEmpty() && startDatasetId == null) {
@@ -128,7 +131,7 @@ public class WarehouseReuseService {
             if (projectSets.isEmpty()) {
                 clarify = true;
             }
-            return WarehouseBuildPlan.builder()
+            return annotate(WarehouseBuildPlan.builder()
                     .action("FULL")
                     .startDatasetId(null)
                     .startLayer(DatasetLayer.ODS.name())
@@ -141,7 +144,7 @@ public class WarehouseReuseService {
                     .needClarify(clarify)
                     .clarifyHint(clarify ? "当前项目缺少可复用的分层表，且无 ODS 入口；请先注册 ODS 或说明从哪一层接入。" : null)
                     .evidence(evidence)
-                    .build();
+                    .build(), q);
         }
 
         double conf = 0.58 + ragBoost + Math.min(0.15, reuseByLayer.size() * 0.05);
@@ -151,7 +154,7 @@ public class WarehouseReuseService {
         evidence.add("target_layers:" + targetLayers);
         evidence.add("build_layers:" + buildLayers);
         evidence.add("reuse:" + reuseByLayer);
-        return WarehouseBuildPlan.builder()
+        return annotate(WarehouseBuildPlan.builder()
                 .action(action)
                 .startDatasetId(startDatasetId)
                 .startLayer(startLayer)
@@ -166,7 +169,16 @@ public class WarehouseReuseService {
                         ? "未检索到足够知识片段，请补充指标、时间范围与维度。"
                         : "将复用 " + reuseByLayer.keySet() + "，并仅为 " + buildLayers + " 生成 ETL；请确认口径与时间范围。") : null)
                 .evidence(evidence)
-                .build();
+                .build(), q);
+    }
+
+    private static WarehouseBuildPlan annotate(WarehouseBuildPlan plan, String question) {
+        BiReportIntent intent = BiReportIntent.parse(question);
+        plan.setBiChartType(intent.chartType());
+        plan.setBiChartDimension(intent.dimension());
+        plan.setBiChartMeasure(intent.measure());
+        plan.setBiChartSpecified(intent.specified());
+        return plan;
     }
 
     /**

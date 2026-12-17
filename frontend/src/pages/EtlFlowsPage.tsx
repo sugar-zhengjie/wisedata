@@ -38,7 +38,7 @@ export default function EtlFlowsPage() {
   const load = async () => {
     setLoading(true)
     try {
-      const [flows, ds] = await Promise.all([etlApi.listFlows(), datasetApi.list()])
+      const [flows, ds] = await Promise.all([etlApi.listFlows(), datasetApi.listWarehouse()])
       setList(flows)
       setDatasets(ds)
     } finally {
@@ -249,12 +249,23 @@ export default function EtlFlowsPage() {
           <h3>预览结果 (Job #{preview.jobRunId})</h3>
           {preview.chain.map((node) => (
             <div key={node.nodeKey} style={{ marginBottom: 16, padding: 12, border: '1px solid #eee', borderRadius: 8 }}>
-              <Space>
-                <strong>{node.nodeKey}</strong>
-                <Tag>{node.status}</Tag>
+              <Space wrap>
+                <strong>{node.nodeName || node.nodeKey}</strong>
+                <Tag color={node.status === 'FAILED' ? 'red' : node.status === 'REUSED' ? 'cyan' : 'default'}>
+                  {node.status}
+                </Tag>
                 <span>行数: {node.rowCount}</span>
               </Space>
-              <div style={{ marginTop: 8, fontSize: 12, color: '#666' }}>列: {node.columns?.join(', ')}</div>
+              {node.runLog ? <div style={{ fontSize: 12, color: '#666' }}>{node.runLog}</div> : null}
+              {node.errorLog ? (
+                <pre style={{ fontSize: 12, color: '#cf1322', maxHeight: 120, overflow: 'auto' }}>{node.errorLog}</pre>
+              ) : null}
+              <div style={{ marginTop: 8, fontSize: 12, color: '#666' }}>
+                列:{' '}
+                {node.columns
+                  ?.map((c) => (c.comment?.trim() ? c.comment.trim() : c.name))
+                  .join(', ')}
+              </div>
               <pre style={{ marginTop: 8, maxHeight: 120, overflow: 'auto', background: '#fafafa', padding: 8 }}>
                 {JSON.stringify(node.sample?.slice(0, 3), null, 2)}
               </pre>

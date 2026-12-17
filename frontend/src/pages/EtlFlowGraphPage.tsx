@@ -4,6 +4,7 @@ import {
   DeleteOutlined,
   EyeOutlined,
   PlayCircleOutlined,
+  ReloadOutlined,
   RobotOutlined,
   SaveOutlined,
   SendOutlined,
@@ -13,18 +14,21 @@ import {
   Alert,
   Button,
   Card,
+  Divider,
   Drawer,
+  Flex,
   Form,
   Input,
   Select,
   Space,
   Tabs,
   Tag,
+  Tooltip,
   Typography,
   message,
 } from 'antd'
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react'
-import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import {
   ReactFlow,
   ReactFlowProvider,
@@ -40,7 +44,15 @@ import {
   type Node,
 } from '@xyflow/react'
 import { etlFlowNodeTypes, type EtlCanvasNodeData } from '../components/etl/EtlFlowCanvasNode'
+import EtlNodeConfigPanel from '../components/etl/EtlNodeConfigPanel'
+import {
+  defaultNodeConfig,
+  parseNodeConfigJson,
+  stringifyNodeConfig,
+  supportsStructuredConfig,
+} from '../components/etl/etlNodeConfig'
 import { ETL_NODE_GROUPS, ETL_NODE_TYPES, etlNodeMeta, etlNodeSelectOptions } from '../components/etl/etlNodeMeta'
+import EtlPreviewRunChain from '../components/EtlPreviewRunChain'
 import QueryPreviewTable from '../components/QueryPreviewTable'
 import type { EtlNodeTypeCode } from '../components/etl/etlNodeMeta'
 import { datasetApi, etlApi } from '../api'
@@ -116,6 +128,7 @@ function applyFlowDetailToCanvas(
       positionY: n.positionY,
       inputDatasetRefs: n.inputDatasetRefs,
       prompt: n.prompt,
+      nodeConfigJson: n.nodeConfigJson,
       templateId: n.templateId,
       targetLayer: n.targetLayer,
       outputDatasetCode: n.outputDatasetCode,
@@ -152,6 +165,8 @@ export default function EtlFlowGraphPage() {
   const flowId = isNew ? null : parseFlowRouteId(routeId)
   const navigate = useNavigate()
   const location = useLocation()
+  const [searchParams] = useSearchParams()
+  const focusNodeFromUrl = searchParams.get('focusNode')
   const [form] = Form.useForm<FlowSaveRequest>()
   const [nodes, setNodes, onNodesChange] = useNodesState<Node<EtlCanvasNodeData>>([])
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([])
@@ -175,11 +190,24 @@ export default function EtlFlowGraphPage() {
   const [legacyIo, setLegacyIo] = useState(false)
 
   const selectedConfig = selectedKey ? nodeConfigs[selectedKey] : undefined
+
+  const upstreamForSelected = useMemo(() => {
+    if (!selectedKey) return []
+    return edges
+      .filter((e) => e.target === selectedKey)
+      .map((e) => {
+        const key = String(e.source)
+        return {
+          key,
+          label: nodeConfigs[key]?.nodeName?.trim() || key,
+        }
+      })
+  }, [selectedKey, edges, nodeConfigs])
   /** 避免 addNode 等本地改动画布时因 effect 依赖变化再次 getFlow 覆盖编辑 */
   const loadedFlowKeyRef = useRef<string | null>(null)
 
   useEffect(() => {
-    datasetApi.list().then(setDatasets)
+    datasetApi.listWarehouse().then(setDatasets)
   }, [])
 
   useEffect(() => {
@@ -272,6 +300,13 @@ export default function EtlFlowGraphPage() {
     })
   }, [])
 
+  useEffect(() => {
+    if (!focusNodeFromUrl || loading) return
+    if (!nodeConfigs[focusNodeFromUrl]) return
+    setSelectedKey(focusNodeFromUrl)
+    focusCanvasNode(focusNodeFromUrl)
+  }, [focusNodeFromUrl, loading, nodeConfigs, focusCanvasNode])
+
   const syncNodeVisual = useCallback(
     (key: string, patch: Partial<FlowNodeRequest>) => {
       setNodeConfigs((prev) => {
@@ -299,6 +334,9 @@ export default function EtlFlowGraphPage() {
       nodeType,
       positionX: position.x,
       positionY: position.y,
+      nodeConfigJson: supportsStructuredConfig(nodeType)
+        ? stringifyNodeConfig(defaultNodeConfig(nodeType))
+        : undefined,
     }
     setNodeConfigs((prev) => ({ ...prev, [key]: cfg }))
     upsertCanvasNode(key, cfg)
@@ -432,12 +470,63 @@ export default function EtlFlowGraphPage() {
       }
     })
 
+  const pollJobUntilFinished = async (runId: number) => {
+    for (let i = 0; i < 180; i++) {
+      const detail = await etlApi.getJob(runId)
+      const st = detail.jobRun.status
+      if (st && st !== 'RUNNING' && st !== 'PENDING') {
+        return detail
+      }
+      await new Promise((r) => setTimeout(r, 2000))
+    }
+    throw new Error('重跑超时，请稍后在 ETL 作业列表查看')
+  }
+
   const onPreviewSelected = () =>
     withLoading('preview-node', async () => {
       if (!flowId || !selectedKey) return
       const res = await etlApi.previewNode(flowId, selectedKey)
+      const hit = res.chain?.find((n) => n.nodeKey === selectedKey)
+      if (hit?.status === 'FAILED') {
+        message.error(hit.errorLog?.split('\n')[0] || res.jobErrorMsg || '节点上次运行失败')
+      } else if (hit?.status === 'NO_DATA') {
+        message.info('数仓暂无该节点数据，可点击「重跑」生成')
+      }
       setPreviewResult(res)
       setPreviewOpen(true)
+    })
+
+  const onRerunSelected = () =>
+    withLoading('rerun-node', async () => {
+      if (!flowId || !selectedKey) return
+      const cfg = nodeConfigs[selectedKey]
+      if (cfg?.nodeType === 'INPUT' && parseDatasetRefs(cfg.inputDatasetRefs).length === 0) {
+        message.warning('请先在输入节点绑定数据集并保存流程，再重跑')
+        return
+      }
+      const job = await etlApi.rerunNode(flowId, selectedKey)
+      const runId = job.id
+      if (!runId) {
+        message.error('未返回作业 ID')
+        return
+      }
+      message.loading({ content: `重跑作业 #${runId} 进行中…`, key: 'rerun', duration: 0 })
+      try {
+        const detail = await pollJobUntilFinished(runId)
+        const ok = detail.jobRun.status === 'SUCCESS'
+        message.destroy('rerun')
+        if (ok) {
+          message.success(`重跑成功（作业 #${runId}）`)
+        } else {
+          message.error(detail.jobRun.errorMsg || `重跑失败（作业 #${runId}）`)
+        }
+        const res = await etlApi.previewNode(flowId, selectedKey)
+        setPreviewResult(res)
+        setPreviewOpen(true)
+      } catch (e) {
+        message.destroy('rerun')
+        message.error(e instanceof Error ? e.message : '重跑失败')
+      }
     })
 
   const onSubmitApproval = () =>
@@ -464,7 +553,8 @@ export default function EtlFlowGraphPage() {
       message.success('已升级为输入/输出节点模型')
     })
 
-  const previewNode = previewResult?.chain?.slice(-1)[0]
+  const previewNode =
+    previewResult?.chain?.find((n) => n.nodeKey === selectedKey) ?? previewResult?.chain?.slice(-1)[0]
   const statusColor =
     flowStatus === 'APPROVED' ? 'green' : flowStatus === 'PENDING_APPROVAL' ? 'gold' : 'default'
 
@@ -481,48 +571,45 @@ export default function EtlFlowGraphPage() {
             专用于分层清洗 DAG（Prompt → 节点执行 → 数仓表/数据集）。智能问数全过程请在「慧数助手」Workflow 中完成。
           </Typography.Text>
         </Space>
-        <Space wrap>
+        <Flex wrap="wrap" gap={12} align="center" justify="flex-end">
           {!isNew && flowStatus ? <Tag color={statusColor}>{flowStatus}</Tag> : null}
-          <Button icon={<RobotOutlined />} onClick={() => setAiOpen(true)}>
-            AI 助手
-          </Button>
-          <Button type="primary" icon={<SaveOutlined />} loading={isLoading('save')} onClick={onSave}>
-            保存流程
-          </Button>
+          <Flex gap={8} wrap="wrap" align="center">
+            <Button icon={<RobotOutlined />} onClick={() => setAiOpen(true)}>
+              AI 助手
+            </Button>
+            <Button type="primary" icon={<SaveOutlined />} loading={isLoading('save')} onClick={onSave}>
+              保存流程
+            </Button>
+          </Flex>
           {!isNew && flowId != null ? (
             <>
-              <Button
-                disabled={!can('etl:submit')}
-                loading={isLoading('submit')}
-                onClick={() => void onSubmitApproval()}
-              >
-                提交审批
-              </Button>
-              <Button
-                type="primary"
-                ghost
-                icon={<PlayCircleOutlined />}
-                disabled={!can('etl:run_full') || flowStatus !== 'APPROVED'}
-                loading={isLoading('run')}
-                onClick={() => void onRunFull()}
-              >
-                全量运行
-              </Button>
-              <Button
-                icon={<EyeOutlined />}
-                disabled={!selectedKey}
-                loading={isLoading('preview-node')}
-                onClick={() => void onPreviewSelected()}
-              >
-                预览到此节点
-              </Button>
-              <Link to={`/etl/flows/${flowId}/table`}>
-                <Button icon={<TableOutlined />}>表格视图</Button>
-              </Link>
+              <Divider type="vertical" style={{ height: 22, margin: 0, borderColor: '#e8e8e8' }} />
+              <Flex gap={8} wrap="wrap" align="center">
+                <Button
+                  disabled={!can('etl:submit')}
+                  loading={isLoading('submit')}
+                  onClick={() => void onSubmitApproval()}
+                >
+                  提交审批
+                </Button>
+                <Button
+                  type="primary"
+                  icon={<PlayCircleOutlined />}
+                  disabled={!can('etl:run_full') || flowStatus !== 'APPROVED'}
+                  loading={isLoading('run')}
+                  onClick={() => void onRunFull()}
+                >
+                  全量运行
+                </Button>
+                <Link to={`/etl/flows/${flowId}/table`}>
+                  <Button icon={<TableOutlined />}>表格视图</Button>
+                </Link>
+              </Flex>
             </>
           ) : null}
+          <Divider type="vertical" style={{ height: 22, margin: 0, borderColor: '#e8e8e8' }} />
           <Button onClick={() => navigate('/etl/flows')}>返回列表</Button>
-        </Space>
+        </Flex>
       </Space>
 
       {!isNew && legacyIo ? (
@@ -612,26 +699,56 @@ export default function EtlFlowGraphPage() {
                       </Typography.Text>
                       <Space direction="vertical" style={{ width: '100%', marginTop: 4 }} size={6}>
                         {ETL_NODE_TYPES.filter((m) => g.types.includes(m.value)).map((meta) => (
-                          <Button
+                          <button
                             key={meta.value}
-                            htmlType="button"
-                            block
-                            size="small"
-                            icon={<AppstoreAddOutlined />}
+                            type="button"
                             onClick={(e) => {
                               e.preventDefault()
                               e.stopPropagation()
                               addNode(meta.value)
                             }}
-                            style={{ borderColor: meta.color, color: meta.color, height: 'auto', padding: '6px 8px' }}
+                            style={{
+                              display: 'flex',
+                              alignItems: 'flex-start',
+                              gap: 8,
+                              width: '100%',
+                              margin: 0,
+                              padding: '8px 10px',
+                              textAlign: 'left',
+                              cursor: 'pointer',
+                              border: '1px solid #f0f0f0',
+                              borderRadius: 8,
+                              background: '#fafafa',
+                              boxShadow: '0 1px 2px rgba(0,0,0,0.04)',
+                            }}
                           >
-                            <div style={{ textAlign: 'left', width: '100%' }}>
-                              <div style={{ fontWeight: 600 }}>{meta.label}</div>
-                              <div style={{ fontSize: 10, fontWeight: 400, opacity: 0.85, whiteSpace: 'normal', lineHeight: 1.3 }}>
+                            <span
+                              style={{
+                                width: 3,
+                                alignSelf: 'stretch',
+                                borderRadius: 2,
+                                background: meta.color,
+                                flexShrink: 0,
+                              }}
+                            />
+                            <span style={{ flex: 1, minWidth: 0 }}>
+                              <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                <AppstoreAddOutlined style={{ color: meta.color, fontSize: 12 }} />
+                                <span style={{ fontWeight: 600, fontSize: 12, color: '#262626' }}>{meta.label}</span>
+                              </span>
+                              <span
+                                style={{
+                                  display: 'block',
+                                  marginTop: 2,
+                                  fontSize: 10,
+                                  color: '#8c8c8c',
+                                  lineHeight: 1.35,
+                                }}
+                              >
                                 {meta.description}
-                              </div>
-                            </div>
-                          </Button>
+                              </span>
+                            </span>
+                          </button>
                         ))}
                       </Space>
                     </div>
@@ -648,14 +765,72 @@ export default function EtlFlowGraphPage() {
       </Card>
 
       <Drawer
-        title={selectedKey ? `节点 · ${selectedKey}` : '节点属性'}
+        title={
+          selectedKey ? (
+            <Flex vertical gap={2}>
+              <Typography.Text strong style={{ fontSize: 16 }}>
+                {selectedConfig?.nodeName?.trim() || selectedKey}
+              </Typography.Text>
+              <Typography.Text type="secondary" style={{ fontSize: 12, fontWeight: 400 }}>
+                {selectedKey}
+                {selectedConfig?.nodeType ? ` · ${etlNodeMeta(selectedConfig.nodeType).short}` : ''}
+              </Typography.Text>
+            </Flex>
+          ) : (
+            '节点属性'
+          )
+        }
         open={!!selectedKey}
         onClose={() => setSelectedKey(null)}
         width={400}
+        styles={{ body: { paddingBottom: 8 } }}
         extra={
-          <Button danger icon={<DeleteOutlined />} size="small" onClick={removeSelectedNode}>
-            删除节点
-          </Button>
+          <Tooltip title="从画布移除此节点">
+            <Button danger type="text" icon={<DeleteOutlined />} size="small" onClick={removeSelectedNode}>
+              删除
+            </Button>
+          </Tooltip>
+        }
+        footer={
+          selectedKey && !isNew && flowId ? (
+            <Flex vertical gap={10} style={{ width: '100%' }}>
+              <Button type="primary" block size="large" onClick={() => void onNodeFormSave()}>
+                保存节点配置
+              </Button>
+              <div>
+                <Typography.Text type="secondary" style={{ fontSize: 12, display: 'block', marginBottom: 8 }}>
+                  数据（预览读数仓，重跑异步写回）
+                </Typography.Text>
+                <Flex gap={8}>
+                  <Tooltip title="直接查询当前节点数仓表，最多 100 行">
+                    <Button
+                      style={{ flex: 1 }}
+                      icon={<EyeOutlined />}
+                      loading={isLoading('preview-node')}
+                      onClick={() => void onPreviewSelected()}
+                    >
+                      预览
+                    </Button>
+                  </Tooltip>
+                  <Tooltip title="从输入起重跑至此节点，覆盖 ETL 数仓表">
+                    <Button
+                      style={{ flex: 1 }}
+                      type="default"
+                      icon={<ReloadOutlined />}
+                      loading={isLoading('rerun-node')}
+                      onClick={() => void onRerunSelected()}
+                    >
+                      重跑
+                    </Button>
+                  </Tooltip>
+                </Flex>
+              </div>
+            </Flex>
+          ) : selectedKey ? (
+            <Button type="primary" block size="large" onClick={() => void onNodeFormSave()}>
+              保存节点配置
+            </Button>
+          ) : null
         }
       >
         {selectedKey && (
@@ -699,25 +874,31 @@ export default function EtlFlowGraphPage() {
                 />
               </Form.Item>
             ) : null}
+            {supportsStructuredConfig(watchedNodeType ?? selectedConfig?.nodeType) && selectedKey ? (
+              <EtlNodeConfigPanel
+                nodeType={watchedNodeType ?? selectedConfig?.nodeType}
+                upstreamNodes={upstreamForSelected}
+                value={parseNodeConfigJson(selectedConfig?.nodeConfigJson, watchedNodeType ?? selectedConfig?.nodeType)}
+                onChange={(cfg) =>
+                  syncNodeVisual(selectedKey, { nodeConfigJson: stringifyNodeConfig(cfg) })
+                }
+              />
+            ) : null}
             {(watchedNodeType ?? selectedConfig?.nodeType) !== 'INPUT' &&
             (watchedNodeType ?? selectedConfig?.nodeType) !== 'OUTPUT' ? (
-              <Form.Item name="prompt" label="业务说明（可选）">
+              <Form.Item
+                name="prompt"
+                label="补充说明（可选）"
+                extra="默认与结构化规则合并执行，冲突时以结构化为准；可在上方改为「仅结构化」或「仅补充说明」。保存流程后重跑生效。"
+              >
                 <Input.TextArea
-                  rows={4}
+                  rows={3}
                   placeholder={
                     etlNodeMeta(watchedNodeType ?? selectedConfig?.nodeType).promptPlaceholder ??
-                    '补充筛选条件、字段名、聚合口径等'
+                    '例如：金额单位为元、排除测试数据等'
                   }
                 />
               </Form.Item>
-            ) : null}
-            <Button type="primary" htmlType="button" block onClick={() => void onNodeFormSave()}>
-              应用到节点
-            </Button>
-            {!isNew && flowId && selectedKey ? (
-              <Button block icon={<EyeOutlined />} onClick={() => void onPreviewSelected()}>
-                预览到此节点
-              </Button>
             ) : null}
           </Form>
         )}
@@ -802,19 +983,39 @@ export default function EtlFlowGraphPage() {
       </Drawer>
 
       <Drawer
-        title={previewNode ? `预览 · ${previewNode.nodeKey}` : '节点预览'}
+        title={
+          previewNode
+            ? `预览 · ${previewNode.nodeName?.trim() || previewNode.nodeKey}`
+            : '节点预览'
+        }
         open={previewOpen}
         onClose={() => setPreviewOpen(false)}
         width={720}
       >
+        {previewResult ? (
+          <EtlPreviewRunChain preview={previewResult} highlightNodeKey={selectedKey} />
+        ) : null}
         {previewNode ? (
-          <QueryPreviewTable
-            data={{
-              columns: previewNode.columns.map((name) => ({ name })),
-              rows: previewNode.sample,
-            }}
-            maxRows={1000}
-          />
+          previewNode.status === 'FAILED' ? (
+            <Alert
+              type="error"
+              showIcon
+              message="本节点未产出数据"
+              description={
+                <pre style={{ margin: 0, maxHeight: 240, overflow: 'auto', whiteSpace: 'pre-wrap' }}>
+                  {previewNode.errorLog || '未知错误'}
+                </pre>
+              }
+            />
+          ) : (
+            <QueryPreviewTable
+              data={{
+                columns: previewNode.columns,
+                rows: previewNode.sample,
+              }}
+              maxRows={100}
+            />
+          )
         ) : (
           <Typography.Text type="secondary">无预览数据</Typography.Text>
         )}

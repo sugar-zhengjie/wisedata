@@ -1,6 +1,7 @@
 package com.wisedata.harness.orchestration;
 
 import com.wisedata.common.enums.AgentType;
+import com.wisedata.common.workflow.WorkflowTraceContext;
 import com.wisedata.harness.context.ContextManagerService;
 import com.wisedata.harness.conversation.ConversationContextService;
 import com.wisedata.harness.eval.EvalRecorder;
@@ -19,6 +20,7 @@ import com.wisedata.harness.security.TripleFactorResult;
 import com.wisedata.harness.security.ObOService;
 import com.wisedata.harness.security.OutputGuardrailService;
 import com.wisedata.harness.session.HarnessSessionService;
+import com.wisedata.harness.workflow.WorkflowTraceService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
@@ -51,9 +53,13 @@ public class HarnessDispatchPipeline {
     private final TripleFactorGateService tripleFactorGateService;
     private final ObjectProvider<WarehouseAskBridge> warehouseAskBridge;
     private final ObjectProvider<AnalyticsDispatchPlanner> analyticsDispatchPlanner;
+    private final WorkflowTraceService workflowTraceService;
 
     public AgentResponse dispatch(AgentRequest request) {
         long t0 = System.currentTimeMillis();
+        WorkflowTraceContext.setSession(request.getSessionId());
+        String orchestratorSpan = null;
+        try {
         GuardrailResult in = inputGuardrail.checkInput(request.getSessionId(), request.getUserMessage());
         if (!in.isAllowed()) {
             return blockedResponse(in.getMessage());
@@ -95,6 +101,13 @@ public class HarnessDispatchPipeline {
 
         AgentResponse response;
         try {
+            if (routed.getAgentType() == AgentType.ANALYTICS) {
+                workflowTraceService.record(request.getSessionId(), "route", "意图路由", "success",
+                        routed.getAgentType().name(), null,
+                        Map.of("mixed", routed.isMixed(), "confidence", routed.getConfidence()));
+            }
+            orchestratorSpan = workflowTraceService.openSpan(request.getSessionId(), "orchestrator", "编排调度",
+                    null, Map.of("agent", routed.getAgentType().name()));
             WarehouseAskBridge bridge = warehouseAskBridge.getIfAvailable();
             if (bridge != null && bridge.supports(request.getUserMessage())) {
                 var bridged = bridge.handle(request);
@@ -102,6 +115,10 @@ public class HarnessDispatchPipeline {
                     response = bridged.get();
                     if (response.getReplyText() != null) {
                         response.setReplyText(outputGuardrail.sanitizeOutput(request.getSessionId(), response.getReplyText()));
+                    }
+                    if (orchestratorSpan != null) {
+                        workflowTraceService.closeSpan(request.getSessionId(), orchestratorSpan, "success", "Bridge",
+                                Map.of());
                     }
                     evalRecorder.completeRun(runId, response, System.currentTimeMillis() - t0, "PASS", true, null);
                     tokenUsageRecorder.persist(runId, request.getSessionId(), principal);
@@ -128,12 +145,23 @@ public class HarnessDispatchPipeline {
             }
             memoryService.remember(principal, MemoryService.PREF_LAST_AGENT,
                     response.getAgentUsed() != null ? response.getAgentUsed().name() : "", request.getSessionId());
+            if (orchestratorSpan != null) {
+                workflowTraceService.closeSpan(request.getSessionId(), orchestratorSpan, "success", "完成",
+                        Map.of("agentUsed", response.getAgentUsed() != null ? response.getAgentUsed().name() : ""));
+            }
             evalRecorder.completeRun(runId, response, System.currentTimeMillis() - t0, "PASS", true, null);
             tokenUsageRecorder.persist(runId, request.getSessionId(), principal);
             return response;
         } catch (Exception e) {
+            if (orchestratorSpan != null) {
+                workflowTraceService.closeSpan(request.getSessionId(), orchestratorSpan, "failed", e.getMessage(),
+                        Map.of());
+            }
             evalRecorder.completeRun(runId, null, System.currentTimeMillis() - t0, "PASS", false, e.getMessage());
             throw e;
+        }
+        } finally {
+            WorkflowTraceContext.clear();
         }
     }
 
@@ -145,11 +173,20 @@ public class HarnessDispatchPipeline {
                     .agentUsed(AgentType.ORCHESTRATOR)
                     .build();
         }
-        AgentResponse response = facade.handle(request);
-        if (response.getAgentUsed() == null) {
-            response.setAgentUsed(routed.getAgentType());
+        String agentSpan = workflowTraceService.openSpan(request.getSessionId(), "agent", routed.getAgentType().name(),
+                WorkflowTraceContext.currentParentId(), Map.of("agentType", routed.getAgentType().name()));
+        try {
+            AgentResponse response = facade.handle(request);
+            if (response.getAgentUsed() == null) {
+                response.setAgentUsed(routed.getAgentType());
+            }
+            workflowTraceService.closeSpan(request.getSessionId(), agentSpan, "success", "Agent 返回",
+                    Map.of("eventCount", response.getEvents() != null ? response.getEvents().size() : 0));
+            return response;
+        } catch (RuntimeException e) {
+            workflowTraceService.closeSpan(request.getSessionId(), agentSpan, "failed", e.getMessage(), Map.of());
+            throw e;
         }
-        return response;
     }
 
     private AgentResponse blockedResponse(String msg) {

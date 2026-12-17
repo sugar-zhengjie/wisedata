@@ -126,8 +126,9 @@ public class EtlFlowController {
      * @return 预览结果
      */
     @PostMapping("/api/etl/flows/{id}/preview")
-    public R<PreviewResult> preview(@PathVariable Long id) {
-        return R.ok(flowService.previewFlow(id));
+    public R<PreviewResult> preview(@PathVariable Long id,
+                                    @RequestParam(defaultValue = "false") boolean refresh) {
+        return R.ok(flowService.previewFlow(id, refresh));
     }
 
     /**
@@ -145,6 +146,14 @@ public class EtlFlowController {
     /**
      * 分页查询 ETL 作业运行记录。
      *
+     * 异步重跑到目标节点（含上游），覆盖节点 ETL 数仓表；通过 GET /api/etl/jobs/{runId} 轮询状态。
+     */
+    @PostMapping("/api/etl/flows/{id}/nodes/{nodeKey}/rerun")
+    public R<EtlJobRun> rerunNode(@PathVariable Long id, @PathVariable String nodeKey) {
+        return R.ok(flowService.startNodeRerun(id, nodeKey));
+    }
+
+    /**
      * @param flowId 可选流程 ID 过滤
      * @param page   页码，默认 1
      * @param size   每页大小，默认 20

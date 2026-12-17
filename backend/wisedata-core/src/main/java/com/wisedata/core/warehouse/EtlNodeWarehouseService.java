@@ -1,10 +1,14 @@
 package com.wisedata.core.warehouse;
 
+import com.wisedata.common.context.ProjectContextHolder;
 import com.wisedata.core.config.EtlProperties;
+import com.wisedata.core.dataset.DatasetService;
 import com.wisedata.core.datasource.model.ColumnSchema;
 import com.wisedata.core.datasource.model.QueryResult;
+import com.wisedata.core.entity.DsDataset;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -20,6 +24,7 @@ public class EtlNodeWarehouseService {
     private final WarehouseDatasetService warehouseDatasetService;
     private final WarehouseConnectorProvider warehouseConnectorProvider;
     private final EtlProperties etlProperties;
+    private final DatasetService datasetService;
 
     /**
      * 解析 ETL 节点运行中间表名。
@@ -30,7 +35,8 @@ public class EtlNodeWarehouseService {
      * @return 物理表名
      */
     public String resolveNodeTableName(long flowId, long jobRunId, long nodeId) {
-        return WarehouseTableNaming.etlNodeRunTable(etlProperties.getTempTablePrefix(), flowId, jobRunId, nodeId);
+        return WarehouseTableNaming.etlNodeRunTable(
+                ProjectContextHolder.requireProjectCode(), flowId, jobRunId, nodeId);
     }
 
     /**
@@ -46,6 +52,26 @@ public class EtlNodeWarehouseService {
     public String writeNodeOutput(long flowId, long jobRunId, long nodeId,
                                   List<ColumnSchema> columns, List<Map<String, Object>> rows) {
         String tableName = resolveNodeTableName(flowId, jobRunId, nodeId);
+        replaceNodeTable(tableName, columns, rows);
+        return tableName;
+    }
+
+    /**
+     * 解析节点应写入的数仓表：优先已登记的 ETL 数据集 storageRef（覆盖正式/上次运行），否则稳定表名。
+     */
+    public String resolveNodePersistTable(long flowId, long nodeId, String nodeKey) {
+        if (StringUtils.hasText(nodeKey)) {
+            String code = WarehouseTableNaming.etlNodeDatasetCode(flowId, nodeKey);
+            DsDataset ds = datasetService.findByCode(code);
+            if (ds != null && StringUtils.hasText(ds.getStorageRef())) {
+                return ds.getStorageRef().trim();
+            }
+        }
+        return WarehouseTableNaming.etlNodeCanonicalTable(
+                ProjectContextHolder.requireProjectCode(), flowId, nodeId);
+    }
+
+    public String replaceNodeTable(String tableName, List<ColumnSchema> columns, List<Map<String, Object>> rows) {
         warehouseDatasetService.replaceTable(tableName, columns, rows);
         return tableName;
     }

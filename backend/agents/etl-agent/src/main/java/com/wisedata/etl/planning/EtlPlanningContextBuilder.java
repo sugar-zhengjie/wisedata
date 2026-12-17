@@ -29,7 +29,7 @@ public class EtlPlanningContextBuilder {
 
     public EtlPlanningContext build(String userMessage, List<Long> datasetIdsFilter) {
         String q = userMessage != null ? userMessage.trim() : "";
-        List<DsDataset> all = datasetService.list();
+        List<DsDataset> all = datasetService.listWarehouseSemantic();
         List<DsDataset> selected = all;
         if (datasetIdsFilter != null && !datasetIdsFilter.isEmpty()) {
             Set<Long> allow = new HashSet<>(datasetIdsFilter);

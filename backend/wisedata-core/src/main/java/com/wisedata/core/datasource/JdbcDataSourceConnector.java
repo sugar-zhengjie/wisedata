@@ -670,8 +670,9 @@ public class JdbcDataSourceConnector implements DataSourceConnector {
         if (type == null || type.isBlank()) {
             return "TEXT";
         }
-        validateDdlType(type);
-        return type.trim();
+        String ddl = mapSqlType(type.trim(), 0, 0);
+        validateDdlType(ddl);
+        return ddl;
     }
 
     private static void validateDdlType(String sqlType) {
@@ -736,7 +737,13 @@ public class JdbcDataSourceConnector implements DataSourceConnector {
         if (typeName == null || typeName.isBlank()) {
             return "VARCHAR(" + DEFAULT_VARCHAR_LEN + ")";
         }
-        String normalized = typeName.trim().toUpperCase();
+        String normalized = typeName.trim().toUpperCase(Locale.ROOT);
+        if (normalized.equals("STRING")) {
+            return "VARCHAR(" + DEFAULT_VARCHAR_LEN + ")";
+        }
+        if (normalized.equals("NUMBER")) {
+            return "DOUBLE";
+        }
         if (normalized.startsWith("VARCHAR")) {
             if (normalized.contains("(")) {
                 return normalized.length() > 48 ? "VARCHAR(" + DEFAULT_VARCHAR_LEN + ")" : normalized;

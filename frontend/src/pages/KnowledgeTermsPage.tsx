@@ -1,8 +1,31 @@
-import { Button, Form, Input, Modal, Popconfirm, Select, Space, Switch, Table } from 'antd'
+import { Button, Form, Input, Modal, Popconfirm, Select, Space, Switch, Table, message } from 'antd'
 import { useEffect, useState } from 'react'
-import { datasetApi, knowledgeApi } from '../api'
+import { Link } from 'react-router-dom'
+import { datasetApi, knowledgeApi, platformJobApi } from '../api'
 import type { BizKnowledgeTerm, DsDataset, KnowledgeTermRequest } from '../api/types'
 import { useAsyncAction } from '../hooks/useAsyncAction'
+
+const TERMINAL_JOB = new Set(['SUCCESS', 'FAILED'])
+
+async function pollTermReindexJob(jobId: number) {
+  const key = 'term-reindex'
+  message.loading({ content: '术语向量化已提交…', key, duration: 0 })
+  for (let i = 0; i < 900; i++) {
+    await new Promise((r) => setTimeout(r, 2000))
+    const job = await platformJobApi.get(jobId)
+    const progress = job.errorMsg || job.status || '处理中'
+    message.loading({ content: progress, key, duration: 0 })
+    if (job.status && TERMINAL_JOB.has(job.status)) {
+      if (job.status === 'SUCCESS') {
+        message.success({ content: progress, key })
+      } else {
+        message.warning({ content: progress, key })
+      }
+      return
+    }
+  }
+  message.warning({ content: '作业仍在执行，请到「平台作业」查看', key })
+}
 
 export default function KnowledgeTermsPage() {
   const [list, setList] = useState<BizKnowledgeTerm[]>([])
@@ -17,7 +40,7 @@ export default function KnowledgeTermsPage() {
   const load = async () => {
     setLoading(true)
     try {
-      const [terms, ds] = await Promise.all([knowledgeApi.listTerms(), datasetApi.list()])
+      const [terms, ds] = await Promise.all([knowledgeApi.listTerms(), datasetApi.listWarehouse()])
       setList(terms)
       setDatasets(ds)
     } finally {
@@ -30,7 +53,12 @@ export default function KnowledgeTermsPage() {
   }, [])
 
   const openEdit = (record?: BizKnowledgeTerm) => {
-    form.setFieldsValue(record || { agentId: 'etl', enabled: true })
+    form.resetFields()
+    if (record) {
+      form.setFieldsValue(record)
+    } else {
+      form.setFieldsValue({ agentId: 'etl', enabled: true })
+    }
     setOpen(true)
   }
 
@@ -53,11 +81,28 @@ export default function KnowledgeTermsPage() {
     await load()
   }, { successMessage: '删除成功' })
 
+  const onRevectorizeAll = () => withLoading('revectorize-all', async () => {
+    const res = await knowledgeApi.revectorizeAllTerms()
+  }, {
+    onSuccess: (res) => {
+      message.info(res.message)
+      void pollTermReindexJob(res.jobId)
+    },
+  })
+
   return (
     <div>
       <Space style={{ marginBottom: 16 }} wrap>
         <h2 style={{ margin: 0 }}>业务术语</h2>
         <Button type="primary" onClick={() => openEdit()}>新建</Button>
+        <Popconfirm
+          title="重新向量化"
+          description="异步执行：每批 10 条并限流，避免嵌入 API 429。进度见「平台作业」。"
+          onConfirm={onRevectorizeAll}
+        >
+          <Button loading={isLoading('revectorize-all')}>重新向量化</Button>
+        </Popconfirm>
+        <Link to="/platform/jobs">平台作业</Link>
         <Input.Search
           placeholder="向量检索术语"
           value={searchQ}

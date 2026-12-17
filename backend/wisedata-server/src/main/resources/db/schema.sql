@@ -133,6 +133,7 @@ CREATE TABLE IF NOT EXISTS etl_flow_node (
     position_y          INT DEFAULT 0,
     input_dataset_refs  JSON COMMENT 'dataset ids or upstream node keys',
     prompt              TEXT,
+    node_config_json    JSON COMMENT '节点结构化规则（筛选/关联键等）',
     template_id         BIGINT,
     created_at          DATETIME DEFAULT CURRENT_TIMESTAMP,
     updated_at          DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -168,6 +169,8 @@ CREATE TABLE IF NOT EXISTS etl_job_run (
     started_at      DATETIME,
     finished_at     DATETIME,
     created_at      DATETIME DEFAULT CURRENT_TIMESTAMP,
+    logic_graph_hash VARCHAR(32) NULL COMMENT '预览时流程逻辑指纹',
+    node_logic_hashes_json JSON NULL COMMENT '各 nodeKey 逻辑指纹',
     KEY idx_job_flow (flow_id),
     KEY idx_job_status (status)
 );
@@ -182,6 +185,7 @@ CREATE TABLE IF NOT EXISTS etl_node_run (
     output_schema   JSON,
     row_count       BIGINT DEFAULT 0,
     error_log       TEXT,
+    run_log         TEXT COMMENT '节点执行摘要（成功、复用、跳过原因等）',
     normalized_query JSON COMMENT 'Clarify/Normalize canonical_query result',
     started_at      DATETIME,
     finished_at     DATETIME,

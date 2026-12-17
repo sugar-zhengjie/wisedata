@@ -98,7 +98,10 @@ export const datasourceApi = {
 
 // ── Datasets ──
 export const datasetApi = {
-  list: () => unwrap<DsDataset[]>(http.get('/datasets')),
+  /** scope=warehouse 仅 ODS/DWD/DWS/DIM/ADS，不含 ETL 流程中间表 */
+  list: (params?: { scope?: 'warehouse' }) =>
+    unwrap<DsDataset[]>(http.get('/datasets', { params: params?.scope ? { scope: params.scope } : undefined })),
+  listWarehouse: () => unwrap<DsDataset[]>(http.get('/datasets', { params: { scope: 'warehouse' } })),
   get: (id: number) => unwrap<DsDataset>(http.get(`/datasets/${id}`)),
   columns: (id: number) => unwrap<DsDatasetColumn[]>(http.get(`/datasets/${id}/columns`)),
   replaceColumns: (id: number, columns: DatasetColumnRequest[]) =>
@@ -142,6 +145,8 @@ export const etlApi = {
   previewFlow: (id: number) => unwrap<PreviewResult>(http.post(`/etl/flows/${id}/preview`)),
   previewNode: (id: number, nodeKey: string) =>
     unwrap<PreviewResult>(http.post(`/etl/flows/${id}/nodes/${nodeKey}/preview`)),
+  rerunNode: (id: number, nodeKey: string) =>
+    unwrap<EtlJobRun>(http.post(`/etl/flows/${id}/nodes/${nodeKey}/rerun`)),
   listJobs: (params?: { flowId?: number; page?: number; size?: number }) =>
     unwrap<EtlJobRun[]>(http.get('/etl/jobs', { params })),
   getJob: (runId: number) => unwrap<JobDetailResponse>(http.get(`/etl/jobs/${runId}`)),
@@ -220,13 +225,17 @@ export const knowledgeApi = {
   deleteTerm: (id: number) => unwrap<void>(http.delete(`/knowledge/terms/${id}`)),
   searchTerms: (q: string, topK = 5) =>
     unwrap<VectorDocument[]>(http.get('/knowledge/terms/search', { params: { q, topK } })),
+  /** 异步分批将全部业务术语重新写入向量库 */
+  revectorizeAllTerms: () =>
+    unwrap<{ jobId: number; status: string; message: string }>(http.post('/knowledge/terms/reindex')),
   listDocs: () => unwrap<AgentKnowledgeDoc[]>(http.get('/knowledge/docs')),
   /** 知识文档一律分片上传，避免单次超大 multipart 触发 Tomcat 限制 */
   uploadDoc: async (file: File | Blob, agentId = 'etl', onProgress?: KnowledgeUploadProgress) => {
     const realFile = resolveBrowserFile(file)
     return uploadDocChunked(realFile, agentId, onProgress)
   },
-  reindexSchema: (datasetId: number) =>
+  /** 重建指定数据集的表结构向量索引 */
+  rebuildSchemaVectorIndex: (datasetId: number) =>
     unwrap<{ status: string }>(http.post('/knowledge/schema/reindex', null, { params: { datasetId } })),
   searchSchema: (q: string, topK = 5) =>
     unwrap<VectorDocument[]>(http.get('/knowledge/schema/search', { params: { q, topK } })),
@@ -241,13 +250,29 @@ export const modelApi = {
   bootstrapFromDefault: () => unwrap<{ projectId: number; copied: number }>(http.post('/models/bootstrap-from-default')),
 }
 
+export const biApi = {
+  listCharts: () => unwrap<import('./types').BiChartCard[]>(http.get('/bi/charts')),
+}
+
 export const conversationApi = {
   createSession: (triggerBy = 'ui') =>
     unwrap<import('./types').ConversationSession>(http.post('/conversation/sessions', null, { params: { triggerBy } })),
+  listSessions: (limit = 40) =>
+    unwrap<import('./types').ConversationSessionItem[]>(http.get('/conversation/sessions', { params: { limit } })),
   listMessages: (sessionKey: string) =>
     unwrap<import('./types').ConversationMessage[]>(http.get(`/conversation/sessions/${sessionKey}/messages`)),
   sendMessage: (sessionKey: string, message: string) =>
     unwrap<import('./types').AgentResponse>(http.post(`/conversation/sessions/${sessionKey}/messages`, { message })),
+  getWorkflowSteps: (sessionKey: string) =>
+    unwrap<import('./types').WorkflowStepsPayload>(http.get(`/conversation/sessions/${sessionKey}/workflow-steps`)),
+  patchWorkflowPlan: (sessionKey: string, patch: Record<string, unknown>) =>
+    unwrap<{ planDraft: import('./types').WorkflowPlanDraft }>(
+      http.patch(`/conversation/sessions/${sessionKey}/workflow-plan`, patch),
+    ),
+  regenerateWorkflowFlow: (sessionKey: string) =>
+    unwrap<{ flowId?: number; link?: string }>(
+      http.post(`/conversation/sessions/${sessionKey}/workflow-plan/regenerate-flow`),
+    ),
 }
 
 export const catalogApi = {
@@ -291,6 +316,7 @@ export const governanceApi = {
 
 export const platformJobApi = {
   list: (limit = 50) => unwrap<import('./types').PlatformJob[]>(http.get('/platform/jobs', { params: { limit } })),
+  get: (id: number) => unwrap<import('./types').PlatformJob>(http.get(`/platform/jobs/${id}`)),
 }
 
 export const pillarsApi = {

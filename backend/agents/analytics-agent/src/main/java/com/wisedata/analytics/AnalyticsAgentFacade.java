@@ -15,6 +15,9 @@ import com.wisedata.harness.facade.ConversationEvent;
 import com.wisedata.harness.llm.AgentLlmSupport;
 import com.wisedata.harness.skill.ClarifySkill;
 import com.wisedata.harness.session.HarnessSessionService;
+import com.wisedata.common.workflow.WorkflowTraceContext;
+import com.wisedata.harness.workflow.WorkflowTimelineService;
+import com.wisedata.harness.workflow.WorkflowTraceService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
@@ -33,6 +36,8 @@ public class AnalyticsAgentFacade implements AgentFacade {
     private final DatasetService datasetService;
     private final HarnessSessionService sessionService;
     private final AgentLlmSupport agentLlmSupport;
+    private final WorkflowTimelineService workflowTimelineService;
+    private final WorkflowTraceService workflowTraceService;
 
     @Override
     public AgentType agentType() {
@@ -42,14 +47,31 @@ public class AnalyticsAgentFacade implements AgentFacade {
     @Override
     public AgentResponse handle(AgentRequest request) {
         String userMessage = request.getUserMessage();
+        String sessionId = request.getSessionId();
+        ensureTimelineForDirectAnalytics(sessionId, userMessage);
         String clarify = clarifySkill.buildClarifyHint(userMessage);
+        String nlSpan = workflowTraceService.openSpan(sessionId, "semantic_nl2sql", "Unity 语义 NL2SQL",
+                WorkflowTraceContext.currentParentId(), Map.of("agent", "ANALYTICS"));
         Map<String, Object> nl2sql = semanticSqlService.translate(userMessage);
+        String nlStatus = Boolean.TRUE.equals(nl2sql.get("success")) ? "success" : "failed";
+        workflowTraceService.closeSpan(sessionId, nlSpan, nlStatus,
+                String.valueOf(nl2sql.getOrDefault("metricName", nl2sql.getOrDefault("message", ""))),
+                Map.of("usedSemanticLayer", nl2sql.get("usedSemanticLayer"),
+                        "metricCode", nl2sql.get("metricCode")));
+        String sqlSpan = workflowTraceService.openSpan(sessionId, "sql_execute", "只读 SQL 执行",
+                WorkflowTraceContext.currentParentId(), Map.of());
         Map<String, Object> sqlRun = semanticSqlService.translateAndRun(userMessage, 200);
+        String sqlStatus = Boolean.TRUE.equals(sqlRun.get("executed")) ? "success" : "failed";
+        workflowTraceService.closeSpan(sessionId, sqlSpan, sqlStatus,
+                Boolean.TRUE.equals(sqlRun.get("executed"))
+                        ? sqlRun.get("rowCount") + " 行"
+                        : String.valueOf(sqlRun.getOrDefault("executionError", sqlRun.get("message"))),
+                Map.of("rowCount", sqlRun.get("rowCount")));
 
         Object datasetSlot = sessionService.getSlots(request.getSessionId()).get("activeDatasetId");
         Long datasetId = datasetSlot instanceof Number n ? n.longValue() : null;
         if (datasetId == null) {
-            var datasets = datasetService.list();
+            var datasets = datasetService.listWarehouseSemantic();
             if (!datasets.isEmpty()) {
                 datasetId = datasets.getFirst().getId();
             }
@@ -72,6 +94,7 @@ public class AnalyticsAgentFacade implements AgentFacade {
         }
 
         if (datasetId != null) {
+            datasetService.assertWarehouseSemanticDataset(datasetId);
             Map<String, Object> profile = datasetProfileService.describe(datasetId, 200);
             events.add(ConversationEvent.builder().type("dataset_profile").payload(profile).build());
 
@@ -99,12 +122,23 @@ public class AnalyticsAgentFacade implements AgentFacade {
             }
 
             ChartSpec chart = analyticsQueryService.buildChartFromQuery(
-                    dataForChart, Boolean.TRUE.equals(sqlRun.get("success")) ? "语义查询结果" : "数据预览");
+                    dataForChart,
+                    Boolean.TRUE.equals(sqlRun.get("success")) ? "语义查询结果" : "数据预览",
+                    userMessage);
             events.add(ConversationEvent.builder().type("chart_spec").payload(Map.of("chart", chart)).build());
+            workflowTraceService.record(sessionId, "chart_build", "生成图表", "success",
+                    chart.getChartType() + " · " + (chart.getData() != null ? chart.getData().size() : 0) + " 点",
+                    WorkflowTraceContext.currentParentId(),
+                    Map.of("chartType", chart.getChartType(), "datasetId", datasetId));
+            markChartSuccess(sessionId, chart);
             factual.append("\n数据集 #").append(datasetId).append(" 画像与图表已生成。");
         } else {
             var metrics = analyticsQueryService.searchPublishedMetrics(userMessage);
             factual.append("\n已发布指标匹配数: ").append(metrics.size());
+            if (sessionId != null && !sessionId.isBlank()) {
+                workflowTimelineService.updateStep(sessionId, "analytics_chart", "success",
+                        "续跑完成，没有可绘图的数据集", Map.of());
+            }
         }
 
         String llm = agentLlmSupport.tryLlmReply(request, "问数分析");
@@ -115,6 +149,35 @@ public class AnalyticsAgentFacade implements AgentFacade {
                 .agentUsed(AgentType.ANALYTICS)
                 .events(events)
                 .build();
+    }
+
+    private void ensureTimelineForDirectAnalytics(String sessionId, String userMessage) {
+        if (sessionId == null || sessionId.isBlank()) {
+            return;
+        }
+        if (!workflowTimelineService.timeline(sessionId).isEmpty()) {
+            return;
+        }
+        workflowTimelineService.beginRun(sessionId, userMessage);
+        workflowTimelineService.updateStep(sessionId, "readiness", "skipped", "直连问数 Agent", Map.of());
+        workflowTimelineService.updateStep(sessionId, "plan", "skipped", null, Map.of());
+        workflowTimelineService.updateStep(sessionId, "clarify", "skipped", null, Map.of());
+        workflowTimelineService.updateStep(sessionId, "etl_draft", "skipped", null, Map.of());
+        workflowTimelineService.updateStep(sessionId, "approval", "skipped", null, Map.of());
+        workflowTimelineService.updateStep(sessionId, "etl_run", "skipped", null, Map.of());
+        workflowTimelineService.updateStep(sessionId, "analytics_chart", "running", "生成图表…", Map.of());
+    }
+
+    private void markChartSuccess(String sessionId, ChartSpec chart) {
+        if (sessionId == null || sessionId.isBlank() || chart == null) {
+            return;
+        }
+        String summary = chart.getTitle() != null ? chart.getTitle() : "查询结果";
+        if (chart.getChartType() != null) {
+            summary += " (" + chart.getChartType() + ")";
+        }
+        workflowTimelineService.updateStep(sessionId, "analytics_chart", "success", summary,
+                Map.of("chartType", chart.getChartType() != null ? chart.getChartType() : "table"));
     }
 
     private boolean wantsPivot(String message) {

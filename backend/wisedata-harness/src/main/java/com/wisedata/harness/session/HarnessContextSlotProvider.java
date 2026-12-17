@@ -16,7 +16,7 @@ public class HarnessContextSlotProvider implements ContextSlotProvider {
 
     @Override
     public Map<String, Object> buildSlots(String sessionId, Long flowId, Long nodeId) {
-        Map<String, Object> slots = sessionId != null ? sessionService.getSlots(sessionId) : Map.of();
+        Map<String, Object> slots = sessionService.findSlotsOrEmpty(sessionId);
         if (flowId != null) {
             slots = new java.util.HashMap<>(slots);
             slots.put("flowId", flowId);

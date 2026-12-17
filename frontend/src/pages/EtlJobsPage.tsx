@@ -11,6 +11,7 @@ const statusColor: Record<string, string> = {
   CANCELLED: 'orange',
   PENDING: 'default',
   SKIPPED: 'default',
+  REUSED: 'cyan',
 }
 
 export default function EtlJobsPage() {

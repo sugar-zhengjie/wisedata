@@ -30,7 +30,15 @@ export default function AdminProjectsPage() {
     <div>
       <Space style={{ marginBottom: 16 }}>
         <h2 style={{ margin: 0 }}>项目管理</h2>
-        <Button type="primary" onClick={() => setOpen(true)}>新建项目</Button>
+        <Button
+          type="primary"
+          onClick={() => {
+            form.resetFields()
+            setOpen(true)
+          }}
+        >
+          新建项目
+        </Button>
       </Space>
       <Table
         rowKey="id"

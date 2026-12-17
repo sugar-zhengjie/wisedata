@@ -1,6 +1,7 @@
 package com.wisedata.etl.flow;
 
 import com.wisedata.common.auth.ProjectPermission;
+import com.wisedata.common.context.ProjectContext;
 import com.wisedata.common.context.ProjectContextHolder;
 import com.wisedata.core.auth.ProjectAuthorizationService;
 import com.wisedata.common.enums.EtlFlowStatus;
@@ -11,7 +12,12 @@ import com.wisedata.common.enums.SemanticStatus;
 import com.wisedata.common.exception.BizException;
 import com.wisedata.common.enums.PlatformJobType;
 import com.wisedata.core.config.EtlProperties;
+import com.wisedata.core.datasource.model.ColumnSchema;
+import com.wisedata.core.datasource.model.QueryResult;
 import com.wisedata.core.platform.PlatformJobService;
+import com.wisedata.core.dataset.DatasetService;
+import com.wisedata.core.warehouse.EtlNodeWarehouseService;
+import com.wisedata.core.warehouse.WarehouseTableNaming;
 import com.wisedata.core.entity.GovApproval;
 import com.wisedata.core.mapper.GovApprovalMapper;
 import com.wisedata.core.entity.*;
@@ -51,6 +57,9 @@ public class FlowService {
     private final ProjectAuthorizationService projectAuthorizationService;
     private final EtlFlowGraphValidator flowGraphValidator;
     private final PlatformJobService platformJobService;
+    private final EtlNodeWarehouseService etlNodeWarehouseService;
+    private final DatasetService datasetService;
+    private final EtlNodeRerunWorker etlNodeRerunWorker;
 
     /**
      * 查询所有 ETL 流程列表。
@@ -130,11 +139,13 @@ public class FlowService {
         }
         if (request.getNodes() != null) {
             for (var n : request.getNodes()) {
+                EtlNodeType nodeType = n.getNodeType() != null ? EtlNodeType.from(n.getNodeType()) : EtlNodeType.FILTER_ROWS;
+                EtlNodeConfigValidator.validate(n.getNodeKey(), n.getNodeName(), nodeType, n.getNodeConfigJson(), n.getPrompt());
                 EtlFlowNode node = new EtlFlowNode();
                 node.setFlowId(flow.getId());
                 node.setNodeKey(n.getNodeKey());
                 node.setNodeName(n.getNodeName());
-                node.setNodeType(n.getNodeType() != null ? EtlNodeType.from(n.getNodeType()).name() : EtlNodeType.FILTER_ROWS.name());
+                node.setNodeType(nodeType.name());
                 node.setPositionX(n.getPositionX());
                 node.setPositionY(n.getPositionY());
                 node.setInputDatasetRefs(n.getInputDatasetRefs());
@@ -146,6 +157,7 @@ public class FlowService {
                 } else {
                     node.setPrompt(n.getPrompt());
                 }
+                node.setNodeConfigJson(n.getNodeConfigJson());
                 node.setTemplateId(n.getTemplateId());
                 node.setTargetLayer(n.getTargetLayer());
                 node.setOutputDatasetCode(n.getOutputDatasetCode());
@@ -282,8 +294,12 @@ public class FlowService {
      * @return 预览结果
      */
     public PreviewResult previewFlow(Long flowId) {
-        EtlJobRun job = dagExecutionEngine.execute(flowId, RunMode.PREVIEW, "preview", null);
-        return buildPreviewResult(job.getId());
+        return previewFlow(flowId, false);
+    }
+
+    public PreviewResult previewFlow(Long flowId, boolean refresh) {
+        projectAuthorizationService.assertPermission(ProjectPermission.ETL_RUN_PREVIEW);
+        return readWarehousePreview(flowId, null);
     }
 
     /**
@@ -294,8 +310,36 @@ public class FlowService {
      * @return 预览结果
      */
     public PreviewResult previewNode(Long flowId, String nodeKey) {
-        EtlJobRun job = dagExecutionEngine.execute(flowId, RunMode.PREVIEW, "preview-node", nodeKey);
-        return buildPreviewResult(job.getId());
+        return previewNode(flowId, nodeKey, false);
+    }
+
+    public PreviewResult previewNode(Long flowId, String nodeKey, boolean refresh) {
+        projectAuthorizationService.assertPermission(ProjectPermission.ETL_RUN_PREVIEW);
+        return readWarehousePreview(flowId, nodeKey);
+    }
+
+    /**
+     * 异步重跑至目标节点（含上游），完成后覆盖该节点 ETL 数仓表（及路径上各节点表）。
+     *
+     * @return 新建的作业记录（状态 RUNNING）
+     */
+    public EtlJobRun startNodeRerun(Long flowId, String nodeKey) {
+        projectAuthorizationService.assertPermission(ProjectPermission.ETL_RUN_PREVIEW);
+        requireFlow(flowId);
+        EtlFlowNode target = nodeMapper.selectOne(new LambdaQueryWrapper<EtlFlowNode>()
+                .eq(EtlFlowNode::getFlowId, flowId)
+                .eq(EtlFlowNode::getNodeKey, nodeKey)
+                .last("LIMIT 1"));
+        if (target == null) {
+            throw new BizException("node not found: " + nodeKey);
+        }
+        EtlJobRun job = dagExecutionEngine.createJobRecord(flowId, RunMode.NODE_RERUN, "rerun-node:" + nodeKey);
+        ProjectContext ctx = ProjectContextHolder.get();
+        if (ctx == null) {
+            ctx = new ProjectContext(ProjectContextHolder.requireProjectId(), ProjectContextHolder.requireProjectCode());
+        }
+        etlNodeRerunWorker.rerun(job.getId(), flowId, nodeKey, ctx);
+        return job;
     }
 
     /**
@@ -352,43 +396,142 @@ public class FlowService {
     }
 
     /**
-     * 根据作业运行 ID 构建预览结果链。
-     *
-     * @param jobRunId 作业运行 ID
-     * @return 预览结果
+     * 从 ETL 节点数仓数据集读取预览（不执行 DAG），并附带各节点最近一次运行状态。
      */
-    private PreviewResult buildPreviewResult(Long jobRunId) {
-        List<EtlNodeRun> nodeRuns = nodeRunMapper.selectList(new LambdaQueryWrapper<EtlNodeRun>()
-                .eq(EtlNodeRun::getJobRunId, jobRunId));
+    private PreviewResult readWarehousePreview(Long flowId, String targetNodeKey) {
+        List<EtlFlowNode> ordered = dagExecutionEngine.listOrderedNodes(flowId, targetNodeKey);
+        EtlJobRun activeRerun = findRunningNodeRerunJob(flowId);
+        EtlJobRun statusJob = activeRerun != null ? activeRerun : findLatestJobForFlow(flowId);
+        Long jobRunId = statusJob != null ? statusJob.getId() : null;
         List<PreviewResult.NodePreview> chain = new ArrayList<>();
-        for (EtlNodeRun nr : nodeRuns) {
-            EtlNodeDataset nd = nodeDatasetMapper.selectOne(new LambdaQueryWrapper<EtlNodeDataset>()
-                    .eq(EtlNodeDataset::getJobRunId, jobRunId)
-                    .eq(EtlNodeDataset::getNodeId, nr.getNodeId())
-                    .last("LIMIT 1"));
-            List<String> columns = List.of();
+        for (EtlFlowNode flowNode : ordered) {
+            String nodeKey = flowNode.getNodeKey();
+            EtlNodeRun latestRun = findNodeRunForPreview(flowId, nodeKey, activeRerun);
+            String datasetCode = WarehouseTableNaming.etlNodeDatasetCode(flowId, nodeKey);
+            DsDataset etlDataset = datasetService.findByCode(datasetCode);
+            List<ColumnSchema> columns = List.of();
             List<Map<String, Object>> sample = List.of();
-            if (nd != null && nd.getSchemaJson() != null) {
+            Long rowCount = etlDataset != null ? etlDataset.getRowCount() : null;
+            String warehouseTable = etlDataset != null ? etlDataset.getStorageRef() : null;
+            if (StringUtils.hasText(warehouseTable)) {
                 try {
-                    columns = objectMapper.readValue(nd.getSchemaJson(), new TypeReference<List<String>>() {});
-                } catch (Exception ignored) {
+                    QueryResult qr = etlNodeWarehouseService.loadNodeOutput(
+                            warehouseTable, etlProperties.getPreviewMaxRows());
+                    if (etlDataset != null) {
+                        qr = datasetService.applyColumnLabels(etlDataset.getId(), qr);
+                    }
+                    if (qr.getColumns() != null) {
+                        columns = qr.getColumns();
+                    }
+                    if (qr.getRows() != null) {
+                        sample = qr.getRows();
+                    }
+                } catch (Exception ex) {
+                    columns = columnsFromDatasetMeta(etlDataset, sample);
                 }
             }
-            if (nd != null && nd.getSampleJson() != null) {
-                try {
-                    sample = objectMapper.readValue(nd.getSampleJson(), new TypeReference<List<Map<String, Object>>>() {});
-                } catch (Exception ignored) {
-                }
+            String status = latestRun != null ? latestRun.getStatus() : null;
+            if (!StringUtils.hasText(status) && sample.isEmpty()) {
+                status = "NO_DATA";
             }
             chain.add(PreviewResult.NodePreview.builder()
-                    .nodeKey(nr.getNodeKey())
+                    .nodeKey(nodeKey)
+                    .nodeName(flowNode.getNodeName())
                     .columns(columns)
                     .sample(sample)
-                    .rowCount(nr.getRowCount())
-                    .status(nr.getStatus())
+                    .rowCount(rowCount != null ? rowCount : (latestRun != null ? latestRun.getRowCount() : 0L))
+                    .status(status)
+                    .runLog(latestRun != null ? latestRun.getRunLog() : null)
+                    .errorLog(latestRun != null ? latestRun.getErrorLog() : null)
                     .build());
         }
-        return PreviewResult.builder().jobRunId(jobRunId).chain(chain).build();
+        return PreviewResult.builder()
+                .jobRunId(jobRunId != null && jobRunId > 0 ? jobRunId : null)
+                .cached(true)
+                .jobStatus(statusJob != null ? statusJob.getStatus() : null)
+                .jobErrorMsg(statusJob != null ? statusJob.getErrorMsg() : null)
+                .chain(chain)
+                .build();
+    }
+
+    private EtlJobRun findLatestJobForFlow(Long flowId) {
+        return jobRunMapper.selectOne(new LambdaQueryWrapper<EtlJobRun>()
+                .eq(EtlJobRun::getFlowId, flowId)
+                .orderByDesc(EtlJobRun::getId)
+                .last("LIMIT 1"));
+    }
+
+    private EtlJobRun findRunningNodeRerunJob(Long flowId) {
+        return jobRunMapper.selectOne(new LambdaQueryWrapper<EtlJobRun>()
+                .eq(EtlJobRun::getFlowId, flowId)
+                .eq(EtlJobRun::getRunMode, RunMode.NODE_RERUN.name())
+                .eq(EtlJobRun::getStatus, JobRunStatus.RUNNING.name())
+                .orderByDesc(EtlJobRun::getId)
+                .last("LIMIT 1"));
+    }
+
+    private EtlNodeRun findNodeRunForPreview(Long flowId, String nodeKey, EtlJobRun preferJob) {
+        if (preferJob != null && preferJob.getId() != null) {
+            EtlNodeRun inJob = nodeRunMapper.selectOne(new LambdaQueryWrapper<EtlNodeRun>()
+                    .eq(EtlNodeRun::getJobRunId, preferJob.getId())
+                    .eq(EtlNodeRun::getNodeKey, nodeKey)
+                    .orderByDesc(EtlNodeRun::getId)
+                    .last("LIMIT 1"));
+            if (inJob != null) {
+                return inJob;
+            }
+        }
+        return findLatestNodeRun(flowId, nodeKey);
+    }
+
+    private EtlNodeRun findLatestNodeRun(Long flowId, String nodeKey) {
+        return nodeRunMapper.selectOne(new LambdaQueryWrapper<EtlNodeRun>()
+                .eq(EtlNodeRun::getNodeKey, nodeKey)
+                .inSql(EtlNodeRun::getJobRunId, "SELECT id FROM etl_job_run WHERE flow_id = " + flowId)
+                .orderByDesc(EtlNodeRun::getId)
+                .last("LIMIT 1"));
+    }
+
+    private record GraphSnapshot(EtlFlow flow, List<EtlFlowNode> nodes, List<EtlFlowEdge> edges, String logicHash) {
+    }
+
+    private GraphSnapshot loadGraphSnapshot(Long flowId) {
+        EtlFlow flow = requireFlow(flowId);
+        List<EtlFlowNode> nodes = nodeMapper.selectList(new LambdaQueryWrapper<EtlFlowNode>()
+                .eq(EtlFlowNode::getFlowId, flowId));
+        List<EtlFlowEdge> edges = edgeMapper.selectList(new LambdaQueryWrapper<EtlFlowEdge>()
+                .eq(EtlFlowEdge::getFlowId, flowId));
+        String logicHash = FlowGraphLogicHasher.hashGraph(nodes, edges, flow.getOutputDatasetId());
+        return new GraphSnapshot(flow, nodes, edges, logicHash);
+    }
+
+    private List<ColumnSchema> columnsFromDatasetMeta(DsDataset etlDataset, List<Map<String, Object>> sample) {
+        if (etlDataset == null) {
+            if (sample == null || sample.isEmpty()) {
+                return List.of();
+            }
+            Map<String, Object> first = sample.getFirst();
+            return first.keySet().stream()
+                    .map(name -> ColumnSchema.builder().name(name).nullable(true).comment(name).build())
+                    .toList();
+        }
+        List<DsDatasetColumn> defs = datasetService.listColumns(etlDataset.getId());
+        if (!defs.isEmpty()) {
+            return defs.stream()
+                    .map(c -> ColumnSchema.builder()
+                            .name(c.getColumnName())
+                            .type(c.getColumnType())
+                            .nullable(Boolean.TRUE.equals(c.getNullableFlag()))
+                            .comment(StringUtils.hasText(c.getColumnAlias()) ? c.getColumnAlias() : c.getColumnName())
+                            .build())
+                    .toList();
+        }
+        if (sample == null || sample.isEmpty()) {
+            return List.of();
+        }
+        return sample.getFirst().keySet().stream()
+                .map(name -> ColumnSchema.builder().name(name).nullable(true).comment(name).build())
+                .toList();
     }
 
     /**

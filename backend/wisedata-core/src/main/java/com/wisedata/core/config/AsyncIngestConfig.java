@@ -43,4 +43,15 @@ public class AsyncIngestConfig {
         executor.initialize();
         return executor;
     }
+
+    @Bean(name = "etlRerunExecutor")
+    public Executor etlRerunExecutor() {
+        ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
+        executor.setCorePoolSize(2);
+        executor.setMaxPoolSize(4);
+        executor.setQueueCapacity(50);
+        executor.setThreadNamePrefix("etl-rerun-");
+        executor.initialize();
+        return executor;
+    }
 }

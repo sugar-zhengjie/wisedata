@@ -1,0 +1,19 @@
+package com.wisedata.server.bi;
+
+import com.wisedata.core.analytics.dto.ChartSpec;
+import lombok.Data;
+
+import java.time.LocalDateTime;
+
+@Data
+public class BiChartCard {
+    private String id;
+    private String sessionKey;
+    private String question;
+    private String title;
+    private String chartType;
+    /** chart_spec：问数结果；dataset_preview：ETL 输出数据集 */
+    private String source;
+    private LocalDateTime createdAt;
+    private ChartSpec chart;
+}

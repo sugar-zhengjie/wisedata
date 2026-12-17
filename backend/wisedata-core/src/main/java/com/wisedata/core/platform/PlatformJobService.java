@@ -51,6 +51,16 @@ public class PlatformJobService {
         platformJobMapper.updateById(job);
     }
 
+    /** 运行中进度/结果摘要（写入 error_msg，平台作业列表展示） */
+    public void updateProgress(Long id, String progressMsg) {
+        PlatformJob job = platformJobMapper.selectById(id);
+        if (job == null) {
+            return;
+        }
+        job.setErrorMsg(progressMsg);
+        platformJobMapper.updateById(job);
+    }
+
     public List<PlatformJob> listRecent(int limit) {
         return platformJobMapper.selectList(new LambdaQueryWrapper<PlatformJob>()
                 .orderByDesc(PlatformJob::getId)

@@ -1,19 +1,44 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { Spin, Typography } from 'antd'
 import { conversationApi } from '../api'
 import { getApiKey } from '../api/client'
 import type { AgentResponse, ConversationEvent, PlatformJobRef } from '../api/types'
 import BuddyContextPanel from '../components/buddy/BuddyContextPanel'
+import BuddySessionList from '../components/buddy/BuddySessionList'
 import ChatBubble from '../components/buddy/ChatBubble'
 import ChatComposer from '../components/buddy/ChatComposer'
 import { SUGGESTED_PROMPTS } from '../components/buddy/agentMeta'
 import type { BuddyContext, ChatTurn } from '../components/buddy/types'
+import type { ConversationMessage, ConversationSessionItem } from '../api/types'
 import '../components/buddy/buddy.css'
 import { BRAND } from '../brand'
+
+const LAST_SESSION_KEY = 'wisedata.buddy.sessionKey'
 
 let turnId = 0
 function nextId() {
   return String(++turnId)
+}
+
+function parseEvents(eventsJson?: string): ConversationEvent[] | undefined {
+  if (!eventsJson) return undefined
+  try {
+    const parsed = JSON.parse(eventsJson) as ConversationEvent[]
+    return Array.isArray(parsed) ? parsed : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function messageToTurn(m: ConversationMessage): ChatTurn {
+  return {
+    id: nextId(),
+    role: m.role === 'user' ? 'user' : 'assistant',
+    content: m.content ?? '',
+    agentUsed: m.agentType,
+    events: parseEvents(m.eventsJson),
+  }
 }
 
 function mapResponse(res: AgentResponse): Partial<ChatTurn> {
@@ -29,16 +54,20 @@ function mapResponse(res: AgentResponse): Partial<ChatTurn> {
 }
 
 export default function BuddyPage() {
+  const [searchParams] = useSearchParams()
   const [sessionKey, setSessionKey] = useState<string | null>(null)
+  const [sessions, setSessions] = useState<ConversationSessionItem[]>([])
   const [input, setInput] = useState('')
   const [turns, setTurns] = useState<ChatTurn[]>([])
   const [loading, setLoading] = useState(false)
   const [streamMode, setStreamMode] = useState(false)
   const [ctx, setCtx] = useState<BuddyContext>({ sessionKey: null })
   const [awaitingPlannerResume, setAwaitingPlannerResume] = useState(false)
+  const [workflowRefreshToken, setWorkflowRefreshToken] = useState(0)
   const threadRef = useRef<HTMLDivElement>(null)
   const streamRef = useRef<EventSource | null>(null)
   const syncedMsgCountRef = useRef(0)
+  const loadGenRef = useRef(0)
 
   const scrollToBottom = () => {
     requestAnimationFrame(() => {
@@ -46,17 +75,85 @@ export default function BuddyPage() {
     })
   }
 
-  const bootstrapSession = useCallback(async () => {
+  const refreshSessions = useCallback(async () => {
+    const list = await conversationApi.listSessions()
+    setSessions(list)
+    return list
+  }, [])
+
+  const openSession = useCallback(async (key: string) => {
+    const gen = ++loadGenRef.current
+    streamRef.current?.close()
+    setSessionKey(key)
+    setCtx({ sessionKey: key })
+    setTurns([])
+    setAwaitingPlannerResume(false)
+    syncedMsgCountRef.current = 0
+    localStorage.setItem(LAST_SESSION_KEY, key)
+    const messages = await conversationApi.listMessages(key)
+    if (gen !== loadGenRef.current) return
+    setTurns(messages.map(messageToTurn))
+    syncedMsgCountRef.current = messages.length
+    const awaiting = messages.some((m) =>
+      parseEvents(m.eventsJson)?.some(
+        (e) =>
+          e.type === 'flow_draft_ready' &&
+          (e.payload as { awaitingResume?: boolean } | undefined)?.awaitingResume === true,
+      ),
+    )
+    const resumed = messages.some((m) =>
+      parseEvents(m.eventsJson)?.some(
+        (e) => e.type === 'analytics_resumed' || e.type === 'analytics_resume_failed',
+      ),
+    )
+    setAwaitingPlannerResume(awaiting && !resumed)
+    setWorkflowRefreshToken((n) => n + 1)
+  }, [])
+
+  const startNewSession = useCallback(async () => {
     const s = await conversationApi.createSession()
+    const item: ConversationSessionItem = {
+      sessionKey: s.sessionKey,
+      title: '新会话',
+      messageCount: 0,
+      updatedAt: new Date().toISOString(),
+    }
+    setSessions((prev) => [item, ...prev.filter((x) => x.sessionKey !== s.sessionKey)])
+    loadGenRef.current += 1
+    streamRef.current?.close()
     setSessionKey(s.sessionKey)
     setCtx({ sessionKey: s.sessionKey })
     setTurns([])
+    setAwaitingPlannerResume(false)
+    syncedMsgCountRef.current = 0
+    localStorage.setItem(LAST_SESSION_KEY, s.sessionKey)
+    return s.sessionKey
   }, [])
 
   useEffect(() => {
-    bootstrapSession()
-    return () => streamRef.current?.close()
-  }, [bootstrapSession])
+    let cancelled = false
+    void (async () => {
+      try {
+        const list = await conversationApi.listSessions()
+        if (cancelled) return
+        setSessions(list)
+        const requested = searchParams.get('session')
+        const saved = localStorage.getItem(LAST_SESSION_KEY)
+        const pick = requested
+          ?? list.find((s) => s.sessionKey === saved)?.sessionKey
+          ?? list[0]?.sessionKey
+        if (pick) {
+          await openSession(pick)
+        }
+      } catch {
+        /* 列表失败时仍可新建会话 */
+      }
+    })()
+    return () => {
+      cancelled = true
+      streamRef.current?.close()
+    }
+  }, [openSession, searchParams])
 
   const applyAssistantContext = (res: AgentResponse) => {
     const link = typeof res.uiHints?.link === 'string' ? res.uiHints.link : undefined
@@ -74,16 +171,6 @@ export default function BuddyPage() {
       lastLink: link,
       lastJobs: res.platformJobRefs as PlatformJobRef[] | undefined,
     }))
-  }
-
-  const parseEvents = (eventsJson?: string): ConversationEvent[] | undefined => {
-    if (!eventsJson) return undefined
-    try {
-      const parsed = JSON.parse(eventsJson) as ConversationEvent[]
-      return Array.isArray(parsed) ? parsed : undefined
-    } catch {
-      return undefined
-    }
   }
 
   useEffect(() => {
@@ -119,20 +206,17 @@ export default function BuddyPage() {
     return () => window.clearInterval(id)
   }, [sessionKey, awaitingPlannerResume])
 
-  useEffect(() => {
-    syncedMsgCountRef.current = 0
-    setAwaitingPlannerResume(false)
-  }, [sessionKey])
-
   const sendSync = async () => {
-    if (!sessionKey || !input.trim()) return
+    if (!input.trim()) return
     const text = input.trim()
+    const key = sessionKey ?? (await startNewSession())
+    if (!key) return
     setTurns((prev) => [...prev, { id: nextId(), role: 'user', content: text }])
     setInput('')
     setLoading(true)
     scrollToBottom()
     try {
-      const res = await conversationApi.sendMessage(sessionKey, text)
+      const res = await conversationApi.sendMessage(key, text)
       syncedMsgCountRef.current += 2
       const mapped = mapResponse(res)
       setTurns((prev) => [
@@ -148,15 +232,19 @@ export default function BuddyPage() {
         },
       ])
       applyAssistantContext(res)
+      setWorkflowRefreshToken((n) => n + 1)
+      void refreshSessions()
     } finally {
       setLoading(false)
       scrollToBottom()
     }
   }
 
-  const sendStream = () => {
-    if (!sessionKey || !input.trim()) return
+  const sendStream = async () => {
+    if (!input.trim()) return
     const text = input.trim()
+    const key = sessionKey ?? (await startNewSession())
+    if (!key) return
     const assistantId = nextId()
     setTurns((prev) => [
       ...prev,
@@ -167,7 +255,7 @@ export default function BuddyPage() {
     scrollToBottom()
     streamRef.current?.close()
     const q = new URLSearchParams({ message: text, triggerBy: 'ui', apiKey: getApiKey() })
-    const es = new EventSource(`/api/conversation/sessions/${sessionKey}/stream?${q}`)
+    const es = new EventSource(`/api/conversation/sessions/${key}/stream?${q}`)
     streamRef.current = es
     let accumulated = ''
     const finish = () => {
@@ -175,6 +263,8 @@ export default function BuddyPage() {
       setTurns((prev) =>
         prev.map((t) => (t.id === assistantId ? { ...t, streaming: false } : t)),
       )
+      setWorkflowRefreshToken((n) => n + 1)
+      void refreshSessions()
     }
     es.onmessage = (ev) => {
       accumulated = ev.data
@@ -192,6 +282,16 @@ export default function BuddyPage() {
 
   return (
     <div className="buddy-workspace">
+      <BuddySessionList
+        sessions={sessions}
+        activeKey={sessionKey}
+        onSelect={(key) => {
+          if (key !== sessionKey) void openSession(key)
+        }}
+        onNew={() => {
+          void startNewSession()
+        }}
+      />
       <div className="buddy-main">
         <div className="buddy-hero">
           <Typography.Title level={3} className="buddy-hero-title">
@@ -246,9 +346,7 @@ export default function BuddyPage() {
 
       <BuddyContextPanel
         context={{ ...ctx, sessionKey }}
-        onNewSession={() => {
-          bootstrapSession()
-        }}
+        workflowRefreshToken={workflowRefreshToken}
       />
     </div>
   )

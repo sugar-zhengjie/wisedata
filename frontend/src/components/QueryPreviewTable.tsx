@@ -10,8 +10,10 @@ interface Props {
 export default function QueryPreviewTable({ data, loading, maxRows = 100 }: Props) {
   const columns = (data?.columns || []).map((col: ColumnSchema | string) => {
     const name = typeof col === 'string' ? col : col.name
+    const title =
+      typeof col === 'string' ? col : (col.comment?.trim() ? col.comment.trim() : name)
     return {
-      title: name,
+      title,
       dataIndex: name,
       key: name,
       ellipsis: true,

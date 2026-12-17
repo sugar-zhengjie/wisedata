@@ -24,7 +24,15 @@ export default function CatalogVolumesPage() {
 
   return (
     <>
-      <Button type="primary" onClick={() => setOpen(true)} style={{ marginBottom: 16 }}>
+      <Button
+        type="primary"
+        onClick={() => {
+          form.resetFields()
+          form.setFieldsValue({ volumeType: 'FILE_SET' })
+          setOpen(true)
+        }}
+        style={{ marginBottom: 16 }}
+      >
         新建 Volume
       </Button>
       <Table

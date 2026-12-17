@@ -29,6 +29,7 @@ export default function ModelsPage() {
   }, [])
 
   const openEdit = (record?: AiModelConfig) => {
+    form.resetFields()
     if (record) {
       form.setFieldsValue({
         id: record.id,

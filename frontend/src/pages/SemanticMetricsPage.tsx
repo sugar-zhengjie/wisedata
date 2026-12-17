@@ -18,7 +18,10 @@ export default function SemanticMetricsPage() {
 
   const openEdit = (row?: SemMetric) => {
     setEditing(row ?? null)
-    form.setFieldsValue(row ?? {})
+    form.resetFields()
+    if (row) {
+      form.setFieldsValue(row)
+    }
     setOpen(true)
   }
 

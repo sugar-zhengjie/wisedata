@@ -40,7 +40,7 @@ export default function PlatformCapabilitiesPage() {
     <div>
       <Typography.Title level={2}>从人工治理到 AI 智能守护</Typography.Title>
       <Typography.Paragraph type="secondary" style={{ maxWidth: 720 }}>
-        {BRAND.nameCn} {BRAND.nameEn} 四大核心能力：统一语义、数据质量、多模态目录与 Agent 安全，贯穿对话编排与平台菜单。
+        {BRAND.nameCn} {BRAND.nameEn} 四大核心能力：统一语义、数据质量、多模态目录与 Agent 安全，贯穿对话编排与数据治理全流程。
       </Typography.Paragraph>
       <Row gutter={[16, 16]}>
         {pillars.map((p) => (

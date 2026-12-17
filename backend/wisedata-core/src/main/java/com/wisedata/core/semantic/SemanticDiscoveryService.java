@@ -36,6 +36,7 @@ public class SemanticDiscoveryService {
 
     @Transactional
     public SemDiscoverRun discoverFromDataset(Long datasetId, String triggeredBy) {
+        datasetService.assertWarehouseSemanticDataset(datasetId);
         DsDataset dataset = datasetService.getById(datasetId);
         if (dataset == null) {
             throw new BizException("dataset not found");

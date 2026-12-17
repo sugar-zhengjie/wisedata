@@ -12,7 +12,7 @@ export default function SemanticDiscoverPage() {
   const refresh = () => semanticApi.listDiscoverRuns().then(setRuns)
 
   useEffect(() => {
-    datasetApi.list().then(setDatasets)
+    datasetApi.listWarehouse().then(setDatasets)
     refresh()
   }, [])
 

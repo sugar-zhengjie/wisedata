@@ -53,3 +53,6 @@ SOURCE schema-platform-model-project.sql;
 SOURCE schema-migration-column-alias.sql;
 SOURCE schema-migration-etl-flow-session.sql;
 SOURCE schema-migration-etl-flow-chat.sql;
+SOURCE schema-migration-etl-preview-cache.sql;
+SOURCE schema-migration-etl-node-run-log.sql;
+SOURCE schema-migration-etl-node-config-json.sql;

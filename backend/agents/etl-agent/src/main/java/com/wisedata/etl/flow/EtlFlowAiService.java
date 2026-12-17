@@ -186,6 +186,7 @@ public class EtlFlowAiService {
         r.setPositionY(n.getPositionY());
         r.setInputDatasetRefs(n.getInputDatasetRefs());
         r.setPrompt(n.getPrompt());
+        r.setNodeConfigJson(n.getNodeConfigJson());
         r.setTemplateId(n.getTemplateId());
         r.setTargetLayer(n.getTargetLayer());
         r.setOutputDatasetCode(n.getOutputDatasetCode());

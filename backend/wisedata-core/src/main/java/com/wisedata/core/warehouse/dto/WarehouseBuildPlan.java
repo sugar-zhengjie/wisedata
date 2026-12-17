@@ -24,4 +24,9 @@ public class WarehouseBuildPlan {
     private boolean needClarify;
     private String clarifyHint;
     private List<String> evidence;
+    /** 用户指定的报表图形：bar / line / pie；空表示按结果自动匹配 */
+    private String biChartType;
+    private String biChartDimension;
+    private String biChartMeasure;
+    private boolean biChartSpecified;
 }

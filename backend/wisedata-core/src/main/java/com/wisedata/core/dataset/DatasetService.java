@@ -162,6 +162,30 @@ public class DatasetService {
 
     }
 
+    /**
+     * 数仓业务分层（ODS/DWD/DWS/DIM/ADS），不含 ETL 流程节点中间表。
+     */
+    public List<DsDataset> listWarehouseSemantic() {
+        return list().stream()
+                .filter(d -> DatasetLayer.isWarehouseSemanticLayer(d.getLayer()))
+                .toList();
+    }
+
+    /**
+     * 校验数据集可用于业务术语、语义绑定、问数等（禁止 layer=etl 的流程中间表）。
+     */
+    public void assertWarehouseSemanticDataset(Long datasetId) {
+        if (datasetId == null) {
+            return;
+        }
+        DsDataset ds = getById(datasetId);
+        if (!DatasetLayer.isWarehouseSemanticLayer(ds.getLayer())) {
+            throw new BizException(
+                    "数据集「" + ds.getName() + "」为 ETL 流程中间结果，不可用于业务术语、语义模型或问数；"
+                            + "请使用输出节点入仓的 ODS/DWD/DWS/DIM/ADS 数据集");
+        }
+    }
+
 
 
     /**
@@ -201,6 +225,65 @@ public class DatasetService {
 
                 .orderByAsc(DsDatasetColumn::getOrdinalPos));
 
+    }
+
+    /**
+     * 在当前项目内按数据集编码查找。
+     */
+    public DsDataset findByCode(String code) {
+        if (!StringUtils.hasText(code)) {
+            return null;
+        }
+        return list().stream()
+                .filter(d -> code.equals(d.getCode()))
+                .findFirst()
+                .orElse(null);
+    }
+
+    /**
+     * 为数仓查询结果的列附加展示名（写入 {@link ColumnSchema#getComment()}，物理名仍在 {@link ColumnSchema#getName()}）。
+     */
+    public QueryResult applyColumnLabels(Long datasetId, QueryResult qr) {
+        if (qr == null) {
+            return null;
+        }
+        List<DsDatasetColumn> defs = listColumns(datasetId);
+        if (defs.isEmpty()) {
+            return qr;
+        }
+        Map<String, DsDatasetColumn> byPhysical = new LinkedHashMap<>();
+        for (DsDatasetColumn c : defs) {
+            if (StringUtils.hasText(c.getColumnName())) {
+                byPhysical.put(c.getColumnName().toLowerCase(Locale.ROOT), c);
+            }
+        }
+        List<ColumnSchema> labeled = new ArrayList<>();
+        if (qr.getColumns() != null) {
+            for (ColumnSchema col : qr.getColumns()) {
+                DsDatasetColumn def = byPhysical.get(col.getName().toLowerCase(Locale.ROOT));
+                labeled.add(columnWithDisplayLabel(col, def));
+            }
+        }
+        return QueryResult.builder()
+                .columns(labeled)
+                .rows(qr.getRows())
+                .totalRows(qr.getTotalRows())
+                .build();
+    }
+
+    private static ColumnSchema columnWithDisplayLabel(ColumnSchema col, DsDatasetColumn def) {
+        String display = col.getName();
+        if (def != null && StringUtils.hasText(def.getColumnAlias())) {
+            display = def.getColumnAlias().trim();
+        } else if (def != null && StringUtils.hasText(def.getColumnComment())) {
+            display = def.getColumnComment().trim();
+        }
+        return ColumnSchema.builder()
+                .name(col.getName())
+                .type(col.getType())
+                .nullable(col.isNullable())
+                .comment(display)
+                .build();
     }
 
 
@@ -443,6 +526,10 @@ public class DatasetService {
 
             DsDataset dataset = getById(syncLog.getDatasetId());
 
+            com.wisedata.core.knowledge.SchemaVectorService vectorSvc = schemaVectorService.getIfAvailable();
+            com.wisedata.core.knowledge.SchemaVectorService.DatasetSchemaSnapshot schemaBefore =
+                    vectorSvc != null ? vectorSvc.captureDatasetSchemaSnapshot(dataset.getId()) : null;
+
             SqlIdentifierValidator.validateTableName(dataset.getSourceRef());
 
             DataSourceConnector sourceConnector = connectorFactory.create(dataset.getDatasourceId());
@@ -467,7 +554,8 @@ public class DatasetService {
 
             syncLog.setStatus("SUCCESS");
 
-            schemaVectorService.ifAvailable(s -> s.reindexDataset(dataset.getId()));
+            final com.wisedata.core.knowledge.SchemaVectorService.DatasetSchemaSnapshot before = schemaBefore;
+            schemaVectorService.ifAvailable(s -> s.reindexDatasetIfSchemaChanged(dataset.getId(), before));
 
         } catch (Exception e) {
 
@@ -760,7 +848,9 @@ public class DatasetService {
 
         DsDataset dataset = getById(datasetId);
 
-        return warehouseDatasetService.preview(resolveWarehouseTable(dataset), limit);
+        QueryResult qr = warehouseDatasetService.preview(resolveWarehouseTable(dataset), limit);
+
+        return applyColumnLabels(datasetId, qr);
 
     }
 
@@ -1014,6 +1104,10 @@ public class DatasetService {
 
             DsDataset dataset = getById(datasetId);
 
+            com.wisedata.core.knowledge.SchemaVectorService vectorSvc = schemaVectorService.getIfAvailable();
+            com.wisedata.core.knowledge.SchemaVectorService.DatasetSchemaSnapshot schemaBefore =
+                    vectorSvc != null ? vectorSvc.captureDatasetSchemaSnapshot(datasetId) : null;
+
             long rowCount = warehouseDatasetService.replaceTable(tableName, columnSchemas, rows);
 
             dataset.setRowCount(rowCount);
@@ -1028,7 +1122,8 @@ public class DatasetService {
 
             syncLog.setStatus("SUCCESS");
 
-            schemaVectorService.ifAvailable(s -> s.reindexDataset(datasetId));
+            final com.wisedata.core.knowledge.SchemaVectorService.DatasetSchemaSnapshot before = schemaBefore;
+            schemaVectorService.ifAvailable(s -> s.reindexDatasetIfSchemaChanged(datasetId, before));
 
         } catch (Exception e) {
 
@@ -1544,6 +1639,9 @@ public class DatasetService {
             throw new BizException("ODS column schema is read-only");
         }
         List<DsDatasetColumn> before = listColumns(datasetId);
+        com.wisedata.core.knowledge.SchemaVectorService vectorSvc = schemaVectorService.getIfAvailable();
+        com.wisedata.core.knowledge.SchemaVectorService.DatasetSchemaSnapshot schemaBefore =
+                vectorSvc != null ? vectorSvc.buildSnapshot(ds, before) : null;
         var beforeNames = before.stream().map(DsDatasetColumn::getColumnName).collect(java.util.stream.Collectors.toSet());
         columnMapper.delete(new LambdaQueryWrapper<DsDatasetColumn>().eq(DsDatasetColumn::getDatasetId, datasetId));
         saveColumns(datasetId, columns);
@@ -1553,7 +1651,8 @@ public class DatasetService {
                 warehouseSchemaAlterService.ensureColumn(table, col.getColumnName(), col.getColumnType());
             }
         }
-        schemaVectorService.ifAvailable(s -> s.reindexDataset(datasetId));
+        final com.wisedata.core.knowledge.SchemaVectorService.DatasetSchemaSnapshot beforeSnap = schemaBefore;
+        schemaVectorService.ifAvailable(s -> s.reindexDatasetIfSchemaChanged(datasetId, beforeSnap));
         return listColumns(datasetId);
     }
 

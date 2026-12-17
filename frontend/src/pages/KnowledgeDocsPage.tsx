@@ -19,7 +19,7 @@ export default function KnowledgeDocsPage() {
   const load = async () => {
     setLoading(true)
     try {
-      const [docs, ds] = await Promise.all([knowledgeApi.listDocs(), datasetApi.list()])
+      const [docs, ds] = await Promise.all([knowledgeApi.listDocs(), datasetApi.listWarehouse()])
       setList(docs)
       setDatasets(ds)
     } finally {
@@ -76,8 +76,8 @@ export default function KnowledgeDocsPage() {
       return
     }
     withLoading('reindex', async () => {
-      await knowledgeApi.reindexSchema(reindexId)
-    }, { successMessage: 'Schema 向量重建成功' })
+      await knowledgeApi.rebuildSchemaVectorIndex(reindexId)
+    }, { successMessage: '表结构向量索引重建成功' })
   }
 
   return (
@@ -126,7 +126,7 @@ export default function KnowledgeDocsPage() {
           description={
             <>
               <strong>重建索引</strong>：把所选数据集的表名、字段名与注释写入 PostgreSQL 向量库（需已配置 EMBEDDING 与 pgvector）。
-              保存数据集、CSV 导入或「数据集」页的 Reindex 也会触发重建。
+              保存数据集、CSV 导入时也会自动重建表结构向量索引。
               <br />
               <strong>搜索</strong>：在已向量化入库的 Schema 中做语义检索（调用 GET /api/knowledge/schema/search）。
             </>
@@ -144,7 +144,7 @@ export default function KnowledgeDocsPage() {
           />
           <Select
             allowClear
-            placeholder="选择数据集重建索引"
+            placeholder="选择数据集后重建表结构向量"
             style={{ width: 280 }}
             value={reindexId}
             options={datasets.filter((d) => d.id != null).map((d) => ({
@@ -154,7 +154,7 @@ export default function KnowledgeDocsPage() {
             onChange={(v) => setReindexId(v)}
           />
           <Button type="primary" loading={isLoading('reindex')} onClick={reindex}>
-            重建索引
+            重建表结构向量
           </Button>
         </Space>
         {schemaResult.length > 0 && (

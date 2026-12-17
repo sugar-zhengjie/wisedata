@@ -13,9 +13,17 @@ public class EtlFlowRunCompletedEvent extends ApplicationEvent {
     private final RunMode runMode;
     private final boolean success;
     private final String errorMsg;
+    /** 失败时的节点 key，便于 Workflow 定位 */
+    private final String failedNodeKey;
 
     public EtlFlowRunCompletedEvent(Object source, Long etlJobRunId, Long flowId, String sessionKey,
                                     Long outputDatasetId, RunMode runMode, boolean success, String errorMsg) {
+        this(source, etlJobRunId, flowId, sessionKey, outputDatasetId, runMode, success, errorMsg, null);
+    }
+
+    public EtlFlowRunCompletedEvent(Object source, Long etlJobRunId, Long flowId, String sessionKey,
+                                    Long outputDatasetId, RunMode runMode, boolean success, String errorMsg,
+                                    String failedNodeKey) {
         super(source);
         this.etlJobRunId = etlJobRunId;
         this.flowId = flowId;
@@ -24,5 +32,6 @@ public class EtlFlowRunCompletedEvent extends ApplicationEvent {
         this.runMode = runMode;
         this.success = success;
         this.errorMsg = errorMsg;
+        this.failedNodeKey = failedNodeKey;
     }
 }

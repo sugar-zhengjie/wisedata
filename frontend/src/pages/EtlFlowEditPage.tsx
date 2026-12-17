@@ -26,7 +26,7 @@ export default function EtlFlowEditPage() {
   const { withLoading, isLoading } = useAsyncAction()
 
   useEffect(() => {
-    Promise.all([etlApi.listTemplates(), datasetApi.list()]).then(([t, d]) => {
+    Promise.all([etlApi.listTemplates(), datasetApi.listWarehouse()]).then(([t, d]) => {
       setTemplates(t)
       setDatasets(d)
     })

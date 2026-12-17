@@ -48,8 +48,12 @@ public class EtlFlowNode {
     private String inputDatasetRefs;
 
     @TableField("prompt")
-    @ApiModelProperty(value = "清洗提示词")
+    @ApiModelProperty(value = "补充说明", notes = "可选自然语言，与 node_config_json 一并交给 Agent")
     private String prompt;
+
+    @TableField("node_config_json")
+    @ApiModelProperty(value = "结构化节点规则 JSON", notes = "筛选条件、关联键等可编辑配置")
+    private String nodeConfigJson;
 
     @TableField("template_id")
     @ApiModelProperty(value = "节点模板ID")

@@ -1,5 +1,6 @@
 package com.wisedata.core.knowledge;
 
+import com.wisedata.common.enums.DatasetLayer;
 import com.wisedata.common.enums.VectorType;
 import com.wisedata.core.dataset.DatasetService;
 import com.wisedata.core.datasource.DataSourceConnector;
@@ -20,8 +21,10 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * 表结构 Schema 向量索引与检索服务。
@@ -45,6 +48,9 @@ public class SchemaVectorService {
      */
     public void reindexDataset(Long datasetId) {
         DsDataset dataset = datasetService.getById(datasetId);
+        if (!shouldIndexDatasetSchema(dataset)) {
+            return;
+        }
         List<DsDatasetColumn> columns = datasetService.listColumns(datasetId);
         deleteDatasetVectors(datasetId, columns.stream().map(DsDatasetColumn::getColumnName).toList());
 
@@ -101,35 +107,96 @@ public class SchemaVectorService {
     }
 
     /**
-     * 为 ETL 节点输出表建立向量索引。
-     *
-     * @param flowId         流程 ID
-     * @param jobRunId       作业运行 ID
-     * @param nodeId         节点 ID
-     * @param nodeKey        节点标识
-     * @param warehouseTable 数仓物理表名
-     * @param columns        列定义列表
+     * @deprecated ETL 运行过程表不写 Schema 向量，仅数仓分层（ODS/DWD/…）数据集需要索引。
      */
+    @Deprecated
     public void reindexEtlNode(long flowId, long jobRunId, long nodeId, String nodeKey,
                                String warehouseTable, List<ColumnSchema> columns) {
-        List<String> columnNames = columns.stream().map(ColumnSchema::getName).toList();
-        deleteEtlNodeVectors(flowId, jobRunId, nodeId, columnNames);
+        // no-op
+    }
 
-        Map<String, Object> tableMeta = etlNodeTableMeta(flowId, jobRunId, nodeId, nodeKey, warehouseTable);
-        String tableContent = "ETL节点:" + nodeKey
-                + " 物理表:" + warehouseTable
-                + "\n字段:" + String.join(",", columnNames);
-        vectorStoreService.upsert(new Document(tableContent, tableMeta));
+    /**
+     * 可建 Schema 向量的数仓分层快照（用于判断是否需要重新 embedding）。
+     */
+    public record DatasetSchemaSnapshot(
+            String code,
+            String name,
+            String layer,
+            String storageRef,
+            String columnsFingerprint) {
+    }
 
-        for (ColumnSchema col : columns) {
-            Map<String, Object> colMeta = etlNodeColumnMeta(flowId, jobRunId, nodeId, nodeKey, warehouseTable, col.getName());
-            String colContent = "ETL节点:" + nodeKey
-                    + " 物理表:" + warehouseTable
-                    + " 字段:" + col.getName()
-                    + " 类型:" + col.getType()
-                    + (StringUtils.hasText(col.getComment()) ? " 注释:" + col.getComment() : "");
-            vectorStoreService.upsert(new Document(colContent, colMeta));
+    /**
+     * 读取当前数据集列与表元数据指纹。
+     */
+    public DatasetSchemaSnapshot captureDatasetSchemaSnapshot(Long datasetId) {
+        if (datasetId == null) {
+            return null;
         }
+        DsDataset dataset = datasetService.getById(datasetId);
+        if (dataset == null) {
+            return null;
+        }
+        return buildSnapshot(dataset, datasetService.listColumns(datasetId));
+    }
+
+    public DatasetSchemaSnapshot buildSnapshot(DsDataset dataset, List<DsDatasetColumn> columns) {
+        if (dataset == null) {
+            return null;
+        }
+        return new DatasetSchemaSnapshot(
+                dataset.getCode(),
+                dataset.getName(),
+                dataset.getLayer(),
+                dataset.getStorageRef(),
+                fingerprintColumns(columns));
+    }
+
+    /**
+     * 仅当表元数据或字段设计相对变更前发生变化时重建向量（不含仅数据行刷新）。
+     */
+    public void reindexDatasetIfSchemaChanged(Long datasetId, DatasetSchemaSnapshot before) {
+        if (datasetId == null) {
+            return;
+        }
+        DsDataset dataset = datasetService.getById(datasetId);
+        if (!shouldIndexDatasetSchema(dataset)) {
+            return;
+        }
+        DatasetSchemaSnapshot after = captureDatasetSchemaSnapshot(datasetId);
+        if (after == null) {
+            return;
+        }
+        if (before != null && before.equals(after)) {
+            return;
+        }
+        reindexDataset(datasetId);
+    }
+
+    private static String fingerprintColumns(List<DsDatasetColumn> columns) {
+        if (columns == null || columns.isEmpty()) {
+            return "";
+        }
+        return columns.stream()
+                .map(c -> String.join("\u0001",
+                        nullToEmpty(c.getColumnName()),
+                        nullToEmpty(c.getColumnType()),
+                        nullToEmpty(c.getColumnAlias()),
+                        nullToEmpty(c.getColumnComment()),
+                        c.getOrdinalPos() != null ? c.getOrdinalPos().toString() : ""))
+                .collect(Collectors.joining("\u0002"));
+    }
+
+    private static String nullToEmpty(String value) {
+        return value != null ? value.trim() : "";
+    }
+
+    private static boolean shouldIndexDatasetSchema(DsDataset dataset) {
+        if (dataset == null || !StringUtils.hasText(dataset.getLayer())) {
+            return false;
+        }
+        String layer = dataset.getLayer().trim().toUpperCase(Locale.ROOT);
+        return DatasetLayer.isWarehouseSemanticLayer(layer);
     }
 
     /**
@@ -162,6 +229,7 @@ public class SchemaVectorService {
         List<Document> merged = new ArrayList<>();
         appendUnique(merged, seen, tableResults);
         appendUnique(merged, seen, columnResults);
+        merged.removeIf(SchemaVectorService::isEtlProcessSchemaDoc);
 
         if (datasetId != null) {
             merged.sort((a, b) -> Integer.compare(scoreDatasetMatch(b, datasetId), scoreDatasetMatch(a, datasetId)));
@@ -176,6 +244,13 @@ public class SchemaVectorService {
      * @param seen   已见文档键集合
      * @param docs   待追加文档
      */
+    private static boolean isEtlProcessSchemaDoc(Document doc) {
+        if (doc == null || doc.getMetadata() == null) {
+            return false;
+        }
+        return SOURCE_ETL_NODE.equals(doc.getMetadata().get("sourceType"));
+    }
+
     private void appendUnique(List<Document> target, Set<String> seen, List<Document> docs) {
         for (Document doc : docs) {
             String key = doc.getText() + "|" + doc.getMetadata();

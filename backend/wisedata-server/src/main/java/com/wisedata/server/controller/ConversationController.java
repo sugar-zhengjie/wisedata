@@ -6,7 +6,12 @@ import com.wisedata.core.entity.ConversationSession;
 import com.wisedata.harness.facade.AgentRequest;
 import com.wisedata.harness.facade.AgentResponse;
 import com.wisedata.harness.orchestration.OrchestratorService;
+import com.wisedata.harness.session.ConversationSessionItem;
 import com.wisedata.harness.session.HarnessSessionService;
+import com.wisedata.harness.workflow.WorkflowTimelineService;
+import com.wisedata.harness.workflow.WorkflowTraceService;
+import com.wisedata.server.warehouse.WorkflowPlanRegenerateService;
+import com.wisedata.server.warehouse.WorkflowStepSyncService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.MediaType;
@@ -28,15 +33,44 @@ public class ConversationController {
     private final OrchestratorService orchestratorService;
     private final ObjectMapper objectMapper;
     private final ExecutorService sseExecutor = Executors.newCachedThreadPool();
+    private final WorkflowTimelineService workflowTimelineService;
+    private final WorkflowPlanRegenerateService workflowPlanRegenerateService;
+    private final WorkflowTraceService workflowTraceService;
+    private final WorkflowStepSyncService workflowStepSyncService;
 
     @PostMapping("/sessions")
     public R<ConversationSession> createSession(@RequestParam(defaultValue = "ui") String triggerBy) {
         return R.ok(sessionService.createSession(triggerBy));
     }
 
+    @GetMapping("/sessions")
+    public R<List<ConversationSessionItem>> listSessions(@RequestParam(defaultValue = "40") int limit) {
+        return R.ok(sessionService.listRecentUiSessions(limit));
+    }
+
     @GetMapping("/sessions/{sessionKey}/messages")
     public R<List<ConversationMessage>> messages(@PathVariable String sessionKey) {
         return R.ok(sessionService.listMessages(sessionKey));
+    }
+
+    @GetMapping("/sessions/{sessionKey}/workflow-steps")
+    public R<Map<String, Object>> workflowSteps(@PathVariable String sessionKey) {
+        workflowStepSyncService.syncFromFlow(sessionKey);
+        return R.ok(Map.of(
+                "steps", workflowTimelineService.timeline(sessionKey),
+                "planDraft", workflowTimelineService.getPlanDraft(sessionKey),
+                "trace", workflowTraceService.trace(sessionKey)));
+    }
+
+    @PatchMapping("/sessions/{sessionKey}/workflow-plan")
+    public R<Map<String, Object>> patchWorkflowPlan(@PathVariable String sessionKey,
+                                                    @RequestBody Map<String, Object> patch) {
+        return R.ok(workflowPlanRegenerateService.patchPlan(sessionKey, patch));
+    }
+
+    @PostMapping("/sessions/{sessionKey}/workflow-plan/regenerate-flow")
+    public R<Map<String, Object>> regenerateWorkflowFlow(@PathVariable String sessionKey) {
+        return R.ok(workflowPlanRegenerateService.regenerateFlow(sessionKey));
     }
 
     @PostMapping("/sessions/{sessionKey}/messages")
