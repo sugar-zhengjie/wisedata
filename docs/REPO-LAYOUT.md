@@ -20,7 +20,7 @@ data-agent/
 | `wisedata-core` | 域服务、Mapper、RAG |
 | `wisedata-harness` | 会话、编排、护栏、评测 |
 | `agents/*` | 各 Specialist Facade |
-| `wisedata-server` | REST/SSE、配置、`src/main/resources/db` 迁移 SQL |
+| `wisedata-server` | REST/SSE、配置、`src/main/resources/db`（见 [DATABASE.md](DATABASE.md)） |
 
 构建与运行（在仓库根目录）：
 
@@ -41,7 +41,7 @@ cd frontend && npm install && npm run dev
 
 ## deploy/
 
-本地/容器化占位与 SQL 清单索引；生产环境请替换连接串与密钥。
+运行说明与演示 fixture；数据库见 [DATABASE.md](DATABASE.md)。生产环境请替换连接串与密钥。
 
 ## docs/
 

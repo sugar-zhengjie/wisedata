@@ -52,7 +52,7 @@ public class LayerDatasetRegistrar {
                 ? warehouseTable
                 : WarehouseTableNaming.tableName(projectCode, layer, code);
 
-        DsDataset existing = findByProjectAndCode(code);
+        DsDataset existing = datasetService.findByProjectAndCode(code);
         SchemaVectorService.DatasetSchemaSnapshot schemaBefore = existing != null
                 ? schemaVectorService.captureDatasetSchemaSnapshot(existing.getId())
                 : null;
@@ -73,22 +73,15 @@ public class LayerDatasetRegistrar {
 
         lineageRecorder.linkManyToOne(upstreamDatasetIds, saved.getId());
         lineageRecorder.producedByFlowNode(flowId, nodeKey, saved.getId());
-        schemaVectorService.reindexDataset(saved.getId());
-        if (DatasetLayer.ODS.name().equalsIgnoreCase(layer)) {
+        schemaVectorService.scheduleReindexAfterCommit(saved.getId(), schemaBefore);
+        if (DatasetLayer.isWarehouseSemanticLayer(layer)) {
             try {
                 semanticDiscoveryService.discoverFromDataset(saved.getId(), "etl-node");
             } catch (Exception e) {
-                log.warn("semantic discover after ODS register skipped: {}", e.getMessage());
+                log.warn("semantic discover after {} register skipped: {}", layer, e.getMessage());
             }
         }
         return saved;
-    }
-
-    private DsDataset findByProjectAndCode(String code) {
-        return datasetService.list().stream()
-                .filter(d -> code.equals(d.getCode()))
-                .findFirst()
-                .orElse(null);
     }
 
     private List<DatasetColumnRequest> toColumnRequests(List<ColumnSchema> columns) {

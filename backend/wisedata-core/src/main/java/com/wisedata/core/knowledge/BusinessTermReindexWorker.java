@@ -86,7 +86,7 @@ public class BusinessTermReindexWorker {
                 businessKnowledgeService.reindexOne(term);
                 return true;
             } catch (Exception e) {
-                if (isRateLimited(e) && attempts < max) {
+                if (EmbeddingApiThrottle.isRateLimited(e) && attempts < max) {
                     log.warn("术语 id={} 嵌入限流，{}ms 后重试 ({}/{})",
                             term.getId(), properties.getRateLimitBackoffMs(), attempts, max);
                     sleepQuiet(properties.getRateLimitBackoffMs());

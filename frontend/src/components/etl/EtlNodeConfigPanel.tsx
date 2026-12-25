@@ -1,6 +1,6 @@
 import { MinusCircleOutlined, PlusOutlined } from '@ant-design/icons'
 import type { ReactNode } from 'react'
-import { Alert, Button, Card, Input, Radio, Select, Space, Typography } from 'antd'
+import { Alert, Button, Card, Input, Radio, Select, Space, Tooltip, Typography } from 'antd'
 import {
   AGG_FUNCTIONS,
   EXECUTION_MODE_OPTIONS,
@@ -26,36 +26,82 @@ export default function EtlNodeConfigPanel({ nodeType, value, onChange, upstream
 
   const patch = (partial: Record<string, unknown>) => onChange({ ...value, ...partial })
 
-  const mode = (value.executionMode as NodeExecutionMode) || 'MERGED'
+  const mode = (value.executionMode as NodeExecutionMode) || 'STRUCTURED'
   const modeMeta = EXECUTION_MODE_OPTIONS.find((o) => o.value === mode) ?? EXECUTION_MODE_OPTIONS[0]
 
   const t = (nodeType ?? '').toUpperCase()
 
   const modeSelector = (
-    <Card size="small" title="执行依据" style={{ marginBottom: 12 }}>
+    <Card
+      size="small"
+      title={
+        <Tooltip title={modeMeta.hint}>
+          <span>执行依据</span>
+        </Tooltip>
+      }
+      style={{ marginBottom: 12 }}
+    >
       <Select
         style={{ width: '100%' }}
         value={mode}
-        options={EXECUTION_MODE_OPTIONS.map((o) => ({ value: o.value, label: o.label }))}
+        options={EXECUTION_MODE_OPTIONS.map((o) => ({
+          value: o.value,
+          label: o.label,
+          title: o.hint,
+        }))}
         onChange={(v) => patch({ executionMode: v })}
       />
-      <Typography.Paragraph type="secondary" style={{ marginBottom: 0, marginTop: 8, fontSize: 12 }}>
-        {modeMeta.hint}
-      </Typography.Paragraph>
     </Card>
   )
+
+  if (t === 'UNION_ROWS') {
+    if (upstreamNodes.length < 2) {
+      return (
+        <>
+          {modeSelector}
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            需至少两条上游连线后再配置纵向合并。
+          </Typography.Text>
+        </>
+      )
+    }
+    const defaultKeys = upstreamNodes.map((u) => u.key)
+    const inputKeys =
+      Array.isArray(value.inputKeys) && (value.inputKeys as string[]).filter(Boolean).length >= 2
+        ? (value.inputKeys as string[])
+        : defaultKeys
+    return (
+      <>
+        {modeSelector}
+        <Card size="small" title="纵向合并 (UNION)" style={{ marginBottom: 12, opacity: mode === 'PROMPT' ? 0.5 : 1 }}>
+          <Alert
+            type="info"
+            showIcon
+            style={{ marginBottom: 10 }}
+            message="按第一路上游的列结构对齐；其余路上游缺列补空。"
+          />
+          <MotionRow label="参与合并的上游（顺序即第一路优先）">
+            <Select
+              mode="multiple"
+              style={{ width: '100%' }}
+              value={inputKeys}
+              onChange={(keys) => patch({ inputKeys: keys })}
+              options={upstreamNodes.map((u) => ({ value: u.key, label: u.label }))}
+            />
+          </MotionRow>
+        </Card>
+      </>
+    )
+  }
 
   if (t === 'JOIN') {
     if (upstreamNodes.length < 2) {
       return (
         <>
           {modeSelector}
-          <Alert
-            type="info"
-            showIcon
-            message="关联节点需要两条上游连线"
-            description="请从两个上游节点的输出圆点连到本节点，再在下方选择左右表与关联字段。"
-          />
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            需两条上游连线后再配置左右表与关联键。
+          </Typography.Text>
         </>
       )
     }
@@ -82,36 +128,36 @@ export default function EtlNodeConfigPanel({ nodeType, value, onChange, upstream
               ]}
             />
           </div>
-          <motionRow label="左表（上游）">
+          <MotionRow label="左表（上游）">
             <Select
               style={{ width: '100%' }}
               value={leftKey}
               onChange={(v) => patch({ leftInputKey: v })}
               options={upstreamNodes.map((u) => ({ value: u.key, label: u.label }))}
             />
-          </motionRow>
-          <motionRow label="左表关联字段">
+          </MotionRow>
+          <MotionRow label="左表关联字段">
             <Input
               placeholder="如 order_id"
               value={(value.leftKeyColumn as string) ?? ''}
               onChange={(e) => patch({ leftKeyColumn: e.target.value })}
             />
-          </motionRow>
-          <motionRow label="右表（上游）">
+          </MotionRow>
+          <MotionRow label="右表（上游）">
             <Select
               style={{ width: '100%' }}
               value={rightKey}
               onChange={(v) => patch({ rightInputKey: v })}
               options={upstreamNodes.map((u) => ({ value: u.key, label: u.label }))}
             />
-          </motionRow>
-          <motionRow label="右表关联字段">
+          </MotionRow>
+          <MotionRow label="右表关联字段">
             <Input
               placeholder="如 customer_id"
               value={(value.rightKeyColumn as string) ?? ''}
               onChange={(e) => patch({ rightKeyColumn: e.target.value })}
             />
-          </motionRow>
+          </MotionRow>
         </Space>
       </Card>
       </>
@@ -238,7 +284,7 @@ export default function EtlNodeConfigPanel({ nodeType, value, onChange, upstream
       <>
         {modeSelector}
         <Card size="small" title="去重" style={{ marginBottom: 12, opacity: mode === 'PROMPT' ? 0.5 : 1 }}>
-        <motionRow label="保留策略">
+        <MotionRow label="保留策略">
           <Select
             style={{ width: '100%' }}
             value={(value.keep as string) || 'FIRST'}
@@ -248,7 +294,7 @@ export default function EtlNodeConfigPanel({ nodeType, value, onChange, upstream
               { value: 'LAST', label: '保留最后一条' },
             ]}
           />
-        </motionRow>
+        </MotionRow>
         <Typography.Text type="secondary" style={{ fontSize: 12 }}>
           去重键字段
         </Typography.Text>
@@ -422,28 +468,28 @@ export default function EtlNodeConfigPanel({ nodeType, value, onChange, upstream
         >
           添加行键
         </Button>
-        <motionRow label="透视列（取值变新列名）">
+        <MotionRow label="透视列（取值变新列名）">
           <Input
             value={(value.pivotColumn as string) ?? ''}
             onChange={(e) => patch({ pivotColumn: e.target.value })}
             placeholder="如 month"
           />
-        </motionRow>
-        <motionRow label="值列">
+        </MotionRow>
+        <MotionRow label="值列">
           <Input
             value={(value.valueColumn as string) ?? ''}
             onChange={(e) => patch({ valueColumn: e.target.value })}
             placeholder="如 amount"
           />
-        </motionRow>
-        <motionRow label="聚合函数">
+        </MotionRow>
+        <MotionRow label="聚合函数">
           <Select
             style={{ width: '100%' }}
             value={(value.aggFunc as string) || 'SUM'}
             onChange={(v) => patch({ aggFunc: v })}
             options={['SUM', 'COUNT', 'AVG', 'MAX', 'MIN', 'FIRST'].map((f) => ({ value: f, label: f }))}
           />
-        </motionRow>
+        </MotionRow>
       </Card>
     </>
   )
@@ -522,18 +568,18 @@ export default function EtlNodeConfigPanel({ nodeType, value, onChange, upstream
           >
             添加熔化列
           </Button>
-          <motionRow label="属性名列名">
+          <MotionRow label="属性名列名">
             <Input
               value={(value.attributeColumn as string) ?? 'attribute'}
               onChange={(e) => patch({ attributeColumn: e.target.value })}
             />
-          </motionRow>
-          <motionRow label="值列列名">
+          </MotionRow>
+          <MotionRow label="值列列名">
             <Input
               value={(value.valueColumn as string) ?? 'value'}
               onChange={(e) => patch({ valueColumn: e.target.value })}
             />
-          </motionRow>
+          </MotionRow>
         </Card>
       </>
     )
@@ -605,13 +651,13 @@ export default function EtlNodeConfigPanel({ nodeType, value, onChange, upstream
             style={{ marginBottom: 12 }}
             message="原表每个字段变为一行，原每行数据变为一列。"
           />
-          <motionRow label="动态列标题字段（可选）">
+          <MotionRow label="动态列标题字段（可选）">
             <Input
               placeholder="留空则用 row_1、row_2…"
               value={(value.headerColumn as string) ?? ''}
               onChange={(e) => patch({ headerColumn: e.target.value })}
             />
-          </motionRow>
+          </MotionRow>
         </Card>
       </>
     )
@@ -711,7 +757,7 @@ export default function EtlNodeConfigPanel({ nodeType, value, onChange, upstream
   return modeSelector
 }
 
-function motionRow({ label, children }: { label: string; children: ReactNode }) {
+function MotionRow({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div>
       <Typography.Text type="secondary" style={{ fontSize: 12 }}>

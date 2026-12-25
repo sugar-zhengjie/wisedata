@@ -1,5 +1,6 @@
 package com.wisedata.core.analytics.dto;
 
+import com.wisedata.common.enums.AnalyticsDegradeCode;
 import lombok.Data;
 
 @Data
@@ -11,6 +12,7 @@ public class CompileOutcome {
     private AnalyticsQuery query;
     private AnalyticsDegradeCode degradeCode = AnalyticsDegradeCode.NONE;
     private boolean rowPoliciesApplied;
+    private boolean mandatoryFilterApplied;
 
     public static CompileOutcome success(AnalyticsQuery query, String sql, String compareSql) {
         CompileOutcome outcome = new CompileOutcome();

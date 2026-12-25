@@ -1,5 +1,6 @@
 package com.wisedata.server.controller;
 
+import com.wisedata.common.web.PageQuery;
 import com.wisedata.common.web.R;
 import com.wisedata.core.entity.*;
 import com.wisedata.core.analytics.dto.AnalyticsQuery;
@@ -7,12 +8,19 @@ import com.wisedata.core.semantic.DimModelingService;
 import com.wisedata.core.semantic.MetricCatalogService;
 import com.wisedata.core.semantic.MetricMaterializePlanner;
 import com.wisedata.core.semantic.MetricSqlPreviewService;
+import com.wisedata.core.semantic.SemanticDeriveService;
 import com.wisedata.core.semantic.SemanticDiscoveryService;
+import com.wisedata.core.semantic.dto.DeriveDimensionFromMetricRequest;
+import com.wisedata.core.semantic.dto.DeriveMetricFromDimensionRequest;
+import com.wisedata.core.semantic.dto.SemanticDeriveResult;
+import com.wisedata.core.config.GovernanceProperties;
+import com.wisedata.core.governance.MetricPublishApprovalService;
 import com.wisedata.core.semantic.SemanticService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
+import java.util.Map;
 
 @RestController
 @RequestMapping("/api/semantic")
@@ -21,13 +29,29 @@ public class SemanticController {
 
     private final SemanticService semanticService;
     private final SemanticDiscoveryService discoveryService;
+    private final SemanticDeriveService semanticDeriveService;
     private final MetricSqlPreviewService sqlPreviewService;
     private final MetricMaterializePlanner materializePlanner;
     private final MetricCatalogService metricCatalogService;
     private final DimModelingService dimModelingService;
+    private final GovernanceProperties governanceProperties;
+    private final MetricPublishApprovalService metricPublishApprovalService;
+
+    /** 指标发布是否须走审批（对应配置 wisedata.governance.metric-publish-approval） */
+    @GetMapping("/governance/settings")
+    public R<Map<String, Object>> governanceSettings() {
+        return R.ok(Map.of("metricPublishApproval", governanceProperties.isMetricPublishApproval()));
+    }
 
     @GetMapping("/metrics")
-    public R<List<SemMetric>> metrics(@RequestParam(required = false) String status) {
+    public R<?> metrics(@RequestParam(required = false) String status,
+                        @RequestParam(required = false) String metricType,
+                        @RequestParam(required = false) String keyword,
+                        @RequestParam(required = false) Long page,
+                        @RequestParam(required = false) Long size) {
+        if (page != null || size != null) {
+            return R.ok(semanticService.pageMetrics(status, metricType, keyword, PageQuery.of(page, size)));
+        }
         return R.ok(semanticService.listMetrics(status));
     }
 
@@ -45,6 +69,26 @@ public class SemanticController {
     @PostMapping("/metrics/{id}/submit")
     public R<?> submitMetric(@PathVariable Long id, @RequestParam(defaultValue = "ui") String submittedBy) {
         return R.ok(semanticService.submitForApproval("sem_metric", id, submittedBy));
+    }
+
+    /**
+     * 发布指标：未开启审批时直接发布；开启时创建治理审批单（与前端「申请发布」一致）。
+     */
+    @PostMapping("/metrics/{id}/publish")
+    public R<Map<String, Object>> publishMetric(@PathVariable Long id,
+                                                @RequestParam(defaultValue = "ui") String submittedBy) {
+        boolean approvalEnabled = governanceProperties.isMetricPublishApproval();
+        Object outcome = metricPublishApprovalService.publishOrSubmit(id, submittedBy);
+        if (outcome instanceof GovApproval approval) {
+            return R.ok(Map.of(
+                    "metricPublishApproval", true,
+                    "mode", "APPROVAL",
+                    "approval", approval));
+        }
+        return R.ok(Map.of(
+                "metricPublishApproval", approvalEnabled,
+                "mode", "DIRECT",
+                "metric", outcome));
     }
 
     @GetMapping("/metrics/published")
@@ -88,7 +132,13 @@ public class SemanticController {
     }
 
     @GetMapping("/dimensions")
-    public R<List<SemDimension>> dimensions(@RequestParam(required = false) String status) {
+    public R<?> dimensions(@RequestParam(required = false) String status,
+                           @RequestParam(required = false) String keyword,
+                           @RequestParam(required = false) Long page,
+                           @RequestParam(required = false) Long size) {
+        if (page != null || size != null) {
+            return R.ok(semanticService.pageDimensions(status, keyword, PageQuery.of(page, size)));
+        }
         return R.ok(semanticService.listDimensions(status));
     }
 
@@ -106,6 +156,22 @@ public class SemanticController {
     @PostMapping("/dimensions/{id}/submit")
     public R<?> submitDimension(@PathVariable Long id, @RequestParam(defaultValue = "ui") String submittedBy) {
         return R.ok(semanticService.submitForApproval("sem_dimension", id, submittedBy));
+    }
+
+    /** 保留原维度，派生一条指标草稿（可带标志列计数等模板）。 */
+    @PostMapping("/dimensions/{id}/derive-metric")
+    public R<SemanticDeriveResult> deriveMetricFromDimension(
+            @PathVariable Long id,
+            @RequestBody(required = false) DeriveMetricFromDimensionRequest body) {
+        return R.ok(semanticDeriveService.deriveMetricFromDimension(id, body));
+    }
+
+    /** 保留原指标，派生一条维度草稿并复制物理绑定。 */
+    @PostMapping("/metrics/{id}/derive-dimension")
+    public R<SemanticDeriveResult> deriveDimensionFromMetric(
+            @PathVariable Long id,
+            @RequestBody(required = false) DeriveDimensionFromMetricRequest body) {
+        return R.ok(semanticDeriveService.deriveDimensionFromMetric(id, body));
     }
 
     @GetMapping("/entities")

@@ -1,10 +1,16 @@
 package com.wisedata.core.semantic;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.wisedata.common.enums.DatasetLayer;
 import com.wisedata.common.enums.MetricType;
 import com.wisedata.common.enums.SemanticStatus;
+import com.wisedata.core.config.SemanticProperties;
+import com.wisedata.core.warehouse.WarehouseLayerIntentHelper;
 import com.wisedata.common.exception.BizException;
 import com.wisedata.common.context.ProjectContextHolder;
+import com.wisedata.common.web.PageQuery;
+import com.wisedata.common.web.PageResult;
+import com.wisedata.core.persistence.MapperPage;
 import com.wisedata.core.dataset.DatasetService;
 import com.wisedata.core.entity.*;
 import com.wisedata.core.mapper.*;
@@ -34,6 +40,7 @@ public class SemanticDiscoveryService {
     private final SemBindingMapper bindingMapper;
     private final SemDiscoverRunMapper discoverRunMapper;
     private final ObjectMapper objectMapper;
+    private final SemanticProperties semanticProperties;
 
     @Transactional
     public SemDiscoverRun discoverFromDataset(Long datasetId, String triggeredBy) {
@@ -42,6 +49,10 @@ public class SemanticDiscoveryService {
         if (dataset == null) {
             throw new BizException("dataset not found");
         }
+        if ("ODS".equalsIgnoreCase(dataset.getLayer()) && !semanticProperties.isOdsAutoDiscover()) {
+            throw new BizException("已关闭 ODS 自动语义发现");
+        }
+        boolean allowMetrics = layerAllowsAutoMetrics(dataset.getLayer());
         List<DsDatasetColumn> columns = datasetService.listColumns(datasetId);
         if (columns.isEmpty()) {
             throw new BizException("dataset has no columns");
@@ -65,6 +76,10 @@ public class SemanticDiscoveryService {
             }
 
             if (numeric) {
+                if (!allowMetrics) {
+                    notes.add("metric_skipped_layer:" + code);
+                    continue;
+                }
                 SemMetric existing = findMetricByCode(projectId, code);
                 if (existing == null) {
                     SemMetric m = new SemMetric();
@@ -88,7 +103,9 @@ public class SemanticDiscoveryService {
                 } else if (ORIGIN_AUTO.equals(existing.getOrigin())) {
                     bindings += upsertBinding("METRIC", existing.getId(), datasetId, col.getColumnName(), confidence);
                 }
-            } else {
+                continue;
+            }
+            {
                 SemDimension existing = findDimensionByCode(projectId, code);
                 if (existing == null) {
                     SemDimension d = new SemDimension();
@@ -113,6 +130,7 @@ public class SemanticDiscoveryService {
         }
 
         SemDiscoverRun run = new SemDiscoverRun();
+        run.setProjectId(ProjectContextHolder.requireProjectId());
         run.setSourceType("DATASET");
         run.setSourceId(datasetId);
         run.setTriggeredBy(triggeredBy);
@@ -133,8 +151,15 @@ public class SemanticDiscoveryService {
 
     public List<SemDiscoverRun> listDiscoverRuns(int limit) {
         return discoverRunMapper.selectList(new LambdaQueryWrapper<SemDiscoverRun>()
+                .eq(SemDiscoverRun::getProjectId, ProjectContextHolder.requireProjectId())
                 .orderByDesc(SemDiscoverRun::getId)
                 .last("LIMIT " + Math.min(limit, 200)));
+    }
+
+    public PageResult<SemDiscoverRun> pageDiscoverRuns(PageQuery query) {
+        return MapperPage.select(discoverRunMapper, new LambdaQueryWrapper<SemDiscoverRun>()
+                .eq(SemDiscoverRun::getProjectId, ProjectContextHolder.requireProjectId())
+                .orderByDesc(SemDiscoverRun::getId), query);
     }
 
     private void ensureDatasetEntity(DsDataset dataset, String triggeredBy) {
@@ -188,6 +213,28 @@ public class SemanticDiscoveryService {
     private String semanticCode(Long datasetId, String columnName) {
         String safe = columnName.replaceAll("[^a-zA-Z0-9_]", "_").toLowerCase(Locale.ROOT);
         return "ds" + datasetId + "_" + safe;
+    }
+
+    private boolean layerAllowsAutoMetrics(String layer) {
+        if (layer == null || layer.isBlank()) {
+            return false;
+        }
+        if ("ODS".equalsIgnoreCase(layer)) {
+            return semanticProperties.isOdsAutoDiscoverMetrics();
+        }
+        String min = semanticProperties.getDiscoverMetricsFromLayer();
+        if (min == null || min.isBlank()) {
+            min = DatasetLayer.DWD.name();
+        }
+        int minIdx = WarehouseLayerIntentHelper.indexOfLayer(min.trim());
+        int layerIdx = WarehouseLayerIntentHelper.indexOfLayer(layer);
+        if (layerIdx < 0) {
+            return false;
+        }
+        if (minIdx < 0) {
+            return layerIdx >= WarehouseLayerIntentHelper.indexOfLayer(DatasetLayer.DWD.name());
+        }
+        return layerIdx >= minIdx;
     }
 
     private boolean isNumeric(String type) {

@@ -11,7 +11,7 @@ Harness 是 **工程 / 问数 / 治理** 三条业务线共享的控制面，支
 | 记忆 | `harness.memory` | 按 `principalId` 持久化偏好与决策 |
 | Skill/Tools | `harness.skill` + `ToolGateway` | SkillRegistry 目录 + ToolHandler 统一网关 |
 | 安全 | `harness.security` | 输入/输出 Guardrails、SQL 安全、意图校验、OBO |
-| 评测 | `harness.eval` | `harness_agent_run` + `harness_token_usage`（API/ESTIMATE）+ Golden 语义相似度 |
+| 评测 | `harness.eval` | `harness_agent_run` + `harness_token_usage`（API/ESTIMATE）+ Golden **REPLY 语义相似度** 与 **DSL/DSL_SQL**（`AnalyticsDslGoldenRunner` 对比 `AnalyticsExecutionService.plan`） |
 | LLM | `harness.llm` | `HarnessPromptComposer` 注入 `knowledgePack`；各 Facade 经 `AgentLlmSupport` 调用 |
 
 ## 请求管线（`HarnessDispatchPipeline`）
@@ -77,7 +77,7 @@ SOP：`sop.analytics.sql-toolkit`、`sop.analytics.profile`、`sop.analytics.piv
 
 ## 数据库
 
-在 `schema-platform-catalog.sql` 之后执行：
+基线已合并为 `schema-wise_data-base.sql`（由 `mysql-wise_data-bootstrap.sql` 加载）。Harness 相关段落在该文件内 **schema-harness-capabilities** 小节；历史说明：
 
 - `schema-harness-capabilities.sql`
 - `schema-harness-eval-v2.sql`（`harness_token_usage`、`harness_eval_golden*`）

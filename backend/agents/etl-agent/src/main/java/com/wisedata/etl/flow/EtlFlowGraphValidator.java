@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.wisedata.common.context.ProjectContextHolder;
 import com.wisedata.common.enums.EtlNodeType;
 import com.wisedata.common.exception.BizException;
+import com.wisedata.core.config.EtlProperties;
 import com.wisedata.core.dataset.DatasetService;
 import com.wisedata.core.entity.DsDataset;
 import com.wisedata.core.entity.EtlFlow;
@@ -31,6 +32,9 @@ public class EtlFlowGraphValidator implements EtlFlowApprovalGate {
     private final EtlFlowEdgeMapper edgeMapper;
     private final DatasetService datasetService;
     private final ObjectMapper objectMapper;
+    private final EtlProperties etlProperties;
+    private final EtlFlowSchemaLineageValidator schemaLineageValidator;
+    private final EtlFlowJoinColumnRefSanitizer joinColumnRefSanitizer;
 
     @Override
     public void validateForApproval(Long flowId) {
@@ -42,6 +46,8 @@ public class EtlFlowGraphValidator implements EtlFlowApprovalGate {
                 .eq(EtlFlowNode::getFlowId, flowId));
         List<EtlFlowEdge> edges = edgeMapper.selectList(new LambdaQueryWrapper<EtlFlowEdge>()
                 .eq(EtlFlowEdge::getFlowId, flowId));
+        EtlFlowNodeFieldSanitizer.normalizePersistedUnion(nodes, edges);
+        joinColumnRefSanitizer.rewritePersistedNodes(nodes, edges);
         if (nodes.isEmpty()) {
             throw new BizException("流程至少需要一个节点");
         }
@@ -120,6 +126,13 @@ public class EtlFlowGraphValidator implements EtlFlowApprovalGate {
                     }
                 }
             }
+            if (type.isTransform() && !etlProperties.isAllowRuntimeAgentTransform()) {
+                boolean askPassthrough = etlProperties.isPassthroughAskWarehouseTransformNodes()
+                        && isAskWarehouseFlow(flow)
+                        && isBlankNodeConfig(n.getNodeConfigJson());
+                EtlNodeConfigValidator.assertStructuredExecutableOrPassthrough(
+                        n.getNodeKey(), n.getNodeName(), type, n.getNodeConfigJson(), askPassthrough);
+            }
         }
 
         Set<String> inputKeys = nodes.stream()
@@ -137,10 +150,24 @@ public class EtlFlowGraphValidator implements EtlFlowApprovalGate {
         if (!anyOutputReachable) {
             throw new BizException("从输入节点无法到达任何输出节点，请检查连线");
         }
+        schemaLineageValidator.validatePersistedNodes(nodes, edges);
     }
 
     private static boolean isType(EtlFlowNode n, EtlNodeType type) {
         return type.name().equalsIgnoreCase(n.getNodeType());
+    }
+
+    private static boolean isAskWarehouseFlow(EtlFlow flow) {
+        return StringUtils.hasText(flow.getSourceSessionKey())
+                || (flow.getName() != null && flow.getName().startsWith("问数建仓"));
+    }
+
+    private static boolean isBlankNodeConfig(String config) {
+        return config == null || config.isBlank() || "{}".equals(config.trim());
+    }
+
+    public void validateColumnLineageOnSave(com.wisedata.etl.flow.dto.FlowSaveRequest request) {
+        schemaLineageValidator.validateSaveRequest(request);
     }
 
     private static boolean hasIncoming(String nodeKey, List<EtlFlowEdge> edges) {

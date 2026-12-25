@@ -2,7 +2,11 @@ import { Button, Card, Form, Input, Typography, message } from 'antd'
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { authApi } from '../api'
+import { resolveProjectAfterLogin } from '../api/client'
 import { BRAND } from '../brand'
+import './LoginPage.css'
+
+const LOGIN_BG = '/login-bg.jpg?v=7'
 
 export default function LoginPage() {
   const navigate = useNavigate()
@@ -11,32 +15,36 @@ export default function LoginPage() {
   const onFinish = async (values: { username: string; password: string }) => {
     setLoading(true)
     try {
-      await authApi.login(values.username, values.password)
+      const data = await authApi.login(values.username, values.password)
+      const projects = data.projects ?? (await authApi.myProjects())
       message.success('登录成功')
-      navigate('/', { replace: true })
+      if (resolveProjectAfterLogin(projects) === 'pick') {
+        navigate('/select-project', { replace: true })
+      } else {
+        navigate('/', { replace: true })
+      }
     } finally {
       setLoading(false)
     }
   }
 
   return (
-    <div
-      style={{
-        minHeight: '100vh',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        background: 'linear-gradient(160deg, #f0f5ff 0%, #fafafa 50%)',
-      }}
-    >
-      <Card style={{ width: 400, boxShadow: '0 8px 24px rgba(0,0,0,0.08)' }}>
+    <div className="login-page">
+      <div
+        className="login-page__photo"
+        style={{ backgroundImage: `url(${LOGIN_BG})` }}
+        aria-hidden
+      />
+      <div className="login-page__aurora" aria-hidden />
+      <div className="login-page__vignette" aria-hidden />
+      <Card className="login-page__card">
         <Typography.Title level={3} style={{ marginTop: 0, textAlign: 'center' }}>
           {BRAND.siderTitle}
         </Typography.Title>
-        <Typography.Paragraph type="secondary" style={{ textAlign: 'center' }}>
-          使用平台账号登录（默认 admin / admin123，生产请修改密码）
+        <Typography.Paragraph type="secondary" style={{ textAlign: 'center', marginBottom: 24 }}>
+          AI 智能数据中台 · 使用平台账号登录
         </Typography.Paragraph>
-        <Form layout="vertical" onFinish={onFinish} initialValues={{ username: 'admin' }}>
+        <Form layout="vertical" onFinish={onFinish}>
           <Form.Item name="username" label="用户名" rules={[{ required: true }]}>
             <Input autoComplete="username" />
           </Form.Item>

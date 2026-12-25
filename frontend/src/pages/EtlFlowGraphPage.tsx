@@ -21,6 +21,7 @@ import {
   Input,
   Select,
   Space,
+  Spin,
   Tabs,
   Tag,
   Tooltip,
@@ -44,7 +45,9 @@ import {
   type Node,
 } from '@xyflow/react'
 import { etlFlowNodeTypes, type EtlCanvasNodeData } from '../components/etl/EtlFlowCanvasNode'
+import { etlJobProgressHint, etlJobProgressInline } from '../components/etl/etlJobProgress'
 import EtlNodeConfigPanel from '../components/etl/EtlNodeConfigPanel'
+import EtlNodeSchemaLineagePanel from '../components/etl/EtlNodeSchemaLineagePanel'
 import {
   defaultNodeConfig,
   parseNodeConfigJson,
@@ -55,19 +58,26 @@ import { ETL_NODE_GROUPS, ETL_NODE_TYPES, etlNodeMeta, etlNodeSelectOptions } fr
 import EtlPreviewRunChain from '../components/EtlPreviewRunChain'
 import QueryPreviewTable from '../components/QueryPreviewTable'
 import type { EtlNodeTypeCode } from '../components/etl/etlNodeMeta'
-import { datasetApi, etlApi } from '../api'
-import type {
-  ConversationMessage,
-  DsDataset,
-  EtlFlowNode,
-  FlowDetailResponse,
-  FlowEdgeRequest,
-  FlowNodeRequest,
-  FlowSaveRequest,
-  PreviewResult,
+import { datasetApi, etlApi, projectApi } from '../api'
+import {
+  etlFlowCanSubmit,
+  etlFlowStatusLabel,
+  etlFlowStatusTagColor,
+  type ConversationMessage,
+  type DsDataset,
+  type EtlFlowNode,
+  type FlowDetailResponse,
+  type FlowEdgeRequest,
+  type FlowNodeRequest,
+  type EtlJobRun,
+  type EtlFlowSchemaLineageResponse,
+  type FlowSaveRequest,
+  type PreviewResult,
 } from '../api/types'
 import { useAsyncAction } from '../hooks/useAsyncAction'
 import { useCapabilities } from '../hooks/useCapabilities'
+import { pollJobUntilFinished } from '../utils/etlJobPoll'
+import { formatDateTime } from '../utils/formatDateTime'
 
 function toCanvasNode(cfg: FlowNodeRequest): Node<EtlCanvasNodeData> {
   return {
@@ -102,6 +112,30 @@ function defaultNodePosition(index: number): { x: number; y: number } {
   return { x: 320 + col * 240, y: 90 + row * 160 }
 }
 
+function inputDatasetIdsFromFlow(nodes: EtlFlowNode[]): number[] {
+  const ids = new Set<number>()
+  for (const n of nodes) {
+    if (n.nodeType === 'INPUT') {
+      for (const id of parseDatasetRefs(n.inputDatasetRefs)) {
+        ids.add(id)
+      }
+    }
+  }
+  return [...ids]
+}
+
+function syncAiPlanningForm(
+  aiForm: { setFieldsValue: (v: Record<string, unknown>) => void },
+  flow: FlowDetailResponse,
+  nameFallback?: string,
+) {
+  aiForm.setFieldsValue({
+    name: flow.name ?? nameFallback ?? '',
+    message: flow.lastPlanningMessage ?? '',
+    datasetIds: inputDatasetIdsFromFlow(flow.nodes ?? []),
+  })
+}
+
 function applyFlowDetailToCanvas(
   flow: FlowDetailResponse,
   form: { setFieldsValue: (v: Partial<FlowSaveRequest>) => void },
@@ -109,6 +143,7 @@ function applyFlowDetailToCanvas(
   setNodes: Dispatch<SetStateAction<Node<EtlCanvasNodeData>[]>>,
   setEdges: Dispatch<SetStateAction<Edge[]>>,
   setFlowStatus: (s: string | undefined) => void,
+  setFlowTimestamps: (t: { createdAt?: string; updatedAt?: string }) => void,
 ) {
   form.setFieldsValue({
     id: flow.id,
@@ -117,6 +152,7 @@ function applyFlowDetailToCanvas(
     outputDatasetId: flow.outputDatasetId,
   })
   setFlowStatus(flow.status)
+  setFlowTimestamps({ createdAt: flow.createdAt, updatedAt: flow.updatedAt })
   const configs: Record<string, FlowNodeRequest> = {}
   flow.nodes.forEach((n) => {
     configs[n.nodeKey] = {
@@ -179,6 +215,7 @@ export default function EtlFlowGraphPage() {
   const { can } = useCapabilities()
   const watchedNodeType = Form.useWatch('nodeType', nodeForm)
   const [flowStatus, setFlowStatus] = useState<string | undefined>('DRAFT')
+  const [flowTimestamps, setFlowTimestamps] = useState<{ createdAt?: string; updatedAt?: string }>({})
   const [aiOpen, setAiOpen] = useState(false)
   const [aiTab, setAiTab] = useState<'generate' | 'chat'>('generate')
   const [aiForm] = Form.useForm<{ name?: string; message: string; datasetIds?: number[] }>()
@@ -187,9 +224,27 @@ export default function EtlFlowGraphPage() {
   const [pendingDraft, setPendingDraft] = useState<FlowSaveRequest | null>(null)
   const [previewOpen, setPreviewOpen] = useState(false)
   const [previewResult, setPreviewResult] = useState<PreviewResult | null>(null)
+  const [schemaLineage, setSchemaLineage] = useState<EtlFlowSchemaLineageResponse | null>(null)
+  const [schemaLineageLoading, setSchemaLineageLoading] = useState(false)
+  const schemaLineageTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [legacyIo, setLegacyIo] = useState(false)
+  const [latestFullJob, setLatestFullJob] = useState<EtlJobRun | null>(null)
+  const [etlAutoApprove, setEtlAutoApprove] = useState(false)
 
   const selectedConfig = selectedKey ? nodeConfigs[selectedKey] : undefined
+  const canRunFull =
+    flowStatus === 'APPROVED' || (etlAutoApprove && flowStatus !== 'PENDING_APPROVAL')
+  const aiBusy = isLoading('ai-regen-flow') || isLoading('ai-draft')
+
+  const refreshLatestFullJob = useCallback(async () => {
+    if (flowId == null) {
+      setLatestFullJob(null)
+      return
+    }
+    const jobs = await etlApi.listJobs({ flowId, page: 1, size: 20 })
+    const full = jobs.find((j) => j.runMode === 'FULL')
+    setLatestFullJob(full ?? null)
+  }, [flowId])
 
   const upstreamForSelected = useMemo(() => {
     if (!selectedKey) return []
@@ -203,12 +258,77 @@ export default function EtlFlowGraphPage() {
         }
       })
   }, [selectedKey, edges, nodeConfigs])
+
+  const buildSchemaLineagePayload = useCallback((): FlowSaveRequest => {
+    const base = form.getFieldsValue()
+    const nodePayload: FlowNodeRequest[] = nodes.map((n) => {
+      const cfg = nodeConfigs[n.id]
+      return {
+        ...cfg,
+        nodeKey: n.id,
+        positionX: Math.round(n.position.x),
+        positionY: Math.round(n.position.y),
+      }
+    })
+    const edgePayload = edges.map((e) => ({
+      fromNodeKey: String(e.source),
+      toNodeKey: String(e.target),
+    }))
+    return {
+      ...base,
+      id: isNew ? undefined : flowId ?? undefined,
+      nodes: nodePayload,
+      edges: edgePayload,
+    }
+  }, [nodes, edges, nodeConfigs, form, flowId, isNew])
+
+  useEffect(() => {
+    if (nodes.length === 0) {
+      setSchemaLineage(null)
+      return
+    }
+    setSchemaLineageLoading(true)
+    if (schemaLineageTimerRef.current) {
+      clearTimeout(schemaLineageTimerRef.current)
+    }
+    schemaLineageTimerRef.current = setTimeout(() => {
+      void etlApi
+        .schemaLineage(buildSchemaLineagePayload())
+        .then((res) => setSchemaLineage(res))
+        .catch(() => setSchemaLineage(null))
+        .finally(() => setSchemaLineageLoading(false))
+    }, 400)
+    return () => {
+      if (schemaLineageTimerRef.current) {
+        clearTimeout(schemaLineageTimerRef.current)
+      }
+    }
+  }, [nodes, edges, nodeConfigs, buildSchemaLineagePayload])
+
+  const selectedSchemaLineage = useMemo(() => {
+    if (!selectedKey || !schemaLineage?.nodes) return null
+    return schemaLineage.nodes.find((n) => n.nodeKey === selectedKey) ?? null
+  }, [selectedKey, schemaLineage])
+
   /** 避免 addNode 等本地改动画布时因 effect 依赖变化再次 getFlow 覆盖编辑 */
   const loadedFlowKeyRef = useRef<string | null>(null)
 
   useEffect(() => {
     datasetApi.listWarehouse().then(setDatasets)
+    projectApi.current().then((p) => setEtlAutoApprove(Boolean(p.etlAutoApprove))).catch(() => setEtlAutoApprove(false))
   }, [])
+
+  useEffect(() => {
+    void refreshLatestFullJob()
+  }, [refreshLatestFullJob])
+
+  useEffect(() => {
+    const running =
+      latestFullJob?.status === 'RUNNING' || latestFullJob?.status === 'PENDING'
+    if (!running) return
+    const timer = window.setInterval(() => void refreshLatestFullJob(), 4000)
+    return () => window.clearInterval(timer)
+  }, [latestFullJob?.status, latestFullJob?.id, refreshLatestFullJob])
 
   useEffect(() => {
     const loadKey = isNew ? 'new' : flowId != null ? String(flowId) : 'invalid'
@@ -232,7 +352,8 @@ export default function EtlFlowGraphPage() {
     etlApi
       .getFlow(flowId)
       .then((flow) => {
-        applyFlowDetailToCanvas(flow, form, setNodeConfigs, setNodes, setEdges, setFlowStatus)
+        applyFlowDetailToCanvas(flow, form, setNodeConfigs, setNodes, setEdges, setFlowStatus, setFlowTimestamps)
+        syncAiPlanningForm(aiForm, flow)
         const hasInput = flow.nodes.some((n) => n.nodeType === 'INPUT')
         const hasOutput = flow.nodes.some((n) => n.nodeType === 'OUTPUT')
         setLegacyIo(!(hasInput && hasOutput))
@@ -258,6 +379,16 @@ export default function EtlFlowGraphPage() {
       void etlApi.listFlowChatMessages(flowId).then(setChatMessages).catch(() => setChatMessages([]))
     }
   }, [flowId, aiOpen, aiTab])
+
+  useEffect(() => {
+    if (flowId == null || !aiOpen || aiTab !== 'generate') {
+      return
+    }
+    void etlApi
+      .getFlow(flowId)
+      .then((flow) => syncAiPlanningForm(aiForm, flow, form.getFieldValue('name')))
+      .catch(() => undefined)
+  }, [flowId, aiOpen, aiTab, aiForm, form])
 
   useEffect(() => {
     if (!selectedKey) {
@@ -386,11 +517,13 @@ export default function EtlFlowGraphPage() {
         fromNodeKey: String(e.source),
         toNodeKey: String(e.target),
       }))
+      const aiValues = aiForm.getFieldsValue()
       const payload: FlowSaveRequest = {
         ...base,
         id: isNew ? undefined : flowId ?? undefined,
         nodes: nodePayload,
         edges: edgePayload,
+        lastPlanningMessage: aiValues.message?.trim() || undefined,
       }
       const saved = await etlApi.saveFlow(payload)
       message.success('流程已保存（逻辑变更将触发重新审批）')
@@ -424,12 +557,56 @@ export default function EtlFlowGraphPage() {
         toNodeKey: e.toNodeKey,
       })),
     }
-    applyFlowDetailToCanvas(detail, form, setNodeConfigs, setNodes, setEdges, setFlowStatus)
+    applyFlowDetailToCanvas(detail, form, setNodeConfigs, setNodes, setEdges, setFlowStatus, setFlowTimestamps)
     loadedFlowKeyRef.current = null
     setLegacyIo(false)
     setPendingDraft(null)
     message.info('已应用 AI 建议到画布，请点击「保存流程」写入服务器')
   }
+
+  const onRegenerateFlow = () =>
+    withLoading('ai-regen-flow', async () => {
+      if (!flowId) return
+      let values: { message?: string }
+      try {
+        values = await aiForm.validateFields(['message'])
+      } catch {
+        message.warning('请先填写清洗目标')
+        return
+      }
+      try {
+        const res = await etlApi.regenerateFlow(flowId, values.message)
+        if (res.warnings?.length) {
+          message.warning(res.warnings.join('；'), 8)
+        }
+        const detail = await etlApi.getFlow(flowId)
+        applyFlowDetailToCanvas(detail, form, setNodeConfigs, setNodes, setEdges, setFlowStatus, setFlowTimestamps)
+        syncAiPlanningForm(aiForm, detail)
+        loadedFlowKeyRef.current = String(flowId)
+        setFlowStatus(detail.status ?? 'DRAFT')
+        message.success('流程已全量重新生成，请核对各节点表单后保存/运行')
+      } catch (e) {
+        message.error(e instanceof Error ? e.message : '重新生成失败')
+        throw e
+      }
+    })
+
+  const onRegenerateNode = () =>
+    withLoading('ai-regen-node', async () => {
+      if (!flowId || !selectedKey) return
+      const t = watchedNodeType ?? selectedConfig?.nodeType
+      if (t === 'INPUT' || t === 'OUTPUT') {
+        message.warning('仅加工节点支持 AI 重新生成')
+        return
+      }
+      const hint = nodeForm.getFieldValue('prompt') as string | undefined
+      const res = await etlApi.regenerateNode(flowId, selectedKey, hint)
+      if (res.warnings?.length) message.warning(res.warnings.join('；'))
+      if (res.draftGraph) {
+        applyDraftToCanvas(res.draftGraph)
+        message.success('已应用 AI 节点配置到画布，请点击「保存流程」')
+      }
+    })
 
   const onAiDraft = () =>
     withLoading('ai-draft', async () => {
@@ -450,7 +627,7 @@ export default function EtlFlowGraphPage() {
         applyDraftToCanvas(res.draftGraph)
       } else if (res.flow.id) {
         const detail = await etlApi.getFlow(res.flow.id)
-        applyFlowDetailToCanvas(detail, form, setNodeConfigs, setNodes, setEdges, setFlowStatus)
+        applyFlowDetailToCanvas(detail, form, setNodeConfigs, setNodes, setEdges, setFlowStatus, setFlowTimestamps)
         if (!isNew && flowId !== res.flow.id) {
           navigate(`/etl/flows/${res.flow.id}`, { replace: true })
         }
@@ -469,18 +646,6 @@ export default function EtlFlowGraphPage() {
         message.success('AI 已生成改图建议，可点击「应用 AI 建议」')
       }
     })
-
-  const pollJobUntilFinished = async (runId: number) => {
-    for (let i = 0; i < 180; i++) {
-      const detail = await etlApi.getJob(runId)
-      const st = detail.jobRun.status
-      if (st && st !== 'RUNNING' && st !== 'PENDING') {
-        return detail
-      }
-      await new Promise((r) => setTimeout(r, 2000))
-    }
-    throw new Error('重跑超时，请稍后在 ETL 作业列表查看')
-  }
 
   const onPreviewSelected = () =>
     withLoading('preview-node', async () => {
@@ -532,31 +697,44 @@ export default function EtlFlowGraphPage() {
   const onSubmitApproval = () =>
     withLoading('submit', async () => {
       if (!flowId) return
-      await etlApi.submitFlow(flowId)
-      setFlowStatus('PENDING_APPROVAL')
-      message.success('已提交审批')
+      if (!etlFlowCanSubmit(flowStatus)) {
+        if (flowStatus === 'PENDING_APPROVAL') {
+          message.info('流程已在审批中，请到治理审批处理')
+        } else if (flowStatus === 'APPROVED') {
+          message.info('流程已审批通过')
+        }
+        return
+      }
+      const flow = await etlApi.submitFlow(flowId)
+      setFlowStatus(flow.status ?? 'PENDING_APPROVAL')
+      message.success(etlAutoApprove ? '本项目免治理审批，流程已标记为可运行' : '已提交审批')
     })
 
   const onRunFull = () =>
     withLoading('run', async () => {
       if (!flowId) return
       const job = await etlApi.runFlow(flowId)
-      message.success(`作业 #${job.id}：${job.status}`)
+      const runId = job.id
+      if (!runId) {
+        message.error('未返回作业 ID')
+        return
+      }
+      setLatestFullJob(job)
+      message.success(`已提交全量作业 #${runId}，后台执行中；本页将自动刷新状态，也可打开 ETL 作业查看节点进度`)
     })
 
   const onMigrateIo = () =>
     withLoading('migrate', async () => {
       if (!flowId) return
       const detail = await etlApi.migrateIo(flowId)
-      applyFlowDetailToCanvas(detail, form, setNodeConfigs, setNodes, setEdges, setFlowStatus)
+      applyFlowDetailToCanvas(detail, form, setNodeConfigs, setNodes, setEdges, setFlowStatus, setFlowTimestamps)
       setLegacyIo(false)
       message.success('已升级为输入/输出节点模型')
     })
 
   const previewNode =
     previewResult?.chain?.find((n) => n.nodeKey === selectedKey) ?? previewResult?.chain?.slice(-1)[0]
-  const statusColor =
-    flowStatus === 'APPROVED' ? 'green' : flowStatus === 'PENDING_APPROVAL' ? 'gold' : 'default'
+  const statusColor = etlFlowStatusTagColor(flowStatus)
 
   const title = isNew ? '新建数据清洗 DAG' : `数据清洗画布 · 流程 #${flowId ?? routeId ?? ''}`
 
@@ -569,24 +747,54 @@ export default function EtlFlowGraphPage() {
         minHeight: 'calc(100vh - 56px)',
         padding: '16px 24px 24px',
         boxSizing: 'border-box',
+        position: 'relative',
       }}
     >
+      {aiBusy ? (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 2000,
+            background: 'rgba(255,255,255,0.72)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            pointerEvents: 'all',
+          }}
+        >
+          <Space direction="vertical" align="center" size="middle">
+            <Spin size="large" />
+            <Typography.Text strong>
+              {isLoading('ai-regen-flow') ? 'AI 正在全量重新生成流程…' : 'AI 正在生成流程…'}
+            </Typography.Text>
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+              通常需要 1–3 分钟，完成前请勿关闭页面或重复点击
+            </Typography.Text>
+          </Space>
+        </div>
+      ) : null}
       <Space wrap style={{ justifyContent: 'space-between', width: '100%' }} align="start">
         <Space direction="vertical" size={4}>
           <Typography.Title level={4} style={{ margin: 0 }}>
             {title}
           </Typography.Title>
-          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            专用于分层清洗 DAG（Prompt → 节点执行 → 数仓表/数据集）。智能问数全过程请在「慧数助手」Workflow 中完成。
-          </Typography.Text>
+          {!isNew && (flowTimestamps.createdAt || flowTimestamps.updatedAt) ? (
+            <Typography.Text type="secondary" style={{ fontSize: 11 }}>
+              创建 {formatDateTime(flowTimestamps.createdAt)}
+              {flowTimestamps.updatedAt ? ` · 更新 ${formatDateTime(flowTimestamps.updatedAt)}` : ''}
+            </Typography.Text>
+          ) : null}
         </Space>
         <Flex wrap="wrap" gap={12} align="center" justify="flex-end">
-          {!isNew && flowStatus ? <Tag color={statusColor}>{flowStatus}</Tag> : null}
+          {!isNew && flowStatus ? (
+            <Tag color={statusColor}>{etlFlowStatusLabel(flowStatus)}</Tag>
+          ) : null}
           <Flex gap={8} wrap="wrap" align="center">
-            <Button icon={<RobotOutlined />} onClick={() => setAiOpen(true)}>
+            <Button icon={<RobotOutlined />} disabled={aiBusy} onClick={() => setAiOpen(true)}>
               AI 助手
             </Button>
-            <Button type="primary" icon={<SaveOutlined />} loading={isLoading('save')} onClick={onSave}>
+            <Button type="primary" icon={<SaveOutlined />} loading={isLoading('save')} disabled={aiBusy} onClick={onSave}>
               保存流程
             </Button>
           </Flex>
@@ -594,24 +802,53 @@ export default function EtlFlowGraphPage() {
             <>
               <Divider type="vertical" style={{ height: 22, margin: 0, borderColor: '#e8e8e8' }} />
               <Flex gap={8} wrap="wrap" align="center">
-                <Button
-                  disabled={!can('etl:submit')}
-                  loading={isLoading('submit')}
-                  onClick={() => void onSubmitApproval()}
-                >
-                  提交审批
-                </Button>
+                {etlFlowCanSubmit(flowStatus) && !etlAutoApprove ? (
+                  <Button
+                    disabled={!can('etl:submit')}
+                    loading={isLoading('submit')}
+                    onClick={() => void onSubmitApproval()}
+                  >
+                    提交审批
+                  </Button>
+                ) : etlFlowCanSubmit(flowStatus) && etlAutoApprove ? (
+                  <Button
+                    disabled={!can('etl:submit')}
+                    loading={isLoading('submit')}
+                    onClick={() => void onSubmitApproval()}
+                  >
+                    确认可运行
+                  </Button>
+                ) : flowStatus === 'PENDING_APPROVAL' ? (
+                  <Link to="/governance/approvals">
+                    <Button type="default">待审批 · 去治理</Button>
+                  </Link>
+                ) : null}
                 <Button
                   type="primary"
                   icon={<PlayCircleOutlined />}
-                  disabled={!can('etl:run_full') || flowStatus !== 'APPROVED'}
+                  disabled={!can('etl:run_full') || !canRunFull}
                   loading={isLoading('run')}
                   onClick={() => void onRunFull()}
                 >
                   全量运行
                 </Button>
+                <Button
+                  icon={<ReloadOutlined />}
+                  loading={isLoading('refresh-full')}
+                  onClick={() =>
+                    void withLoading('refresh-full', async () => {
+                      await refreshLatestFullJob()
+                      message.success('已刷新全量作业状态')
+                    })
+                  }
+                >
+                  刷新全量状态
+                </Button>
                 <Link to={`/etl/flows/${flowId}/table`}>
                   <Button icon={<TableOutlined />}>表格视图</Button>
+                </Link>
+                <Link to="/etl/jobs">
+                  <Button>ETL 作业</Button>
                 </Link>
               </Flex>
             </>
@@ -621,18 +858,36 @@ export default function EtlFlowGraphPage() {
         </Flex>
       </Space>
 
+      {!isNew && latestFullJob?.id ? (
+        <Flex align="center" gap={8} wrap style={{ fontSize: 12, lineHeight: 1.4 }}>
+          <Tag
+            color={
+              latestFullJob.status === 'FAILED'
+                ? 'error'
+                : latestFullJob.status === 'SUCCESS'
+                  ? 'success'
+                  : 'processing'
+            }
+          >
+            全量 #{latestFullJob.id} {latestFullJob.status ?? '—'}
+            {etlJobProgressInline(latestFullJob) ?? ''}
+          </Tag>
+          {latestFullJob.status === 'FAILED' && etlJobProgressHint(latestFullJob) ? (
+            <Typography.Text type="danger" ellipsis style={{ maxWidth: 420 }} title={etlJobProgressHint(latestFullJob)}>
+              {etlJobProgressHint(latestFullJob)?.split('\n')[0]}
+            </Typography.Text>
+          ) : null}
+          <Link to="/etl/jobs">作业</Link>
+        </Flex>
+      ) : null}
+
       {!isNew && legacyIo ? (
-        <Alert
-          type="warning"
-          showIcon
-          message="旧版流程图（无输入/输出节点）"
-          action={
-            <Button size="small" loading={isLoading('migrate')} onClick={() => void onMigrateIo()}>
-              一键升级
-            </Button>
-          }
-          description="提交审批前需要至少一个「数据输入」与一个「输出登记」节点，可点此自动迁移。"
-        />
+        <Flex align="center" gap={8} wrap style={{ fontSize: 12 }}>
+          <Tag color="warning">旧版图</Tag>
+          <Button size="small" loading={isLoading('migrate')} onClick={() => void onMigrateIo()}>
+            升级输入/输出
+          </Button>
+        </Flex>
       ) : null}
 
       <Card size="small" loading={loading}>
@@ -663,10 +918,13 @@ export default function EtlFlowGraphPage() {
           edges={edges}
           nodeTypes={etlFlowNodeTypes}
           onNodesChange={onNodesChange}
+          nodesDraggable={!aiBusy}
+          nodesConnectable={!aiBusy}
+          elementsSelectable={!aiBusy}
           onEdgesChange={onEdgesChange}
-          onConnect={onConnect}
-          onNodeClick={(_, n) => setSelectedKey(n.id)}
-          onPaneClick={() => setSelectedKey(null)}
+          onConnect={aiBusy ? undefined : onConnect}
+          onNodeClick={aiBusy ? undefined : (_, n) => setSelectedKey(n.id)}
+          onPaneClick={aiBusy ? undefined : () => setSelectedKey(null)}
           deleteKeyCode={['Backspace', 'Delete']}
           onNodesDelete={(deleted) => {
             deleted.forEach((n) => {
@@ -740,22 +998,9 @@ export default function EtlFlowGraphPage() {
                                 flexShrink: 0,
                               }}
                             />
-                            <span style={{ flex: 1, minWidth: 0 }}>
-                              <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                                <AppstoreAddOutlined style={{ color: meta.color, fontSize: 12 }} />
-                                <span style={{ fontWeight: 600, fontSize: 12, color: '#262626' }}>{meta.label}</span>
-                              </span>
-                              <span
-                                style={{
-                                  display: 'block',
-                                  marginTop: 2,
-                                  fontSize: 10,
-                                  color: '#8c8c8c',
-                                  lineHeight: 1.35,
-                                }}
-                              >
-                                {meta.description}
-                              </span>
+                            <span style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: 6 }}>
+                              <AppstoreAddOutlined style={{ color: meta.color, fontSize: 12 }} />
+                              <span style={{ fontWeight: 600, fontSize: 12, color: '#262626' }}>{meta.label}</span>
                             </span>
                           </button>
                         ))}
@@ -764,9 +1009,6 @@ export default function EtlFlowGraphPage() {
                   ))}
                 </Space>
               </div>
-              <Typography.Paragraph type="secondary" style={{ fontSize: 11, marginBottom: 0, marginTop: 0 }}>
-                新节点出现在本卡片右侧；可拖动画布查看。连线：下圆点→上圆点。Delete 删除选中节点。
-              </Typography.Paragraph>
             </Card>
           </Panel>
         </ReactFlow>
@@ -806,11 +1048,7 @@ export default function EtlFlowGraphPage() {
               <Button type="primary" block size="large" onClick={() => void onNodeFormSave()}>
                 保存节点配置
               </Button>
-              <div>
-                <Typography.Text type="secondary" style={{ fontSize: 12, display: 'block', marginBottom: 8 }}>
-                  数据（预览读数仓，重跑异步写回）
-                </Typography.Text>
-                <Flex gap={8}>
+              <Flex gap={8}>
                   <Tooltip title="直接查询当前节点数仓表，最多 100 行">
                     <Button
                       style={{ flex: 1 }}
@@ -833,7 +1071,13 @@ export default function EtlFlowGraphPage() {
                     </Button>
                   </Tooltip>
                 </Flex>
-              </div>
+              {selectedConfig?.nodeType &&
+              selectedConfig.nodeType !== 'INPUT' &&
+              selectedConfig.nodeType !== 'OUTPUT' ? (
+                <Button block icon={<RobotOutlined />} loading={isLoading('ai-regen-node')} onClick={() => void onRegenerateNode()}>
+                  AI 重新生成此节点
+                </Button>
+              ) : null}
             </Flex>
           ) : selectedKey ? (
             <Button type="primary" block size="large" onClick={() => void onNodeFormSave()}>
@@ -844,18 +1088,18 @@ export default function EtlFlowGraphPage() {
       >
         {selectedKey && (
           <Form form={nodeForm} layout="vertical">
+            <EtlNodeSchemaLineagePanel
+              lineage={selectedSchemaLineage}
+              loading={schemaLineageLoading}
+              cyclicMessage={schemaLineage?.cyclic ? schemaLineage.message : null}
+            />
             <Form.Item name="nodeKey" label="节点 Key">
               <Input disabled />
             </Form.Item>
             <Form.Item name="nodeName" label="名称" rules={[{ required: true }]}>
               <Input />
             </Form.Item>
-            <Form.Item
-              name="nodeType"
-              label="节点类型"
-              rules={[{ required: true }]}
-              extra={etlNodeMeta(watchedNodeType ?? selectedConfig?.nodeType).description}
-            >
+            <Form.Item name="nodeType" label="节点类型" rules={[{ required: true }]}>
               <Select options={etlNodeSelectOptions()} />
             </Form.Item>
             {(watchedNodeType ?? selectedConfig?.nodeType) === 'OUTPUT' ? (
@@ -895,11 +1139,7 @@ export default function EtlFlowGraphPage() {
             ) : null}
             {(watchedNodeType ?? selectedConfig?.nodeType) !== 'INPUT' &&
             (watchedNodeType ?? selectedConfig?.nodeType) !== 'OUTPUT' ? (
-              <Form.Item
-                name="prompt"
-                label="补充说明（可选）"
-                extra="默认与结构化规则合并执行，冲突时以结构化为准；可在上方改为「仅结构化」或「仅补充说明」。保存流程后重跑生效。"
-              >
+              <Form.Item name="prompt" label="补充说明（可选）">
                 <Input.TextArea
                   rows={3}
                   placeholder={
@@ -916,7 +1156,8 @@ export default function EtlFlowGraphPage() {
       <Drawer
         title="AI 规划与对话"
         open={aiOpen}
-        onClose={() => setAiOpen(false)}
+        onClose={() => (aiBusy ? undefined : setAiOpen(false))}
+        maskClosable={!aiBusy}
         width={420}
         extra={
           pendingDraft ? (
@@ -946,12 +1187,32 @@ export default function EtlFlowGraphPage() {
                       options={datasetOptions}
                     />
                   </Form.Item>
-                  <Form.Item name="message" label="清洗目标" rules={[{ required: true }]}>
-                    <Input.TextArea rows={5} placeholder="描述指标、过滤条件、分层目标等" />
+                  <Form.Item
+                    name="message"
+                    label="清洗目标"
+                    tooltip="展示本流程最近一次构图输入，可在此修改后再点「重新生成」"
+                    rules={[{ required: true, message: '请填写清洗目标' }]}
+                  >
+                    <Input.TextArea
+                      rows={8}
+                      placeholder="加载已有流程后会自动填入上次清洗目标；描述指标、过滤、分层与字段清洗口径"
+                    />
                   </Form.Item>
                   <Button type="primary" block loading={isLoading('ai-draft')} onClick={() => void onAiDraft()}>
                     生成并加载到画布
                   </Button>
+                  {!isNew && flowId ? (
+                    <Button
+                      block
+                      style={{ marginTop: 8 }}
+                      icon={<ReloadOutlined />}
+                      disabled={aiBusy}
+                      loading={isLoading('ai-regen-flow')}
+                      onClick={() => void onRegenerateFlow()}
+                    >
+                      AI 全量重新生成（替换原流程）
+                    </Button>
+                  ) : null}
                 </Form>
               ),
             },

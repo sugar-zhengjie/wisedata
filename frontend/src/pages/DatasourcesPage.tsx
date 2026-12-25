@@ -11,33 +11,33 @@ import {
   Tag,
   message,
 } from 'antd'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { datasourceApi } from '../api'
 import type { DatasourceRequest, DsDatasource } from '../api/types'
 import { useAsyncAction } from '../hooks/useAsyncAction'
+import ListKeywordSearch from '../components/ListKeywordSearch'
+import { useDebouncedValue } from '../hooks/useDebouncedValue'
+import { useListBatchDelete } from '../hooks/useListBatchDelete'
+import { usePagedList } from '../hooks/usePagedList'
 
 export default function DatasourcesPage() {
-  const [list, setList] = useState<DsDatasource[]>([])
-  const [loading, setLoading] = useState(false)
+  const [keyword, setKeyword] = useState('')
+  const debouncedKeyword = useDebouncedValue(keyword)
+  const { records, loading, pagination, reload } = usePagedList(
+    (page, size) => datasourceApi.page({ page, size, keyword: debouncedKeyword || undefined }),
+    [debouncedKeyword],
+  )
   const [open, setOpen] = useState(false)
   const [editing, setEditing] = useState<DsDatasource | null>(null)
   const [tablesOpen, setTablesOpen] = useState(false)
   const [tables, setTables] = useState<string[]>([])
   const [form] = Form.useForm<DatasourceRequest>()
   const { withLoading, isLoading } = useAsyncAction()
-
-  const load = async () => {
-    setLoading(true)
-    try {
-      setList(await datasourceApi.list())
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  useEffect(() => {
-    load()
-  }, [])
+  const { rowSelection, batchDeleteToolbar } = useListBatchDelete<DsDatasource>({
+    onDeleteOne: (id) => datasourceApi.delete(id),
+    onAfter: reload,
+    resetDeps: [debouncedKeyword],
+  })
 
   const openEdit = (record?: DsDatasource) => {
     setEditing(record || null)
@@ -54,7 +54,7 @@ export default function DatasourcesPage() {
     const values = await form.validateFields()
     await datasourceApi.save(values)
     setOpen(false)
-    await load()
+    reload()
   }, { successMessage: '保存成功' })
 
   const onTest = (record: DsDatasource) => withLoading(`test-${record.id}`, async () => {
@@ -71,7 +71,7 @@ export default function DatasourcesPage() {
 
   const onDelete = (id: number) => withLoading(`delete-${id}`, async () => {
     await datasourceApi.delete(id)
-    await load()
+    reload()
   }, { successMessage: '删除成功' })
 
   return (
@@ -79,11 +79,15 @@ export default function DatasourcesPage() {
       <Space style={{ marginBottom: 16 }}>
         <h2 style={{ margin: 0 }}>数据源</h2>
         <Button type="primary" onClick={() => openEdit()}>新建</Button>
+        <ListKeywordSearch value={keyword} onChange={setKeyword} placeholder="搜索名称、类型…" />
+        {batchDeleteToolbar}
       </Space>
       <Table
         rowKey="id"
         loading={loading}
-        dataSource={list}
+        dataSource={records}
+        pagination={pagination}
+        rowSelection={rowSelection}
         columns={[
           { title: 'ID', dataIndex: 'id', width: 70 },
           { title: '名称', dataIndex: 'name' },

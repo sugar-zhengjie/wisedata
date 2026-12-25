@@ -36,13 +36,14 @@ public class MixedPlanExecutor {
                     .type("job_started")
                     .payload(Map.of("jobs", cat.getPlatformJobRefs()))
                     .build());
-            reply.append("2) 摄取作业已提交，完成后可在对话中继续问数。\n");
-            return AgentResponse.builder()
+            reply.append("2) 摄取作业已提交，Harness 将在完成后自动续跑问数。\n");
+            AgentResponse ingestOnly = AgentResponse.builder()
                     .replyText(reply.toString())
                     .agentUsed(AgentType.ORCHESTRATOR)
                     .events(events)
                     .platformJobRefs(cat.getPlatformJobRefs())
                     .build();
+            return WorkflowTemplates.afterIngestStep(ingestOnly, request.getUserMessage());
         }
         AgentRequest analyticsReq = request.toBuilder().hintedAgent(AgentType.ANALYTICS).build();
         RoutedIntent analyticsRoute = new RoutedIntent(AgentType.ANALYTICS, false, 0.85);

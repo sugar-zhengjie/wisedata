@@ -34,6 +34,18 @@ public class BizKnowledgeTerm {
     @ApiModelProperty(value = "同义词")
     private String synonyms;
 
+    @TableField("metric_code")
+    @ApiModelProperty(value = "映射指标编码（target_type=METRIC）")
+    private String metricCode;
+
+    @TableField("target_type")
+    @ApiModelProperty(value = "消解目标：METRIC | COLUMN")
+    private String targetType;
+
+    @TableField("priority")
+    @ApiModelProperty(value = "匹配优先级，越大越先")
+    private Integer priority;
+
     @TableField("dataset_id")
     @ApiModelProperty(value = "映射数据集ID")
     private Long datasetId;

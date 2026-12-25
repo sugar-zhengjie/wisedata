@@ -110,19 +110,19 @@ export const AGG_FUNCTIONS = ['sum', 'count', 'avg', 'min', 'max']
 
 export const EXECUTION_MODE_OPTIONS: { value: NodeExecutionMode; label: string; hint: string }[] = [
   {
-    value: 'MERGED',
-    label: '结构化 + 补充说明（推荐）',
-    hint: '两者都生效；若冲突，以结构化规则为准',
+    value: 'STRUCTURED',
+    label: '按表单配置执行（推荐）',
+    hint: '运行期仅本地直算，不调用 LLM；补充说明仅供人读',
   },
   {
-    value: 'STRUCTURED',
-    label: '仅结构化规则',
-    hint: '忽略补充说明，完全按表单配置执行',
+    value: 'MERGED',
+    label: '表单 + 补充说明',
+    hint: '运行期仍只执行表单；补充说明与表单冲突时以表单为准',
   },
   {
     value: 'PROMPT',
-    label: '仅补充说明',
-    hint: '忽略结构化表单，按自然语言执行（旧模式）',
+    label: '仅补充说明（需开启运行期 Agent）',
+    hint: '仅当服务端 wisedata.etl.allow-runtime-agent-transform=true 时可用',
   },
 ]
 
@@ -177,6 +177,8 @@ export function defaultNodeConfig(nodeType?: string): Record<string, unknown> {
       }
     case 'MATRIX_TRANSPOSE':
       return { ...base, executionMode: 'STRUCTURED' as NodeExecutionMode, headerColumn: '' }
+    case 'UNION_ROWS':
+      return { ...base, inputKeys: [] as string[] }
     default:
       return base
   }
@@ -213,6 +215,7 @@ export function supportsStructuredConfig(nodeType?: string): boolean {
       'COLUMN_TO_ROW',
       'SORT_ROWS',
       'MATRIX_TRANSPOSE',
+      'UNION_ROWS',
     ] as EtlNodeTypeCode[]
   ).includes(t as EtlNodeTypeCode)
 }

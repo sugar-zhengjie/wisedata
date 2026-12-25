@@ -1,5 +1,9 @@
 package com.wisedata.core.catalog;
 
+import com.wisedata.common.context.ProjectContextHolder;
+import com.wisedata.common.web.PageQuery;
+import com.wisedata.common.web.PageResult;
+import com.wisedata.core.persistence.MapperPage;
 import com.wisedata.core.entity.CatExternalMirror;
 import com.wisedata.core.mapper.CatExternalMirrorMapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -16,10 +20,19 @@ public class ExternalCatalogService {
     private final CatExternalMirrorMapper mapper;
 
     public List<CatExternalMirror> list() {
-        return mapper.selectList(new LambdaQueryWrapper<CatExternalMirror>().orderByDesc(CatExternalMirror::getId));
+        return mapper.selectList(new LambdaQueryWrapper<CatExternalMirror>()
+                .eq(CatExternalMirror::getProjectId, ProjectContextHolder.requireProjectId())
+                .orderByDesc(CatExternalMirror::getId));
+    }
+
+    public PageResult<CatExternalMirror> page(PageQuery query) {
+        return MapperPage.select(mapper, new LambdaQueryWrapper<CatExternalMirror>()
+                .eq(CatExternalMirror::getProjectId, ProjectContextHolder.requireProjectId())
+                .orderByDesc(CatExternalMirror::getId), query);
     }
 
     public CatExternalMirror save(CatExternalMirror mirror) {
+        mirror.setProjectId(ProjectContextHolder.requireProjectId());
         if (mirror.getId() == null) {
             mirror.setCreatedAt(LocalDateTime.now());
             mapper.insert(mirror);

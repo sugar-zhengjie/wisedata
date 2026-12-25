@@ -4,8 +4,11 @@ import com.wisedata.common.auth.ProjectPermission;
 import com.wisedata.common.context.ProjectContextHolder;
 import com.wisedata.common.enums.VectorType;
 import com.wisedata.core.auth.ProjectAuthorizationService;
+import com.wisedata.common.exception.BizException;
+import com.wisedata.core.analytics.TermResolutionService;
 import com.wisedata.core.dataset.DatasetService;
 import com.wisedata.core.entity.BizKnowledgeTerm;
+import com.wisedata.core.entity.DsDatasetColumn;
 import com.wisedata.core.knowledge.dto.KnowledgeTermRequest;
 import com.wisedata.core.mapper.BizKnowledgeTermMapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -37,6 +40,7 @@ public class BusinessKnowledgeService {
     private final AgentVectorStoreService vectorStoreService;
     private final ProjectAuthorizationService projectAuthorizationService;
     private final ObjectProvider<KnowledgeChunkStore> knowledgeChunkStore;
+    private final TermResolutionService termResolutionService;
 
     /**
      * 查询全部业务知识术语。
@@ -49,6 +53,16 @@ public class BusinessKnowledgeService {
                 .orderByDesc(BizKnowledgeTerm::getId));
     }
 
+    public com.wisedata.common.web.PageResult<BizKnowledgeTerm> page(com.wisedata.common.web.PageQuery query,
+                                                                     String keyword) {
+        LambdaQueryWrapper<BizKnowledgeTerm> wrapper = new LambdaQueryWrapper<BizKnowledgeTerm>()
+                .eq(BizKnowledgeTerm::getProjectId, ProjectContextHolder.requireProjectId())
+                .orderByDesc(BizKnowledgeTerm::getId);
+        com.wisedata.core.persistence.KeywordFilters.applyOrLike(
+                wrapper, keyword, BizKnowledgeTerm::getTerm, BizKnowledgeTerm::getDefinition);
+        return com.wisedata.core.persistence.MapperPage.select(termMapper, wrapper, query);
+    }
+
     /**
      * 保存或更新业务知识术语并向量化。
      *
@@ -58,18 +72,37 @@ public class BusinessKnowledgeService {
     @Transactional
     public BizKnowledgeTerm save(KnowledgeTermRequest request) {
         projectAuthorizationService.assertPermission(ProjectPermission.KNOWLEDGE_WRITE);
-        datasetService.assertWarehouseSemanticDataset(request.getDatasetId());
+        String targetType = request.getTargetType() != null ? request.getTargetType() : "COLUMN";
+        if ("COLUMN".equalsIgnoreCase(targetType)) {
+            if (request.getDatasetId() == null) {
+                throw new BizException("COLUMN 类型术语需选择数据集");
+            }
+            datasetService.assertWarehouseSemanticDataset(request.getDatasetId());
+            if (!StringUtils.hasText(request.getColumnName())) {
+                throw new BizException("COLUMN 类型术语需填写字段名");
+            }
+            boolean columnOk = datasetService.listColumns(request.getDatasetId()).stream()
+                    .map(DsDatasetColumn::getColumnName)
+                    .anyMatch(request.getColumnName()::equals);
+            if (!columnOk) {
+                throw new BizException("字段不存在于所选数据集");
+            }
+        }
         BizKnowledgeTerm entity = new BizKnowledgeTerm();
         entity.setId(request.getId());
         entity.setTerm(request.getTerm());
         entity.setDefinition(request.getDefinition());
         entity.setSynonyms(request.getSynonyms());
+        entity.setMetricCode(request.getMetricCode());
+        entity.setTargetType(targetType.toUpperCase());
+        entity.setPriority(request.getPriority() != null ? request.getPriority() : 0);
         entity.setDatasetId(request.getDatasetId());
         entity.setColumnName(request.getColumnName());
         entity.setTableName(request.getTableName());
         entity.setAgentId(request.getAgentId() != null ? request.getAgentId() : "etl");
         entity.setEnabled(request.getEnabled());
         entity.setProjectId(ProjectContextHolder.requireProjectId());
+        termResolutionService.validateTermBinding(entity);
         entity.setUpdatedAt(LocalDateTime.now());
         if (entity.getId() == null) {
             entity.setCreatedAt(LocalDateTime.now());

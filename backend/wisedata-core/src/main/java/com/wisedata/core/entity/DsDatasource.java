@@ -19,6 +19,9 @@ public class DsDatasource {
     @ApiModelProperty(value = "主键ID")
     private Long id;
 
+    @TableField("project_id")
+    private Long projectId;
+
     @TableField("name")
     @ApiModelProperty(value = "数据源名称")
     private String name;

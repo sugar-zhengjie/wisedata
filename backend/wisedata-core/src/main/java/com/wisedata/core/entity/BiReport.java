@@ -14,6 +14,10 @@ public class BiReport {
     private Long id;
     private Long projectId;
     private String sessionKey;
+    /** 问数 workflow 实例 id，与 {@code workflowRunHistory} 对齐 */
+    private Long workflowRunId;
+    /** 会话内用户消息序号（0-based） */
+    private Integer userTurnIndex;
     private String question;
     private String title;
     private String chartType;

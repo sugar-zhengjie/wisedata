@@ -48,7 +48,7 @@
 
 ## 快速开始
 
-1. 本地库初始化（`backend/wisedata-server/src/main/resources/db/`，须在 `db` 目录下执行）：`mysql-wise_data-bootstrap.sql`、`mysql-wise_data_dw-bootstrap.sql`、`postgresql-bootstrap.sql`；库名 **wise_data** / **wise_data_dw** / **wise_data_vector**；见 [deploy/README.md](deploy/README.md)  
+1. 本地库初始化：见 **[docs/DATABASE.md](docs/DATABASE.md)**（`db/mysql-wise_data-bootstrap.sql` 等；须在 `db` 目录执行）；运行与环境见 [deploy/README.md](deploy/README.md)  
 2. 配置 **`wisedata.*`**（`backend/wisedata-server/src/main/resources/application.yml`），API Key：`WISEDATA_API_KEY`  
 3. 仓库根目录：`mvn -pl backend/wisedata-server -am spring-boot:run`  
 4. `cd frontend && npm run dev`；浏览器打开后 **登录**（默认 `admin` / `admin123`，可用 `WISEDATA_ADMIN_PASSWORD` 覆盖）  

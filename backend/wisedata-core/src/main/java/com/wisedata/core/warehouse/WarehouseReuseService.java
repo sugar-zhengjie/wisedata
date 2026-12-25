@@ -43,24 +43,39 @@ public class WarehouseReuseService {
     private final AskReadyProperties askReadyProperties;
 
     public WarehouseBuildPlan plan(String userMessage) {
-        return plan(userMessage, null);
+        return plan(userMessage, null, false);
     }
 
     public WarehouseBuildPlan plan(String userMessage, String ragSearchQuery) {
+        return plan(userMessage, ragSearchQuery, false);
+    }
+
+    /**
+     * @deprecated 与 {@link #plan(String)} / {@link WarehouseBuildPlanService} 对齐，避免 ETL 与问数规划分歧。
+     */
+    @Deprecated
+    public WarehouseBuildPlan planForEtlDraft(String userMessage) {
+        return plan(userMessage, null, false);
+    }
+
+    public WarehouseBuildPlan plan(String userMessage, String ragSearchQuery, boolean skipHybridRag) {
         String q = userMessage != null ? userMessage.trim() : "";
         String ragQ = StringUtils.hasText(ragSearchQuery) ? ragSearchQuery.trim() : q;
+        WarehouseAskIntent intent = WarehouseLayerIntentHelper.classifyIntent(q);
         List<String> evidence = new ArrayList<>();
         if (!StringUtils.hasText(q)) {
             return annotate(WarehouseBuildPlan.builder()
                     .action("CLARIFY")
                     .needClarify(true)
-                    .clarifyHint("请说明要分析的指标、时间范围与维度。")
+                    .clarifyHint(clarifyHintForIntent(intent))
+                    .warehouseIntent(intent.name())
                     .confidence(0)
                     .evidence(evidence)
                     .build(), q);
         }
-        WorkflowTraceContext.setAttribute("traceSource", "warehouse_plan");
-        var rag = hybridKnowledgeRetriever.retrieve(ragQ, null, null);
+        WorkflowTraceContext.setAttribute("traceSource", skipHybridRag ? "etl_draft" : "warehouse_plan");
+        var rag = skipHybridRag ? List.<com.wisedata.core.knowledge.HybridKnowledgeRetriever.RankedChunk>of()
+                : hybridKnowledgeRetriever.retrieve(ragQ, null, null);
         for (var c : rag) {
             if (c.getSummary() != null) {
                 evidence.add(c.getSummary());
@@ -70,6 +85,7 @@ public class WarehouseReuseService {
         boolean ragWeak = rag.isEmpty() && askReadyProperties.isRequireRagEvidenceForBuild();
 
         List<String> targetLayers = WarehouseLayerIntentHelper.resolveTargetLayers(q);
+        evidence.add("warehouse_intent:" + intent.name());
         List<DsDataset> projectSets = datasetService.listWarehouseSemantic();
         Map<String, Long> reuseByLayer = resolveReuseByLayer(q, targetLayers, projectSets, evidence);
 
@@ -119,6 +135,7 @@ public class WarehouseReuseService {
                     .reuseDatasetByLayer(reuseByLayer)
                     .skipLayers(skipLayers)
                     .missingLayers(List.of())
+                    .warehouseIntent(intent.name())
                     .confidence(0.84 + ragBoost)
                     .needClarify(false)
                     .evidence(evidence)
@@ -140,9 +157,10 @@ public class WarehouseReuseService {
                     .reuseDatasetByLayer(reuseByLayer)
                     .skipLayers(skipLayers)
                     .missingLayers(new ArrayList<>(targetLayers))
+                    .warehouseIntent(intent.name())
                     .confidence(conf)
                     .needClarify(clarify)
-                    .clarifyHint(clarify ? "当前项目缺少可复用的分层表，且无 ODS 入口；请先注册 ODS 或说明从哪一层接入。" : null)
+                    .clarifyHint(clarify ? fullBuildClarify(intent) : null)
                     .evidence(evidence)
                     .build(), q);
         }
@@ -163,13 +181,44 @@ public class WarehouseReuseService {
                 .reuseDatasetByLayer(reuseByLayer)
                 .skipLayers(skipLayers)
                 .missingLayers(buildLayers)
+                .warehouseIntent(intent.name())
                 .confidence(conf)
                 .needClarify(clarify)
-                .clarifyHint(clarify ? (ragWeak
-                        ? "未检索到足够知识片段，请补充指标、时间范围与维度。"
-                        : "将复用 " + reuseByLayer.keySet() + "，并仅为 " + buildLayers + " 生成 ETL；请确认口径与时间范围。") : null)
+                .clarifyHint(clarify ? partialBuildClarify(intent, ragWeak, reuseByLayer, buildLayers) : null)
                 .evidence(evidence)
                 .build(), q);
+    }
+
+    private static String clarifyHintForIntent(WarehouseAskIntent intent) {
+        return switch (intent) {
+            case CLEANING_TO_DWD -> "请说明要清洗的 ODS 表、过滤规则或目标 DWD 表名。";
+            case ANALYTICS_AGGREGATE -> "请说明要汇总/统计的指标、时间范围与维度（将优先使用 DWS/ADS）。";
+            case ANALYTICS_DETAIL -> "请说明要分析的指标、时间范围与维度（默认收敛到 DWS 汇总层）。";
+        };
+    }
+
+    private static String fullBuildClarify(WarehouseAskIntent intent) {
+        if (intent == WarehouseAskIntent.CLEANING_TO_DWD) {
+            return "当前缺少 ODS 或 DWD；请先注册 ODS，再通过 ETL/AI 清洗生成 DWD（指标与维度将在 DWD 入仓后自动发现）。";
+        }
+        if (intent == WarehouseAskIntent.ANALYTICS_AGGREGATE) {
+            return "当前项目缺少汇总层（DWS/ADS）可复用表；请先自 ODS 建 DWD，再收敛到 DWS 或说明从哪一层接入。";
+        }
+        return "当前项目缺少可复用的分层表，且无 ODS 入口；请先注册 ODS 或说明从哪一层接入。";
+    }
+
+    private static String partialBuildClarify(WarehouseAskIntent intent, boolean ragWeak,
+                                             Map<String, Long> reuseByLayer, List<String> buildLayers) {
+        if (ragWeak) {
+            return "未检索到足够知识片段，请补充指标、时间范围与维度。";
+        }
+        if (intent == WarehouseAskIntent.CLEANING_TO_DWD) {
+            return "将复用 " + reuseByLayer.keySet() + "，并为 " + buildLayers + " 生成 ODS→DWD 清洗 ETL；完成后自动语义发现。";
+        }
+        if (intent == WarehouseAskIntent.ANALYTICS_AGGREGATE) {
+            return "将复用 " + reuseByLayer.keySet() + "，并为 " + buildLayers + " 生成汇总层 ETL；问数将使用 DWS/ADS 已发布指标。";
+        }
+        return "将复用 " + reuseByLayer.keySet() + "，并为 " + buildLayers + " 生成 ETL（问数结果默认登记在 DWS）；请确认口径与时间范围。";
     }
 
     private static WarehouseBuildPlan annotate(WarehouseBuildPlan plan, String question) {

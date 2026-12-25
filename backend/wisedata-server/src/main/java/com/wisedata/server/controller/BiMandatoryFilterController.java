@@ -1,5 +1,7 @@
 package com.wisedata.server.controller;
 
+import com.wisedata.common.web.PageQuery;
+import com.wisedata.common.web.PageResult;
 import com.wisedata.common.web.R;
 import com.wisedata.core.analytics.MandatoryFilterService;
 import com.wisedata.core.entity.BiMandatoryFilter;
@@ -23,8 +25,10 @@ public class BiMandatoryFilterController {
     private final MandatoryFilterService mandatoryFilterService;
 
     @GetMapping
-    public R<List<BiMandatoryFilter>> list(@RequestParam(required = false) Long datasetId) {
-        return R.ok(mandatoryFilterService.list(datasetId));
+    public R<PageResult<BiMandatoryFilter>> list(@RequestParam(required = false) Long datasetId,
+                                                 @RequestParam(defaultValue = "1") Long page,
+                                                 @RequestParam(defaultValue = "20") Long size) {
+        return R.ok(mandatoryFilterService.page(datasetId, PageQuery.of(page, size)));
     }
 
     @PostMapping

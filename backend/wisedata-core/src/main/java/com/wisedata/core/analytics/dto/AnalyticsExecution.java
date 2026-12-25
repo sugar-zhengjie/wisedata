@@ -1,5 +1,6 @@
 package com.wisedata.core.analytics.dto;
 
+import com.wisedata.common.enums.AnalyticsDegradeCode;
 import lombok.Data;
 
 import java.util.ArrayList;
@@ -24,4 +25,10 @@ public class AnalyticsExecution {
     private AnalyticsDegradeCode degradeCode = AnalyticsDegradeCode.NONE;
     private String userMessage;
     private boolean rowPoliciesApplied;
+    private AnalyticsProvenance provenance;
+    private boolean mandatoryFilterApplied;
+    /** 问数管线判定：需先入仓才能可靠回答 */
+    private boolean requiresWarehouse;
+    /** 可行性结论：OK / MISSING_SCHEMA / LAYER_NOT_READY / NEEDS_WAREHOUSE 等 */
+    private String feasibilityOutcome;
 }

@@ -17,6 +17,9 @@ public class PlatformProject {
     private String name;
     private String remark;
     private Boolean enabled;
+    /** 开启后该项目 ETL 提交即自动审批通过并 FULL 运行 */
+    @TableField("etl_auto_approve")
+    private Boolean etlAutoApprove;
     @TableField("created_at")
     private LocalDateTime createdAt;
     @TableField("updated_at")

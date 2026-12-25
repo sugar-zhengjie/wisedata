@@ -1,5 +1,7 @@
 package com.wisedata.server.controller;
 
+import com.wisedata.common.web.PageQuery;
+import com.wisedata.common.web.PageResult;
 import com.wisedata.common.web.R;
 import com.wisedata.core.catalog.*;
 import com.wisedata.core.catalog.dto.VolumeRequest;
@@ -8,7 +10,6 @@ import com.wisedata.core.volume.VolumeIngestService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 
-import java.util.List;
 import java.util.Map;
 
 @RestController
@@ -24,8 +25,9 @@ public class CatalogController {
     private final VolumeIngestService volumeIngestService;
 
     @GetMapping("/volumes")
-    public R<List<CatVolume>> listVolumes() {
-        return R.ok(volumeCatalogService.listVolumes());
+    public R<PageResult<CatVolume>> listVolumes(@RequestParam(defaultValue = "1") Long page,
+                                                @RequestParam(defaultValue = "20") Long size) {
+        return R.ok(volumeCatalogService.pageVolumes(PageQuery.of(page, size)));
     }
 
     @PostMapping("/volumes")
@@ -40,8 +42,10 @@ public class CatalogController {
     }
 
     @GetMapping("/volumes/{id}/objects")
-    public R<List<CatVolumeObject>> objects(@PathVariable Long id) {
-        return R.ok(volumeCatalogService.listObjects(id));
+    public R<PageResult<CatVolumeObject>> objects(@PathVariable Long id,
+                                                  @RequestParam(defaultValue = "1") Long page,
+                                                  @RequestParam(defaultValue = "20") Long size) {
+        return R.ok(volumeCatalogService.pageObjects(id, PageQuery.of(page, size)));
     }
 
     @PostMapping("/volumes/{id}/ingest")
@@ -52,8 +56,10 @@ public class CatalogController {
     }
 
     @GetMapping("/ingest")
-    public R<List<IngestJob>> listIngest(@RequestParam(required = false) Long volumeId) {
-        return R.ok(volumeIngestService.listJobs(volumeId));
+    public R<PageResult<IngestJob>> listIngest(@RequestParam(required = false) Long volumeId,
+                                               @RequestParam(defaultValue = "1") Long page,
+                                               @RequestParam(defaultValue = "20") Long size) {
+        return R.ok(volumeIngestService.pageJobs(volumeId, PageQuery.of(page, size)));
     }
 
     @GetMapping("/ingest/{id}")
@@ -62,8 +68,9 @@ public class CatalogController {
     }
 
     @GetMapping("/tables")
-    public R<List<CatTableAsset>> tables() {
-        return R.ok(tableCatalogService.list());
+    public R<PageResult<CatTableAsset>> tables(@RequestParam(defaultValue = "1") Long page,
+                                               @RequestParam(defaultValue = "20") Long size) {
+        return R.ok(tableCatalogService.page(PageQuery.of(page, size)));
     }
 
     @PostMapping("/tables")
@@ -72,8 +79,9 @@ public class CatalogController {
     }
 
     @GetMapping("/models")
-    public R<List<CatModelAsset>> models() {
-        return R.ok(modelCatalogService.list());
+    public R<PageResult<CatModelAsset>> models(@RequestParam(defaultValue = "1") Long page,
+                                              @RequestParam(defaultValue = "20") Long size) {
+        return R.ok(modelCatalogService.page(PageQuery.of(page, size)));
     }
 
     @PostMapping("/models")
@@ -87,8 +95,9 @@ public class CatalogController {
     }
 
     @GetMapping("/external")
-    public R<List<CatExternalMirror>> external() {
-        return R.ok(externalCatalogService.list());
+    public R<PageResult<CatExternalMirror>> external(@RequestParam(defaultValue = "1") Long page,
+                                                     @RequestParam(defaultValue = "20") Long size) {
+        return R.ok(externalCatalogService.page(PageQuery.of(page, size)));
     }
 
     @PostMapping("/external")
@@ -102,8 +111,9 @@ public class CatalogController {
     }
 
     @GetMapping("/lineage")
-    public R<List<CatLineageEdge>> lineage() {
-        return R.ok(lineageService.list());
+    public R<PageResult<CatLineageEdge>> lineage(@RequestParam(defaultValue = "1") Long page,
+                                                 @RequestParam(defaultValue = "20") Long size) {
+        return R.ok(lineageService.page(PageQuery.of(page, size)));
     }
 
     @PostMapping("/lineage")

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Button, Layout, Menu, Input, Select, Space, theme, Typography, type MenuProps } from 'antd'
+import { Alert, Button, Layout, Menu, Select, Space, theme, Typography, type MenuProps } from 'antd'
 import {
   ApiOutlined,
   DatabaseOutlined,
@@ -15,18 +15,21 @@ import {
   FolderOpenOutlined,
   AuditOutlined,
   CloudSyncOutlined,
-  TeamOutlined,
-  ProjectOutlined,
   ShareAltOutlined,
+  SyncOutlined,
   SafetyCertificateOutlined,
   BarChartOutlined,
   PieChartOutlined,
 } from '@ant-design/icons'
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom'
-import { getApiKey, getProjectCode, setApiKey, setProjectCode } from '../api/client'
-import { authApi, projectApi } from '../api'
-import type { PlatformProject, PlatformUser } from '../api/types'
+import { getProjectCode, setProjectCode, isProjectAllowed } from '../api/client'
+import { authApi } from '../api'
+import type { AuthMenuNode, PlatformProject, PlatformUser } from '../api/types'
 import { BRAND } from '../brand'
+import { workbenchStore, useWorkbenchActivity } from '../stores/workbenchStore'
+import { WorkbenchVisibleProvider } from '../context/workbenchVisibility'
+import WorkbenchPage from '../pages/WorkbenchPage'
+import { buildAntdMenuItems } from './iam/buildAntdMenu'
 
 const { Header, Sider, Content } = Layout
 
@@ -71,6 +74,7 @@ const menuItems: MenuProps['items'] = [
       { key: '/datasources', icon: <DatabaseOutlined />, label: <Link to="/datasources">数据源</Link> },
       { key: '/datasets', icon: <TableOutlined />, label: <Link to="/datasets">数据集</Link> },
       { key: '/warehouse/planning', icon: <TableOutlined />, label: <Link to="/warehouse/planning">数仓规划</Link> },
+      { key: '/warehouse/ods-to-dwd', icon: <TableOutlined />, label: <Link to="/warehouse/ods-to-dwd">AI 清洗到 DWD</Link> },
       { key: '/etl/flows', icon: <NodeIndexOutlined />, label: <Link to="/etl/flows">数据清洗 ETL</Link> },
       { key: '/etl/jobs', icon: <DeploymentUnitOutlined />, label: <Link to="/etl/jobs">ETL 作业</Link> },
     ],
@@ -132,19 +136,8 @@ const menuItems: MenuProps['items'] = [
         label: <Link to="/security/guardrails">Agent 安全</Link>,
       },
       { key: '/platform/jobs', icon: <CloudSyncOutlined />, label: <Link to="/platform/jobs">平台作业</Link> },
+      { key: '/analytics/flywheel', icon: <SyncOutlined />, label: <Link to="/analytics/flywheel">数据飞轮</Link> },
       { key: '/harness/eval', icon: <AuditOutlined />, label: <Link to="/harness/eval">Harness 评测</Link> },
-    ],
-  },
-]
-
-const adminMenuItems: MenuProps['items'] = [
-  {
-    type: 'group',
-    label: '平台管理',
-    children: [
-      { key: '/admin/users', icon: <TeamOutlined />, label: <Link to="/admin/users">用户管理</Link> },
-      { key: '/admin/projects', icon: <ProjectOutlined />, label: <Link to="/admin/projects">项目管理</Link> },
-      { key: '/admin/project-members', icon: <TeamOutlined />, label: <Link to="/admin/project-members">项目成员</Link> },
     ],
   },
 ]
@@ -155,15 +148,39 @@ export default function AppLayout() {
   const { token } = theme.useToken()
   const isWorkbench =
     location.pathname.startsWith(BRAND.workbenchPath) || location.pathname.startsWith('/buddy')
+  const workbenchActivity = useWorkbenchActivity()
+  const showWorkbenchBanner = workbenchActivity.busy && !isWorkbench
   const isQuality = location.pathname.startsWith('/quality')
   /** 顶栏下通栏画布：灰底 + 页内自管留白，避免 Layout 外边距形成顶上一片灰 */
   const isCanvasPage =
     isQuality || /^\/etl\/flows\/(new|\d+)$/.test(location.pathname)
 
+  const [everWorkbench, setEverWorkbench] = useState(isWorkbench)
+  const [workbenchEpoch, setWorkbenchEpoch] = useState(0)
+
+  useEffect(() => {
+    if (isWorkbench) setEverWorkbench(true)
+  }, [isWorkbench])
+
+  useEffect(() => {
+    const onProjectChange = () => {
+      workbenchStore.reset()
+      setEverWorkbench(false)
+      setWorkbenchEpoch((n) => n + 1)
+      try {
+        localStorage.removeItem('wisedata.workbench.sessionKey')
+      } catch {
+        /* ignore */
+      }
+    }
+    window.addEventListener('wisedata-project-change', onProjectChange)
+    return () => window.removeEventListener('wisedata-project-change', onProjectChange)
+  }, [])
+
   const contentStyle = useMemo(() => {
     const base = { flex: 1, minHeight: 0, margin: 0, overflowX: 'hidden' as const }
     if (isWorkbench) {
-      return { ...base, padding: 0, overflow: 'hidden' as const }
+      return { ...base, padding: 0, overflow: 'hidden' as const, display: 'flex' as const, flexDirection: 'column' as const }
     }
     if (isCanvasPage) {
       return { ...base, padding: 0, overflowY: 'auto' as const, background: '#f5f5f5' }
@@ -176,15 +193,40 @@ export default function AppLayout() {
     }
   }, [isWorkbench, isCanvasPage, token.colorBgContainer])
 
-  const [apiKey, setApiKeyState] = useState(getApiKey())
   const [projects, setProjects] = useState<PlatformProject[]>([])
+  const loadAccessibleProjects = () => {
+    authApi.myProjects().then((list) => {
+      setProjects(list.map((p) => ({ id: p.id ?? 0, code: p.code, name: p.name ?? p.code })))
+      const code = getProjectCode()
+      if (code && !list.some((p) => p.code === code) && list.length === 1) {
+        setProjectCode(list[0].code)
+        setProjectCodeState(list[0].code)
+      } else if (code && list.length > 1 && !list.some((p) => p.code === code)) {
+        navigate('/select-project', { replace: true })
+      }
+    }).catch(() => setProjects([]))
+  }
   const [projectCode, setProjectCodeState] = useState(getProjectCode())
   const [currentUser, setCurrentUser] = useState<PlatformUser | null>(null)
-  const [openKeys, setOpenKeys] = useState<string[]>(['semantic-submenu'])
+  const [openKeys, setOpenKeys] = useState<string[]>(['semantic_sub'])
+  const [serverMenus, setServerMenus] = useState<AuthMenuNode[] | null>(null)
+
+  const loadMenus = () => {
+    authApi
+      .menus()
+      .then((r) => setServerMenus(r.menus ?? []))
+      .catch(() => setServerMenus(null))
+  }
 
   useEffect(() => {
-    projectApi.list().then(setProjects).catch(() => setProjects([]))
+    loadAccessibleProjects()
     authApi.me().then((u) => u.authenticated && setCurrentUser(u)).catch(() => setCurrentUser(null))
+    loadMenus()
+    const onProjectChange = () => {
+      loadMenus()
+    }
+    window.addEventListener('wisedata-project-change', onProjectChange)
+    return () => window.removeEventListener('wisedata-project-change', onProjectChange)
   }, [])
 
   useEffect(() => {
@@ -192,17 +234,16 @@ export default function AppLayout() {
       location.pathname.startsWith('/semantic')
       || location.pathname.startsWith('/unity/semantics')
     ) {
-      setOpenKeys((prev) => (prev.includes('semantic-submenu') ? prev : [...prev, 'semantic-submenu']))
+      setOpenKeys((prev) => (prev.includes('semantic_sub') ? prev : [...prev, 'semantic_sub']))
     }
   }, [location.pathname])
 
-  const menuWithAdmin = useMemo(
-    () => [
-      ...(menuItems ?? []),
-      ...(currentUser?.platformAdmin ? (adminMenuItems ?? []) : []),
-    ],
-    [currentUser?.platformAdmin],
-  )
+  const menuWithAdmin = useMemo(() => {
+    if (serverMenus && serverMenus.length > 0) {
+      return buildAntdMenuItems(serverMenus)
+    }
+    return menuItems ?? []
+  }, [serverMenus])
 
   const selected = useMemo(() => {
     const paths = collectMenuRouteKeys(menuWithAdmin).sort((a, b) => b.length - a.length)
@@ -281,29 +322,53 @@ export default function AppLayout() {
             ) : null}
             <Button size="small" onClick={() => void logout()}>退出</Button>
             <Select
-              style={{ width: 160 }}
-              value={projectCode}
-              options={projects.map((p) => ({ value: p.code, label: p.name }))}
+              style={{ width: 200 }}
+              placeholder="选择项目"
+              value={projects.length && isProjectAllowed(projectCode, projects) ? projectCode : undefined}
+              options={projects.map((p) => ({ value: p.code, label: `${p.name} (${p.code})` }))}
               onChange={(v) => {
                 setProjectCodeState(v)
                 setProjectCode(v)
-                window.dispatchEvent(new Event('wisedata-project-change'))
+                navigate('/')
               }}
-            />
-            <Input.Password
-              style={{ width: 220 }}
-              placeholder="X-API-Key"
-              value={apiKey}
-              onChange={(e) => {
-                setApiKeyState(e.target.value)
-                setApiKey(e.target.value)
-              }}
-              visibilityToggle
             />
           </Space>
         </Header>
+        {showWorkbenchBanner ? (
+          <Alert
+            type="info"
+            showIcon
+            banner
+            style={{ flexShrink: 0 }}
+            message={(
+              <Space size="middle">
+                <span>{workbenchActivity.label}</span>
+                <Link to={workbenchActivity.sessionKey ? `${BRAND.workbenchPath}?session=${encodeURIComponent(workbenchActivity.sessionKey)}` : BRAND.workbenchPath}>
+                  返回问数工作台
+                </Link>
+              </Space>
+            )}
+          />
+        ) : null}
         <Content style={contentStyle}>
-          <Outlet />
+          <WorkbenchVisibleProvider visible={isWorkbench}>
+            {everWorkbench ? (
+              <div
+                className="workbench-keepalive-shell"
+                style={{
+                  display: isWorkbench ? 'flex' : 'none',
+                  flex: isWorkbench ? 1 : undefined,
+                  minHeight: 0,
+                  flexDirection: 'column',
+                }}
+              >
+                <WorkbenchPage key={workbenchEpoch} />
+              </div>
+            ) : null}
+            <div style={{ display: isWorkbench ? 'none' : 'block' }}>
+              <Outlet />
+            </div>
+          </WorkbenchVisibleProvider>
         </Content>
       </Layout>
     </Layout>

@@ -12,6 +12,32 @@ export function getProjectCode(): string {
 
 export function setProjectCode(code: string) {
   localStorage.setItem(PROJECT_CODE_STORAGE, code)
+  window.dispatchEvent(new Event('wisedata-project-change'))
+}
+
+export type ProjectChoice = { code: string; name?: string }
+
+/** 若当前缓存项目不在可访问列表中则返回 false，需重新选择 */
+export function isProjectAllowed(code: string, accessible: ProjectChoice[]): boolean {
+  return accessible.some((p) => p.code === code)
+}
+
+/**
+ * 登录后解析应进入的项目：唯一则自动选中；已缓存且仍有效则保留；否则需选择页。
+ */
+export function resolveProjectAfterLogin(accessible: ProjectChoice[]): 'pick' | 'ok' {
+  if (!accessible.length) {
+    return 'pick'
+  }
+  const current = getProjectCode()
+  if (current && isProjectAllowed(current, accessible)) {
+    return 'ok'
+  }
+  if (accessible.length === 1) {
+    setProjectCode(accessible[0].code)
+    return 'ok'
+  }
+  return 'pick'
 }
 const API_KEY_STORAGE_LEGACY = 'shupilot-api-key'
 const API_KEY_STORAGE_LEGACY2 = 'data-agent-api-key'
@@ -42,6 +68,20 @@ export function clearAuthToken() {
   localStorage.removeItem(AUTH_TOKEN_STORAGE)
 }
 
+/** 问数 / 直接问数 / 再检查等长耗时编排（与后端同步执行一致） */
+export const CONVERSATION_LONG_MS = 600_000
+
+export type HttpConfigWithToast = import('axios').AxiosRequestConfig & { skipErrorToast?: boolean }
+
+export function conversationLongHttpConfig(): HttpConfigWithToast {
+  return { timeout: CONVERSATION_LONG_MS, skipErrorToast: true }
+}
+
+export function isHttpTimeoutError(e: unknown): boolean {
+  const ax = e as { code?: string; message?: string }
+  return ax.code === 'ECONNABORTED' || /timeout/i.test(ax.message ?? '')
+}
+
 export const http = axios.create({
   baseURL: '/api',
   timeout: 120000,
@@ -70,6 +110,9 @@ http.interceptors.response.use(
     return response
   },
   (error) => {
+    if ((error.config as { skipErrorToast?: boolean } | undefined)?.skipErrorToast) {
+      return Promise.reject(error)
+    }
     const msg = error.code === 'ECONNABORTED'
       ? '请求超时，请稍后重试'
       : (error.response?.data?.message || error.message || '网络错误')

@@ -58,4 +58,20 @@ public class EtlJobRun {
     @TableField("node_logic_hashes_json")
     @ApiModelProperty(value = "各节点 nodeKey->逻辑指纹 JSON，用于增量预览复用")
     private String nodeLogicHashesJson;
+
+    @TableField(exist = false)
+    @ApiModelProperty(value = "进度节点 key（运行中或失败时由接口填充）")
+    private String progressNodeKey;
+
+    @TableField(exist = false)
+    @ApiModelProperty(value = "进度节点名称")
+    private String progressNodeName;
+
+    @TableField(exist = false)
+    @ApiModelProperty(value = "进度节点状态 RUNNING/FAILED 等")
+    private String progressNodeStatus;
+
+    @TableField(exist = false)
+    @ApiModelProperty(value = "进度节点错误摘要")
+    private String progressNodeError;
 }

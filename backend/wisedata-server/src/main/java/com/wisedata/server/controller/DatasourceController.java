@@ -2,6 +2,8 @@ package com.wisedata.server.controller;
 
 
 
+import com.wisedata.common.web.PageQuery;
+import com.wisedata.common.web.PageResult;
 import com.wisedata.common.web.R;
 
 import com.wisedata.core.datasource.DatasourceService;
@@ -47,13 +49,15 @@ public class DatasourceController {
      */
     @GetMapping
 
-    public R<List<DsDatasource>> list() {
+    public R<PageResult<DsDatasource>> list(@RequestParam(defaultValue = "1") Long page,
+                                             @RequestParam(defaultValue = "20") Long size,
+                                             @RequestParam(required = false) String keyword) {
 
-        List<DsDatasource> list = datasourceService.list();
+        PageResult<DsDatasource> result = datasourceService.page(PageQuery.of(page, size), keyword);
 
-        list.forEach(SensitiveDataSanitizer::maskDatasource);
+        result.getRecords().forEach(SensitiveDataSanitizer::maskDatasource);
 
-        return R.ok(list);
+        return R.ok(result);
 
     }
 
@@ -150,9 +154,12 @@ public class DatasourceController {
      */
     @GetMapping("/{id}/tables")
 
-    public R<List<String>> tables(@PathVariable Long id, @RequestParam(required = false) String schema) {
+    public R<PageResult<String>> tables(@PathVariable Long id,
+                                        @RequestParam(required = false) String schema,
+                                        @RequestParam(defaultValue = "1") Long page,
+                                        @RequestParam(defaultValue = "20") Long size) {
 
-        return R.ok(datasourceService.listTables(id, schema));
+        return R.ok(datasourceService.pageTables(id, schema, PageQuery.of(page, size)));
 
     }
 

@@ -1,6 +1,7 @@
 package com.wisedata.core.semantic;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.wisedata.common.context.ProjectContextHolder;
 import com.wisedata.core.entity.SemDimension;
 import com.wisedata.core.entity.SemEntity;
 import com.wisedata.core.entity.SemMetric;
@@ -23,11 +24,15 @@ public class UnityOntologyService {
     private final SemDimensionMapper dimensionMapper;
 
     public Map<String, Object> exportOntology() {
+        long projectId = ProjectContextHolder.requireProjectId();
         List<SemEntity> entities = entityMapper.selectList(new LambdaQueryWrapper<SemEntity>()
+                .eq(SemEntity::getProjectId, projectId)
                 .orderByDesc(SemEntity::getId));
         List<SemMetric> metrics = metricMapper.selectList(new LambdaQueryWrapper<SemMetric>()
+                .eq(SemMetric::getProjectId, projectId)
                 .orderByDesc(SemMetric::getId));
         List<SemDimension> dimensions = dimensionMapper.selectList(new LambdaQueryWrapper<SemDimension>()
+                .eq(SemDimension::getProjectId, projectId)
                 .orderByDesc(SemDimension::getId));
         Map<String, Object> m = new HashMap<>();
         m.put("entities", entities);

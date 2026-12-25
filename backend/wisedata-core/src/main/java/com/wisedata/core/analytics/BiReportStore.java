@@ -3,6 +3,7 @@ package com.wisedata.core.analytics;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.wisedata.common.bi.BiChartAutoSaveGate;
 import com.wisedata.common.context.ProjectAuthContextHolder;
 import com.wisedata.common.context.ProjectContextHolder;
 import com.wisedata.common.context.UserContextHolder;
@@ -10,9 +11,14 @@ import com.wisedata.common.exception.BizException;
 import com.wisedata.core.analytics.dto.AnalyticsExecution;
 import com.wisedata.core.analytics.dto.AnalyticsFilter;
 import com.wisedata.core.analytics.dto.AnalyticsQuery;
+import com.wisedata.core.entity.BiDashboardItem;
 import com.wisedata.core.entity.BiReport;
+import com.wisedata.core.mapper.BiDashboardItemMapper;
 import com.wisedata.core.mapper.BiReportMapper;
+import com.wisedata.common.event.BiReportSavedEvent;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
@@ -22,26 +28,50 @@ import java.time.LocalDateTime;
 public class BiReportStore {
 
     private final BiReportMapper biReportMapper;
+    private final BiDashboardItemMapper dashboardItemMapper;
     private final AnalyticsExecutionService analyticsExecutionService;
     private final ObjectMapper objectMapper;
+    private final ApplicationEventPublisher applicationEventPublisher;
+    private final ObjectProvider<BiChartAutoSaveGate> autoSaveGate;
 
     public BiReport upsert(String sessionKey, AnalyticsExecution execution) {
+        return upsert(sessionKey, null, null, execution);
+    }
+
+    public BiReport upsert(String sessionKey, Long workflowRunId, Integer userTurnIndex, AnalyticsExecution execution) {
         if (execution == null || !execution.isSuccess() || execution.getChart() == null || execution.getQuery() == null) {
+            return null;
+        }
+        BiChartAutoSaveGate gate = autoSaveGate.getIfAvailable();
+        if (gate != null && sessionKey != null && !sessionKey.isBlank() && !gate.allowPersist(sessionKey)) {
             return null;
         }
         long projectId = ProjectContextHolder.requireProjectId();
         BiReport report = null;
         if (sessionKey != null && !sessionKey.isBlank()) {
-            report = biReportMapper.selectOne(new LambdaQueryWrapper<BiReport>()
+            LambdaQueryWrapper<BiReport> q = new LambdaQueryWrapper<BiReport>()
                     .eq(BiReport::getProjectId, projectId)
-                    .eq(BiReport::getSessionKey, sessionKey)
-                    .last("LIMIT 1"));
+                    .eq(BiReport::getSessionKey, sessionKey);
+            if (workflowRunId != null) {
+                q.eq(BiReport::getWorkflowRunId, workflowRunId);
+            } else {
+                q.isNull(BiReport::getWorkflowRunId).last("LIMIT 1");
+            }
+            report = biReportMapper.selectOne(q);
         }
         if (report == null) {
             report = new BiReport();
             report.setProjectId(projectId);
             report.setSessionKey(sessionKey);
+            report.setWorkflowRunId(workflowRunId);
+            report.setUserTurnIndex(userTurnIndex);
             report.setCreatedAt(LocalDateTime.now());
+        }
+        if (workflowRunId != null) {
+            report.setWorkflowRunId(workflowRunId);
+        }
+        if (userTurnIndex != null) {
+            report.setUserTurnIndex(userTurnIndex);
         }
         fill(report, execution);
         stampSavedPrincipal(report);
@@ -49,6 +79,12 @@ public class BiReportStore {
             biReportMapper.insert(report);
         } else {
             biReportMapper.updateById(report);
+        }
+        if (sessionKey != null && !sessionKey.isBlank()) {
+            applicationEventPublisher.publishEvent(new BiReportSavedEvent(
+                    this, sessionKey, report.getId(),
+                    execution.getQuery().getQuestion(), report.getWorkflowRunId(),
+                    com.wisedata.common.context.ProjectContextHolder.get()));
         }
         return report;
     }
@@ -114,6 +150,13 @@ public class BiReportStore {
             throw new BizException("report not found");
         }
         return report;
+    }
+
+    public void delete(Long reportId) {
+        require(reportId);
+        dashboardItemMapper.delete(new LambdaQueryWrapper<BiDashboardItem>()
+                .eq(BiDashboardItem::getReportId, reportId));
+        biReportMapper.deleteById(reportId);
     }
 
     public void updateSchedule(Long reportId, String cron, String timezone) {

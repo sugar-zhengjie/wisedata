@@ -17,4 +17,12 @@ public class EtlProperties {
     private boolean requireApprovalForFull = true;
     private boolean reapprovalOnGraphChange = true;
     private boolean allowPreviewWithoutApproval = true;
+    /**
+     * 来自问数建仓（{@code source_session_key} / plan= 描述）且节点无结构化配置时，变换节点直接透传上游数据，不调 LLM。
+     */
+    private boolean passthroughAskWarehouseTransformNodes = true;
+    /**
+     * 运行期是否允许加工节点走 QueryClarify + EtlCleanAgent（每节点多轮 LLM）。默认关闭：仅按 node_config_json 本地直算。
+     */
+    private boolean allowRuntimeAgentTransform = false;
 }

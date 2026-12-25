@@ -3,30 +3,36 @@ import { useEffect, useState } from 'react'
 import RowPolicyPanel from '../components/bi/RowPolicyPanel'
 import { datasetApi, semanticApi } from '../api'
 import type { DsDataset, SemBinding } from '../api/types'
+import { useListBatchDelete } from '../hooks/useListBatchDelete'
+import { usePagedList } from '../hooks/usePagedList'
 
 export default function SemanticBindingsPage() {
-  const [data, setData] = useState<SemBinding[]>([])
-  const [datasets, setDatasets] = useState<DsDataset[]>([])
   const [filterDs, setFilterDs] = useState<number | undefined>()
+  const { records, loading, pagination, reload } = usePagedList(
+    (page, size) => semanticApi.pageBindings({ page, size, datasetId: filterDs }),
+    [filterDs],
+  )
+  const [datasets, setDatasets] = useState<DsDataset[]>([])
   const [open, setOpen] = useState(false)
   const [form] = Form.useForm()
-
-  const load = () => semanticApi.listBindings(filterDs).then(setData)
 
   useEffect(() => {
     datasetApi.listWarehouse().then(setDatasets)
   }, [])
 
-  useEffect(() => {
-    load()
-  }, [filterDs])
+  const { rowSelection, batchDeleteToolbar } = useListBatchDelete<SemBinding>({
+    onDeleteOne: (id) => semanticApi.deleteBinding(id),
+    onAfter: reload,
+    resetDeps: [filterDs],
+  })
 
   return (
     <>
-      <div style={{ marginBottom: 16, display: 'flex', gap: 8 }}>
+      <div style={{ marginBottom: 16, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
         <Button type="primary" onClick={() => { form.resetFields(); setOpen(true) }}>
           新建绑定（人工）
         </Button>
+        {batchDeleteToolbar}
         <Select
           allowClear
           placeholder="按数据集筛选"
@@ -38,7 +44,10 @@ export default function SemanticBindingsPage() {
       </div>
       <Table
         rowKey="id"
-        dataSource={data}
+        loading={loading}
+        dataSource={records}
+        pagination={pagination}
+        rowSelection={rowSelection}
         columns={[
           { title: 'ID', dataIndex: 'id' },
           { title: '逻辑类型', dataIndex: 'logicalType' },
@@ -54,7 +63,7 @@ export default function SemanticBindingsPage() {
           {
             title: '操作',
             render: (_, row) => (
-              <Popconfirm title="删除绑定？" onConfirm={() => semanticApi.deleteBinding(row.id!).then(load)}>
+              <Popconfirm title="删除绑定？" onConfirm={() => semanticApi.deleteBinding(row.id!).then(reload)}>
                 <Button size="small" danger>删除</Button>
               </Popconfirm>
             ),
@@ -68,7 +77,7 @@ export default function SemanticBindingsPage() {
         onOk={async () => {
           await semanticApi.saveBinding(await form.validateFields())
           setOpen(false)
-          load()
+          reload()
         }}
       >
         <Form form={form} layout="vertical" initialValues={{ logicalType: 'METRIC', status: 'DRAFT', origin: 'MANUAL' }}>

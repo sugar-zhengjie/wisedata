@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project version="4">
+  <component name="CompilerConfiguration">
+    <annotationProcessing>
+      <profile default="true" name="Default" enabled="true" />
+      <profile name="Maven default annotation processors profile" enabled="true">
+        <sourceOutputDir name="target/generated-sources/annotations" />
+        <sourceTestOutputDir name="target/generated-test-sources/test-annotations" />
+        <outputRelativeToContentRoot value="true" />
+        <module name="wisedata-server" />
+        <module name="analytics-agent" />
+        <module name="agent-stub" />
+        <module name="catalog-agent" />
+        <module name="wisedata-common" />
+        <module name="wisedata-core" />
+        <module name="semantic-agent" />
+        <module name="multimodal-agent" />
+        <module name="governance-agent" />
+        <module name="etl-agent" />
+        <module name="wisedata-harness" />
+      </profile>
+    </annotationProcessing>
+    <bytecodeTargetLevel target="21">
+      <module name="data-agent-common" target="21" />
+      <module name="data-agent-core" target="21" />
+      <module name="data-agent-server" target="21" />
+    </bytecodeTargetLevel>
+  </component>
+  <component name="JavacSettings">
+    <option name="ADDITIONAL_OPTIONS_OVERRIDE">
+      <module name="agent-stub" options="-parameters" />
+      <module name="analytics-agent" options="-parameters" />
+      <module name="catalog-agent" options="-parameters" />
+      <module name="etl-agent" options="-parameters" />
+      <module name="governance-agent" options="-parameters" />
+      <module name="multimodal-agent" options="-parameters" />
+      <module name="semantic-agent" options="-parameters" />
+      <module name="wisedata-common" options="-parameters" />
+      <module name="wisedata-core" options="-parameters" />
+      <module name="wisedata-harness" options="-parameters" />
+      <module name="wisedata-server" options="-parameters" />
+    </option>
+  </component>
+</project>

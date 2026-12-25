@@ -27,7 +27,13 @@ public class ProjectAccessFilter extends OncePerRequestFilter {
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
         String path = request.getRequestURI();
-        return path.startsWith("/api/auth/") || path.startsWith("/api/admin/");
+        if (path.startsWith("/api/admin/")) {
+            return true;
+        }
+        if ("/api/auth/login".equals(path) || "/api/auth/me".equals(path) || "/api/auth/projects".equals(path)) {
+            return true;
+        }
+        return false;
     }
 
     @Override

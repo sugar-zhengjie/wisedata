@@ -12,6 +12,7 @@ import java.time.LocalDateTime;
 public class CatVolume {
     @TableId(type = IdType.AUTO)
     private Long id;
+    private Long projectId;
     private String code;
     private String name;
     private String volumeType;

@@ -1,4 +1,8 @@
-import { http, unwrap } from './client'
+import { conversationLongHttpConfig, http, unwrap } from './client'
+import type { PageParams, PageResult } from './pagination'
+import { fetchAllRecords, pageQueryParams, pageSearchParams } from './pagination'
+
+export type { PageParams, PageResult } from './pagination'
 import type {
   AgentKnowledgeDoc,
   AiModelConfig,
@@ -86,22 +90,43 @@ async function uploadDocChunked(
 
 // ── Datasources ──
 export const datasourceApi = {
-  list: () => unwrap<DsDatasource[]>(http.get('/datasources')),
+  page: (params?: PageParams) =>
+    unwrap<PageResult<DsDatasource>>(http.get('/datasources', { params: pageSearchParams(params) })),
+  list: () =>
+    fetchAllRecords((page, size) =>
+      unwrap<PageResult<DsDatasource>>(http.get('/datasources', { params: { page, size } })),
+    ),
   get: (id: number) => unwrap<DsDatasource>(http.get(`/datasources/${id}`)),
   save: (data: DatasourceRequest) => unwrap<DsDatasource>(http.post('/datasources', data)),
   delete: (id: number) => unwrap<void>(http.delete(`/datasources/${id}`)),
   test: (data: DatasourceRequest) => unwrap<{ success: boolean }>(http.post('/datasources/test', data)),
   testById: (id: number) => unwrap<{ success: boolean }>(http.post(`/datasources/${id}/test`)),
+  pageTables: (id: number, params?: PageParams & { schema?: string }) =>
+    unwrap<PageResult<string>>(
+      http.get(`/datasources/${id}/tables`, {
+        params: { ...pageQueryParams(params?.page, params?.size), schema: params?.schema },
+      }),
+    ),
   tables: (id: number, schema?: string) =>
-    unwrap<string[]>(http.get(`/datasources/${id}/tables`, { params: { schema } })),
+    fetchAllRecords((page, size) =>
+      unwrap<PageResult<string>>(
+        http.get(`/datasources/${id}/tables`, { params: { page, size, schema } }),
+      ),
+    ).then((r) => r),
 }
 
 // ── Datasets ──
 export const datasetApi = {
-  /** scope=warehouse 仅 ODS/DWD/DWS/DIM/ADS，不含 ETL 流程中间表 */
-  list: (params?: { scope?: 'warehouse' }) =>
-    unwrap<DsDataset[]>(http.get('/datasets', { params: params?.scope ? { scope: params.scope } : undefined })),
-  listWarehouse: () => unwrap<DsDataset[]>(http.get('/datasets', { params: { scope: 'warehouse' } })),
+  page: (params?: PageParams & { scope?: 'warehouse' | 'semantic'; layer?: string }) =>
+    unwrap<PageResult<DsDataset>>(http.get('/datasets', { params: pageSearchParams(params) })),
+  /** 下拉：数仓分层数据集全量（非表格分页） */
+  listWarehouse: () => unwrap<DsDataset[]>(http.get('/datasets/options', { params: { scope: 'warehouse' } })),
+  list: (params?: { scope?: 'warehouse' }) => {
+    if (params?.scope === 'warehouse') {
+      return datasetApi.listWarehouse()
+    }
+    return fetchAllRecords((page, size) => datasetApi.page({ page, size }))
+  },
   get: (id: number) => unwrap<DsDataset>(http.get(`/datasets/${id}`)),
   columns: (id: number) => unwrap<DsDatasetColumn[]>(http.get(`/datasets/${id}/columns`)),
   replaceColumns: (id: number, columns: DatasetColumnRequest[]) =>
@@ -135,10 +160,17 @@ export const datasetApi = {
 
 // ── ETL ──
 export const etlApi = {
-  listFlows: () => unwrap<EtlFlow[]>(http.get('/etl/flows')),
+  pageFlows: (
+    params?: PageParams & { status?: string; statuses?: string; origin?: 'all' | 'cleaning' | 'workflow_spawn' },
+  ) => unwrap<PageResult<EtlFlow>>(http.get('/etl/flows', { params: pageSearchParams(params) })),
+  listFlows: () =>
+    fetchAllRecords((page, size) =>
+      unwrap<PageResult<EtlFlow>>(http.get('/etl/flows', { params: { page, size } })),
+    ),
   getFlow: (id: number) => unwrap<FlowDetailResponse>(http.get(`/etl/flows/${id}`)),
   saveFlow: (data: FlowSaveRequest) => unwrap<EtlFlow>(http.post('/etl/flows', data)),
   deleteFlow: (id: number) => unwrap<void>(http.delete(`/etl/flows/${id}`)),
+  deleteFlowsBatch: (ids: number[]) => unwrap<void>(http.post('/etl/flows/batch-delete', { ids })),
   listTemplates: () => unwrap<EtlNodeTemplate[]>(http.get('/etl/templates')),
   runFlow: (id: number, triggerBy = 'ui') =>
     unwrap<EtlJobRun>(http.post(`/etl/flows/${id}/run`, null, { params: { triggerBy } })),
@@ -147,19 +179,42 @@ export const etlApi = {
     unwrap<PreviewResult>(http.post(`/etl/flows/${id}/nodes/${nodeKey}/preview`)),
   rerunNode: (id: number, nodeKey: string) =>
     unwrap<EtlJobRun>(http.post(`/etl/flows/${id}/nodes/${nodeKey}/rerun`)),
+  pageJobs: (params?: { flowId?: number } & PageParams) =>
+    unwrap<PageResult<EtlJobRun>>(
+      http.get('/etl/jobs', {
+        params: {
+          ...pageQueryParams(params?.page, params?.size),
+          ...(params?.flowId != null ? { flowId: params.flowId } : {}),
+        },
+      }),
+    ),
   listJobs: (params?: { flowId?: number; page?: number; size?: number }) =>
-    unwrap<EtlJobRun[]>(http.get('/etl/jobs', { params })),
+    etlApi.pageJobs(params).then((p) => p.records),
   getJob: (runId: number) => unwrap<JobDetailResponse>(http.get(`/etl/jobs/${runId}`)),
   cancelJob: (runId: number) => unwrap<{ status: string }>(http.post(`/etl/jobs/${runId}/cancel`)),
   submitFlow: (id: number, triggerBy = 'ui') =>
-    unwrap<EtlFlow>(http.post(`/etl/flows/${id}/submit`, null, { params: { triggerBy } })),
+    unwrap<EtlFlow>(http.post(`/etl/flows/${id}/submit`, null, { params: { triggerBy }, timeout: 180_000 })),
   draftFromAi: (body: import('./types').EtlAiDraftRequest) =>
-    unwrap<import('./types').EtlAiDraftResponse>(http.post('/etl/flows/ai/draft', body)),
+    unwrap<import('./types').EtlAiDraftResponse>(
+      http.post('/etl/flows/ai/draft', body, { timeout: 300_000 }),
+    ),
   chatFlow: (id: number, message: string) =>
     unwrap<import('./types').EtlAiDraftResponse>(http.post(`/etl/flows/${id}/chat`, { message })),
   listFlowChatMessages: (id: number) =>
     unwrap<import('./types').ConversationMessage[]>(http.get(`/etl/flows/${id}/chat/messages`)),
+  regenerateFlow: (id: number, message?: string) =>
+    unwrap<import('./types').EtlAiDraftResponse>(
+      http.post(`/etl/flows/${id}/ai/regenerate`, message ? { message } : {}, { timeout: 600_000 }),
+    ),
+  regenerateNode: (id: number, nodeKey: string, message?: string) =>
+    unwrap<import('./types').EtlAiDraftResponse>(
+      http.post(`/etl/flows/${id}/nodes/${encodeURIComponent(nodeKey)}/ai/regenerate`, message ? { message } : {}),
+    ),
   migrateIo: (id: number) => unwrap<FlowDetailResponse>(http.post(`/etl/flows/${id}/migrate-io`)),
+  schemaLineage: (data: import('./types').FlowSaveRequest) =>
+    unwrap<import('./types').EtlFlowSchemaLineageResponse>(http.post('/etl/flows/schema-lineage', data)),
+  schemaLineageById: (id: number) =>
+    unwrap<import('./types').EtlFlowSchemaLineageResponse>(http.get(`/etl/flows/${id}/schema-lineage`)),
 }
 
 /** 建仓规划 / 清洗 DAG / 数据域与 DWS 收敛 */
@@ -170,7 +225,22 @@ export const warehouseApi = {
     ),
   draftCleaningFlow: (body: { message: string; name?: string; inputDatasetIds?: number[] }) =>
     unwrap<EtlFlow>(http.post('/warehouse/flows/draft-from-plan', body)),
-  listDomains: () => unwrap<import('./types').DwDataDomain[]>(http.get('/warehouse/planning/domains')),
+  odsToDwdShell: (body: { odsDatasetId: number; dwdCode?: string; domainId?: number }) =>
+    unwrap<import('./types').OdsToDwdShellResult>(http.post('/warehouse/ods-to-dwd/shell', body)),
+  odsToDwdShellAll: (body?: import('./types').OdsToDwdShellBatchRequest) =>
+    unwrap<import('./types').OdsToDwdShellAllResult>(http.post('/warehouse/ods-to-dwd/shell-all', body ?? {})),
+  ensureOdsDwdDomain: (body?: import('./types').OdsToDwdShellBatchRequest) =>
+    unwrap<import('./types').DwDataDomain>(http.post('/warehouse/ods-to-dwd/ensure-domain', body ?? {})),
+  pageDomains: (params?: PageParams) =>
+    unwrap<PageResult<import('./types').DwDataDomain>>(
+      http.get('/warehouse/planning/domains', { params: pageQueryParams(params?.page, params?.size) }),
+    ),
+  listDomains: () =>
+    fetchAllRecords((page, size) =>
+      unwrap<PageResult<import('./types').DwDataDomain>>(
+        http.get('/warehouse/planning/domains', { params: { page, size } }),
+      ),
+    ),
   saveDomain: (body: import('./types').DwDataDomain) =>
     unwrap<import('./types').DwDataDomain>(http.post('/warehouse/planning/domains', body)),
   deleteDomain: (id: number) => unwrap<void>(http.delete(`/warehouse/planning/domains/${id}`)),
@@ -182,7 +252,15 @@ export const warehouseApi = {
 }
 
 export const projectApi = {
-  list: () => unwrap<import('./types').PlatformProject[]>(http.get('/projects')),
+  page: (params?: PageParams) =>
+    unwrap<PageResult<import('./types').PlatformProject>>(
+      http.get('/projects', { params: pageQueryParams(params?.page, params?.size) }),
+    ),
+  list: () =>
+    fetchAllRecords((page, size) =>
+      unwrap<PageResult<import('./types').PlatformProject>>(http.get('/projects', { params: { page, size } })),
+    ),
+  current: () => unwrap<import('./types').PlatformProject>(http.get('/projects/current')),
 }
 
 export const authApi = {
@@ -195,6 +273,17 @@ export const authApi = {
     return data
   },
   me: () => unwrap<import('./types').PlatformUser>(http.get('/auth/me')),
+  menus: () => unwrap<{ menus: import('./types').AuthMenuNode[] }>(http.get('/auth/menus')),
+  pageMyProjects: (params?: PageParams) =>
+    unwrap<PageResult<import('./types').AuthProjectSummary>>(
+      http.get('/auth/projects', { params: pageQueryParams(params?.page, params?.size) }),
+    ),
+  myProjects: () =>
+    fetchAllRecords((page, size) =>
+      unwrap<PageResult<import('./types').AuthProjectSummary>>(
+        http.get('/auth/projects', { params: { page, size } }),
+      ),
+    ),
   capabilities: () =>
     unwrap<{ role?: string; permissions?: string[]; platformAdmin?: boolean }>(http.get('/auth/capabilities')),
   logout: async () => {
@@ -211,25 +300,128 @@ export const graphApi = {
 }
 
 export const adminApi = {
-  listUsers: () => unwrap<import('./types').PlatformUser[]>(http.get('/admin/users')),
+  pageUsers: (params?: PageParams) =>
+    unwrap<PageResult<import('./types').PlatformUser>>(
+      http.get('/admin/users', { params: pageQueryParams(params?.page, params?.size) }),
+    ),
+  listUsers: () =>
+    fetchAllRecords((page, size) =>
+      unwrap<PageResult<import('./types').PlatformUser>>(http.get('/admin/users', { params: { page, size } })),
+    ),
   createUser: (body: {
     username: string
     password: string
     displayName?: string
     platformAdmin?: boolean
   }) => unwrap<import('./types').PlatformUser>(http.post('/admin/users', body)),
-  listProjects: () => unwrap<import('./types').PlatformProject[]>(http.get('/admin/projects')),
+  updateUser: (
+    id: number,
+    body: {
+      displayName?: string
+      platformAdmin?: boolean
+      enabled?: boolean
+      password?: string
+    },
+  ) => unwrap<import('./types').PlatformUser>(http.put(`/admin/users/${id}`, body)),
+  deleteUser: (id: number) => unwrap<void>(http.delete(`/admin/users/${id}`)),
+  pageProjects: (params?: PageParams) =>
+    unwrap<PageResult<import('./types').PlatformProject>>(
+      http.get('/admin/projects', { params: pageQueryParams(params?.page, params?.size) }),
+    ),
+  listProjects: () =>
+    fetchAllRecords((page, size) =>
+      unwrap<PageResult<import('./types').PlatformProject>>(
+        http.get('/admin/projects', { params: { page, size } }),
+      ),
+    ),
   createProject: (body: { code: string; name: string; remark?: string }) =>
     unwrap<import('./types').PlatformProject>(http.post('/admin/projects', body)),
+  updateProject: (id: number, body: { name?: string; remark?: string; enabled?: boolean; etlAutoApprove?: boolean }) =>
+    unwrap<import('./types').PlatformProject>(http.put(`/admin/projects/${id}`, body)),
+  pageProjectMembers: (projectId: number, params?: PageParams) =>
+    unwrap<PageResult<Record<string, unknown>>>(
+      http.get(`/admin/projects/${projectId}/members`, {
+        params: pageQueryParams(params?.page, params?.size),
+      }),
+    ),
   listProjectMembers: (projectId: number) =>
-    unwrap<Record<string, unknown>[]>(http.get(`/admin/projects/${projectId}/members`)),
+    fetchAllRecords((page, size) =>
+      unwrap<PageResult<Record<string, unknown>>>(
+        http.get(`/admin/projects/${projectId}/members`, { params: { page, size } }),
+      ),
+    ),
   addProjectMember: (projectId: number, userId: number, roleCode: string) =>
     unwrap<unknown>(http.post(`/admin/projects/${projectId}/members`, { userId, roleCode })),
 }
 
+export const iamApi = {
+  listPermissions: () => unwrap<string[]>(http.get('/admin/iam/permissions')),
+  pageRoles: (params?: PageParams & { scope?: string }) =>
+    unwrap<PageResult<import('./types').SysRole>>(
+      http.get('/admin/iam/roles', {
+        params: { ...pageQueryParams(params?.page, params?.size), ...(params?.scope ? { scope: params.scope } : {}) },
+      }),
+    ),
+  listRoles: (scope?: string) =>
+    fetchAllRecords((page, size) =>
+      unwrap<PageResult<import('./types').SysRole>>(
+        http.get('/admin/iam/roles', { params: { page, size, ...(scope ? { scope } : {}) } }),
+      ),
+    ),
+  createRole: (body: Partial<import('./types').SysRole>) =>
+    unwrap<import('./types').SysRole>(http.post('/admin/iam/roles', body)),
+  updateRole: (id: number, body: Partial<import('./types').SysRole>) =>
+    unwrap<import('./types').SysRole>(http.put(`/admin/iam/roles/${id}`, body)),
+  getRoleMenus: (id: number) => unwrap<number[]>(http.get(`/admin/iam/roles/${id}/menus`)),
+  setRoleMenus: (id: number, menuIds: number[]) =>
+    unwrap<void>(http.put(`/admin/iam/roles/${id}/menus`, { menuIds })),
+  getRolePermissions: (id: number) => unwrap<string[]>(http.get(`/admin/iam/roles/${id}/permissions`)),
+  setRolePermissions: (id: number, permissionCodes: string[]) =>
+    unwrap<void>(http.put(`/admin/iam/roles/${id}/permissions`, { permissionCodes })),
+  menuTree: () => unwrap<import('./types').AuthMenuNode[]>(http.get('/admin/iam/menus')),
+  pageMenusFlat: (params?: PageParams) =>
+    unwrap<PageResult<import('./types').SysMenu>>(
+      http.get('/admin/iam/menus/flat', { params: pageQueryParams(params?.page, params?.size) }),
+    ),
+  listMenusFlat: () =>
+    fetchAllRecords((page, size) =>
+      unwrap<PageResult<import('./types').SysMenu>>(
+        http.get('/admin/iam/menus/flat', { params: { page, size } }),
+      ),
+    ),
+  createMenu: (body: Partial<import('./types').SysMenu>) =>
+    unwrap<import('./types').SysMenu>(http.post('/admin/iam/menus', body)),
+  updateMenu: (id: number, body: Partial<import('./types').SysMenu>) =>
+    unwrap<import('./types').SysMenu>(http.put(`/admin/iam/menus/${id}`, body)),
+  pageAssignments: (params?: PageParams & { userId?: number; projectId?: number }) =>
+    unwrap<PageResult<import('./types').IamAssignment>>(
+      http.get('/admin/iam/assignments', {
+        params: {
+          ...pageQueryParams(params?.page, params?.size),
+          ...(params?.userId != null ? { userId: params.userId } : {}),
+          ...(params?.projectId != null ? { projectId: params.projectId } : {}),
+        },
+      }),
+    ),
+  listAssignments: (params?: { userId?: number; projectId?: number }) =>
+    fetchAllRecords((page, size) =>
+      unwrap<PageResult<import('./types').IamAssignment>>(
+        http.get('/admin/iam/assignments', { params: { page, size, ...params } }),
+      ),
+    ),
+  assign: (body: { userId: number; roleId: number; projectId?: number }) =>
+    unwrap<{ id: number }>(http.post('/admin/iam/assignments', body)),
+  removeAssignment: (id: number) => unwrap<void>(http.delete(`/admin/iam/assignments/${id}`)),
+}
+
 // ── Knowledge & Models ──
 export const knowledgeApi = {
-  listTerms: () => unwrap<BizKnowledgeTerm[]>(http.get('/knowledge/terms')),
+  pageTerms: (params?: PageParams) =>
+    unwrap<PageResult<BizKnowledgeTerm>>(http.get('/knowledge/terms', { params: pageSearchParams(params) })),
+  listTerms: () =>
+    fetchAllRecords((page, size) =>
+      unwrap<PageResult<BizKnowledgeTerm>>(http.get('/knowledge/terms', { params: { page, size } })),
+    ),
   saveTerm: (data: KnowledgeTermRequest) => unwrap<BizKnowledgeTerm>(http.post('/knowledge/terms', data)),
   deleteTerm: (id: number) => unwrap<void>(http.delete(`/knowledge/terms/${id}`)),
   searchTerms: (q: string, topK = 5) =>
@@ -237,7 +429,14 @@ export const knowledgeApi = {
   /** 异步分批将全部业务术语重新写入向量库 */
   revectorizeAllTerms: () =>
     unwrap<{ jobId: number; status: string; message: string }>(http.post('/knowledge/terms/reindex')),
-  listDocs: () => unwrap<AgentKnowledgeDoc[]>(http.get('/knowledge/docs')),
+  pageDocs: (params?: PageParams) =>
+    unwrap<PageResult<AgentKnowledgeDoc>>(
+      http.get('/knowledge/docs', { params: pageQueryParams(params?.page, params?.size) }),
+    ),
+  listDocs: () =>
+    fetchAllRecords((page, size) =>
+      unwrap<PageResult<AgentKnowledgeDoc>>(http.get('/knowledge/docs', { params: { page, size } })),
+    ),
   /** 知识文档一律分片上传，避免单次超大 multipart 触发 Tomcat 限制 */
   uploadDoc: async (file: File | Blob, agentId = 'etl', onProgress?: KnowledgeUploadProgress) => {
     const realFile = resolveBrowserFile(file)
@@ -260,7 +459,15 @@ export const modelApi = {
 }
 
 export const biApi = {
-  listCharts: () => unwrap<import('./types').BiChartCard[]>(http.get('/bi/charts')),
+  pageCharts: (params?: PageParams) =>
+    unwrap<PageResult<import('./types').BiChartCard>>(
+      http.get('/bi/charts', { params: pageQueryParams(params?.page, params?.size) }),
+    ),
+  listCharts: () =>
+    fetchAllRecords((page, size) =>
+      unwrap<PageResult<import('./types').BiChartCard>>(http.get('/bi/charts', { params: { page, size } })),
+    ),
+  deleteReport: (id: number) => unwrap<void>(http.delete(`/bi/reports/${id}`)),
   refreshReport: (id: number) => unwrap<import('./types').BiChartCard>(http.post(`/bi/reports/${id}/refresh`)),
   drillReport: (id: number, column: string, value: string) =>
     unwrap<{ chart?: import('./types').ChartSpec; narrative?: string; query?: import('./types').AnalyticsQuery; success?: boolean; message?: string }>(
@@ -270,8 +477,17 @@ export const biApi = {
     unwrap<void>(http.post(`/bi/reports/${id}/schedule`, { cron, timezone })),
   exportXlsx: (id: number) => http.get(`/bi/reports/${id}/export`, { responseType: 'blob' }),
   markVerified: (question: string, query: import('./types').AnalyticsQuery) =>
-    unwrap<void>(http.post('/bi/verified', { question, query })),
-  listDashboards: () => unwrap<import('./types').BiDashboard[]>(http.get('/bi/dashboards')),
+    unwrap<{ id: number }>(http.post('/bi/verified', { question, query })),
+  pageDashboards: (params?: PageParams) =>
+    unwrap<PageResult<import('./types').BiDashboard>>(
+      http.get('/bi/dashboards', { params: pageQueryParams(params?.page, params?.size) }),
+    ),
+  listDashboards: () =>
+    fetchAllRecords((page, size) =>
+      unwrap<PageResult<import('./types').BiDashboard>>(
+        http.get('/bi/dashboards', { params: { page, size } }),
+      ),
+    ),
   getDashboard: (id: number) => unwrap<import('./types').BiDashboard>(http.get(`/bi/dashboards/${id}`)),
   saveDashboard: (body: { title: string; reportIds: number[]; chartTypes?: string[]; cron?: string; timezone?: string; filters?: import('./types').BiDashboard['filters'] }) =>
     unwrap<import('./types').BiDashboard>(http.post('/bi/dashboards', body)),
@@ -282,13 +498,42 @@ export const biApi = {
   runDashboard: (id: number, filters?: import('./types').BiDashboard['filters']) =>
     unwrap<import('./types').BiDashboard>(http.post(`/bi/dashboards/${id}/run`, filters ?? {})),
   deleteDashboard: (id: number) => unwrap<void>(http.delete(`/bi/dashboards/${id}`)),
+  deleteDashboardsBatch: (ids: number[]) => unwrap<void>(http.post('/bi/dashboards/batch-delete', { ids })),
+  pageRowPolicies: (params?: PageParams & { datasetId?: number }) =>
+    unwrap<PageResult<import('./types').BiRowPolicy>>(
+      http.get('/bi/row-policies', {
+        params: {
+          ...pageQueryParams(params?.page, params?.size),
+          ...(params?.datasetId != null ? { datasetId: params.datasetId } : {}),
+        },
+      }),
+    ),
   listRowPolicies: (datasetId?: number) =>
-    unwrap<import('./types').BiRowPolicy[]>(http.get('/bi/row-policies', { params: { datasetId } })),
+    fetchAllRecords((page, size) =>
+      unwrap<PageResult<import('./types').BiRowPolicy>>(
+        http.get('/bi/row-policies', { params: { page, size, ...(datasetId != null ? { datasetId } : {}) } }),
+      ),
+    ),
   saveRowPolicy: (body: import('./types').BiRowPolicy) =>
     unwrap<import('./types').BiRowPolicy>(http.post('/bi/row-policies', body)),
   deleteRowPolicy: (id: number) => unwrap<void>(http.delete(`/bi/row-policies/${id}`)),
+  pageMandatoryFilters: (params?: PageParams & { datasetId?: number }) =>
+    unwrap<PageResult<import('./types').BiMandatoryFilter>>(
+      http.get('/bi/mandatory-filters', {
+        params: {
+          ...pageQueryParams(params?.page, params?.size),
+          ...(params?.datasetId != null ? { datasetId: params.datasetId } : {}),
+        },
+      }),
+    ),
   listMandatoryFilters: (datasetId?: number) =>
-    unwrap<import('./types').BiMandatoryFilter[]>(http.get('/bi/mandatory-filters', { params: { datasetId } })),
+    fetchAllRecords((page, size) =>
+      unwrap<PageResult<import('./types').BiMandatoryFilter>>(
+        http.get('/bi/mandatory-filters', {
+          params: { page, size, ...(datasetId != null ? { datasetId } : {}) },
+        }),
+      ),
+    ),
   saveMandatoryFilter: (body: import('./types').BiMandatoryFilter) =>
     unwrap<import('./types').BiMandatoryFilter>(http.post('/bi/mandatory-filters', body)),
   deleteMandatoryFilter: (id: number) => unwrap<void>(http.delete(`/bi/mandatory-filters/${id}`)),
@@ -297,14 +542,54 @@ export const biApi = {
 export const conversationApi = {
   createSession: (triggerBy = 'ui') =>
     unwrap<import('./types').ConversationSession>(http.post('/conversation/sessions', null, { params: { triggerBy } })),
+  getSession: (sessionKey: string) =>
+    unwrap<import('./types').ConversationSessionItem>(http.get(`/conversation/sessions/${sessionKey}`)),
+  renameSession: (sessionKey: string, title: string) =>
+    unwrap<import('./types').ConversationSessionItem>(
+      http.patch(`/conversation/sessions/${sessionKey}`, { title }),
+    ),
+  deleteSession: (sessionKey: string) => unwrap<void>(http.delete(`/conversation/sessions/${sessionKey}`)),
+  pageSessions: (params?: PageParams) =>
+    unwrap<PageResult<import('./types').ConversationSessionItem>>(
+      http.get('/conversation/sessions', { params: pageQueryParams(params?.page, params?.size) }),
+    ),
   listSessions: (limit = 40) =>
-    unwrap<import('./types').ConversationSessionItem[]>(http.get('/conversation/sessions', { params: { limit } })),
+    fetchAllRecords((page, size) =>
+      unwrap<PageResult<import('./types').ConversationSessionItem>>(
+        http.get('/conversation/sessions', { params: { page, size } }),
+      ),
+    ).then((rows) => rows.slice(0, limit)),
   listMessages: (sessionKey: string) =>
     unwrap<import('./types').ConversationMessage[]>(http.get(`/conversation/sessions/${sessionKey}/messages`)),
-  sendMessage: (sessionKey: string, message: string) =>
-    unwrap<import('./types').AgentResponse>(http.post(`/conversation/sessions/${sessionKey}/messages`, { message })),
-  getWorkflowSteps: (sessionKey: string) =>
-    unwrap<import('./types').WorkflowStepsPayload>(http.get(`/conversation/sessions/${sessionKey}/workflow-steps`)),
+  sendMessage: (
+    sessionKey: string,
+    message: string,
+    opts?: { autoCreateWarehouse?: boolean },
+  ) =>
+    unwrap<import('./types').AgentResponse>(
+      http.post(
+        `/conversation/sessions/${sessionKey}/messages`,
+        {
+          message,
+          ...(opts?.autoCreateWarehouse != null ? { autoCreateWarehouse: opts.autoCreateWarehouse } : {}),
+        },
+        conversationLongHttpConfig(),
+      ),
+    ),
+  getWorkflowSteps: (
+    sessionKey: string,
+    opts?: { anchor?: string; userIndex?: number; userCount?: number },
+  ) =>
+    unwrap<import('./types').WorkflowStepsPayload>(
+      http.get(`/conversation/sessions/${sessionKey}/workflow-steps`, {
+        params: {
+          ...(opts?.anchor ? { anchor: opts.anchor } : {}),
+          ...(opts?.userIndex != null && opts?.userCount != null
+            ? { userIndex: opts.userIndex, userCount: opts.userCount }
+            : {}),
+        },
+      }),
+    ),
   patchWorkflowPlan: (sessionKey: string, patch: Record<string, unknown>) =>
     unwrap<{ planDraft: import('./types').WorkflowPlanDraft }>(
       http.patch(`/conversation/sessions/${sessionKey}/workflow-plan`, patch),
@@ -313,39 +598,158 @@ export const conversationApi = {
     unwrap<{ flowId?: number; link?: string }>(
       http.post(`/conversation/sessions/${sessionKey}/workflow-plan/regenerate-flow`),
     ),
+  resumeAfterEtl: (sessionKey: string, flowId: number) =>
+    unwrap<{ status: string; flowId: string }>(
+      http.post(`/conversation/sessions/${sessionKey}/resume-after-etl`, null, { params: { flowId } }),
+    ),
+  focusWorkflowRound: (sessionKey: string, body: { question: string; userTurnIndex: number }) =>
+    unwrap<{ status: string }>(http.post(`/conversation/sessions/${sessionKey}/workflow-focus`, body)),
+  recheckAsk: (
+    sessionKey: string,
+    opts?: { question?: string; userTurnIndex?: number; autoCreateWarehouse?: boolean },
+  ) =>
+    unwrap<import('./types').AgentResponse>(
+      http.post(`/conversation/sessions/${sessionKey}/recheck-ask`, null, {
+        params: {
+          ...(opts?.question ? { question: opts.question } : {}),
+          ...(opts?.userTurnIndex != null ? { userTurnIndex: opts.userTurnIndex } : {}),
+          ...(opts?.autoCreateWarehouse != null ? { autoCreateWarehouse: opts.autoCreateWarehouse } : {}),
+        },
+        ...conversationLongHttpConfig(),
+      }),
+    ),
+  /** 直接问数：执行 SQL 与出图 */
+  directAsk: (
+    sessionKey: string,
+    opts?: { question?: string; userTurnIndex?: number; autoCreateWarehouse?: boolean },
+  ) =>
+    unwrap<import('./types').AgentResponse>(
+      http.post(`/conversation/sessions/${sessionKey}/confirm-ask`, null, {
+        params: {
+          ...(opts?.question ? { question: opts.question } : {}),
+          ...(opts?.userTurnIndex != null ? { userTurnIndex: opts.userTurnIndex } : {}),
+          ...(opts?.autoCreateWarehouse != null ? { autoCreateWarehouse: opts.autoCreateWarehouse } : {}),
+        },
+        ...conversationLongHttpConfig(),
+      }),
+    ),
+  confirmAsk: (sessionKey: string) =>
+    unwrap<import('./types').AgentResponse>(
+      http.post(`/conversation/sessions/${sessionKey}/confirm-ask`, null, conversationLongHttpConfig()),
+    ),
 }
 
 export const catalogApi = {
-  listVolumes: () => unwrap<import('./types').CatVolume[]>(http.get('/catalog/volumes')),
+  pageVolumes: (params?: PageParams) =>
+    unwrap<PageResult<import('./types').CatVolume>>(
+      http.get('/catalog/volumes', { params: pageQueryParams(params?.page, params?.size) }),
+    ),
+  listVolumes: () =>
+    fetchAllRecords((page, size) =>
+      unwrap<PageResult<import('./types').CatVolume>>(http.get('/catalog/volumes', { params: { page, size } })),
+    ),
   saveVolume: (data: Partial<import('./types').CatVolume>) => unwrap(http.post('/catalog/volumes', data)),
   scanVolume: (id: number) => unwrap<{ objectCount: number }>(http.post(`/catalog/volumes/${id}/scan`)),
   ingestVolume: (id: number, sessionId?: string) =>
     unwrap(http.post(`/catalog/volumes/${id}/ingest`, null, { params: { sessionId } })),
+  pageLineage: (params?: PageParams) =>
+    unwrap<PageResult<Record<string, unknown>>>(
+      http.get('/catalog/lineage', { params: pageQueryParams(params?.page, params?.size) }),
+    ),
+  pageTables: (params?: PageParams) =>
+    unwrap<PageResult<Record<string, unknown>>>(
+      http.get('/catalog/tables', { params: pageQueryParams(params?.page, params?.size) }),
+    ),
 }
 
 export const semanticApi = {
+  pageMetrics: (params?: PageParams & { status?: string; metricType?: string }) =>
+    unwrap<PageResult<import('./types').SemMetric>>(
+      http.get('/semantic/metrics', { params: pageSearchParams(params) }),
+    ),
   listMetrics: (status?: string) =>
-    unwrap<import('./types').SemMetric[]>(http.get('/semantic/metrics', { params: { status } })),
+    fetchAllRecords((page, size) =>
+      unwrap<PageResult<import('./types').SemMetric>>(
+        http.get('/semantic/metrics', { params: { page, size, ...(status ? { status } : {}) } }),
+      ),
+    ),
   saveMetric: (data: Partial<import('./types').SemMetric>) => unwrap(http.post('/semantic/metrics', data)),
   deleteMetric: (id: number) => unwrap(http.delete(`/semantic/metrics/${id}`)),
   submitMetric: (id: number) => unwrap(http.post(`/semantic/metrics/${id}/submit`)),
+  publishMetric: (id: number) =>
+    unwrap<import('./types').MetricPublishResult>(http.post(`/semantic/metrics/${id}/publish`)),
+  governanceSettings: () =>
+    unwrap<{ metricPublishApproval: boolean }>(http.get('/semantic/governance/settings')),
+  pageDimensions: (params?: PageParams & { status?: string }) =>
+    unwrap<PageResult<import('./types').SemDimension>>(
+      http.get('/semantic/dimensions', { params: pageSearchParams(params) }),
+    ),
   listDimensions: (status?: string) =>
-    unwrap<import('./types').SemDimension[]>(http.get('/semantic/dimensions', { params: { status } })),
+    fetchAllRecords((page, size) =>
+      unwrap<PageResult<import('./types').SemDimension>>(
+        http.get('/semantic/dimensions', { params: { page, size, ...(status ? { status } : {}) } }),
+      ),
+    ),
   saveDimension: (data: Partial<import('./types').SemDimension>) => unwrap(http.post('/semantic/dimensions', data)),
   deleteDimension: (id: number) => unwrap(http.delete(`/semantic/dimensions/${id}`)),
   submitDimension: (id: number) => unwrap(http.post(`/semantic/dimensions/${id}/submit`)),
+  deriveMetricFromDimension: (
+    dimensionId: number,
+    body?: import('./types').DeriveMetricFromDimensionRequest,
+  ) =>
+    unwrap<import('./types').SemanticDeriveResult>(
+      http.post(`/semantic/dimensions/${dimensionId}/derive-metric`, body ?? {}),
+    ),
+  deriveDimensionFromMetric: (metricId: number, body?: import('./types').DeriveDimensionFromMetricRequest) =>
+    unwrap<import('./types').SemanticDeriveResult>(
+      http.post(`/semantic/metrics/${metricId}/derive-dimension`, body ?? {}),
+    ),
+  pageEntities: (params?: PageParams & { status?: string }) =>
+    unwrap<PageResult<import('./types').SemEntity>>(
+      http.get('/semantic/entities', {
+        params: {
+          ...pageQueryParams(params?.page, params?.size),
+          ...(params?.status ? { status: params.status } : {}),
+        },
+      }),
+    ),
   listEntities: (status?: string) =>
-    unwrap<import('./types').SemEntity[]>(http.get('/semantic/entities', { params: { status } })),
+    fetchAllRecords((page, size) =>
+      unwrap<PageResult<import('./types').SemEntity>>(
+        http.get('/semantic/entities', { params: { page, size, ...(status ? { status } : {}) } }),
+      ),
+    ),
   saveEntity: (data: Partial<import('./types').SemEntity>) => unwrap(http.post('/semantic/entities', data)),
   deleteEntity: (id: number) => unwrap(http.delete(`/semantic/entities/${id}`)),
+  pageBindings: (params?: PageParams & { datasetId?: number }) =>
+    unwrap<PageResult<import('./types').SemBinding>>(
+      http.get('/semantic/bindings', {
+        params: {
+          ...pageQueryParams(params?.page, params?.size),
+          ...(params?.datasetId != null ? { datasetId: params.datasetId } : {}),
+        },
+      }),
+    ),
   listBindings: (datasetId?: number) =>
-    unwrap<import('./types').SemBinding[]>(http.get('/semantic/bindings', { params: { datasetId } })),
+    fetchAllRecords((page, size) =>
+      unwrap<PageResult<import('./types').SemBinding>>(
+        http.get('/semantic/bindings', { params: { page, size, ...(datasetId != null ? { datasetId } : {}) } }),
+      ),
+    ),
   saveBinding: (data: Partial<import('./types').SemBinding>) => unwrap(http.post('/semantic/bindings', data)),
   deleteBinding: (id: number) => unwrap(http.delete(`/semantic/bindings/${id}`)),
   discoverDataset: (datasetId: number) =>
     unwrap<import('./types').SemDiscoverRun>(http.post(`/semantic/discover/dataset/${datasetId}`)),
+  pageDiscoverRuns: (params?: PageParams) =>
+    unwrap<PageResult<import('./types').SemDiscoverRun>>(
+      http.get('/semantic/discover/runs', { params: pageQueryParams(params?.page, params?.size) }),
+    ),
   listDiscoverRuns: (limit = 50) =>
-    unwrap<import('./types').SemDiscoverRun[]>(http.get('/semantic/discover/runs', { params: { limit } })),
+    fetchAllRecords((page, size) =>
+      unwrap<PageResult<import('./types').SemDiscoverRun>>(
+        http.get('/semantic/discover/runs', { params: { page, size } }),
+      ),
+    ).then((rows) => rows.slice(0, limit)),
   listPublishedMetrics: () => unwrap<import('./types').SemMetric[]>(http.get('/semantic/metrics/published')),
   metricDetail: (code: string) =>
     unwrap<Record<string, unknown>>(http.get(`/semantic/metrics/${encodeURIComponent(code)}/detail`)),
@@ -356,42 +760,129 @@ export const semanticApi = {
 }
 
 export const standardsApi = {
-  listUnits: () => unwrap<import('./types').StdUnit[]>(http.get('/standards/units')),
+  pageUnits: (params?: PageParams) =>
+    unwrap<PageResult<import('./types').StdUnit>>(
+      http.get('/standards/units', { params: pageSearchParams(params) }),
+    ),
+  listUnits: () =>
+    fetchAllRecords((page, size) =>
+      unwrap<PageResult<import('./types').StdUnit>>(http.get('/standards/units', { params: { page, size } })),
+    ),
   saveUnit: (body: import('./types').StdUnit) => unwrap(http.post('/standards/units', body)),
-  listCodeSets: () => unwrap<import('./types').StdCodeSet[]>(http.get('/standards/code-sets')),
+  pageCodeSets: (params?: PageParams) =>
+    unwrap<PageResult<import('./types').StdCodeSet>>(
+      http.get('/standards/code-sets', { params: pageSearchParams(params) }),
+    ),
+  listCodeSets: () =>
+    fetchAllRecords((page, size) =>
+      unwrap<PageResult<import('./types').StdCodeSet>>(
+        http.get('/standards/code-sets', { params: { page, size } }),
+      ),
+    ),
   saveCodeSet: (body: import('./types').StdCodeSet) => unwrap(http.post('/standards/code-sets', body)),
-  listFields: () => unwrap<import('./types').StdField[]>(http.get('/standards/fields')),
+  pageFields: (params?: PageParams) =>
+    unwrap<PageResult<import('./types').StdField>>(
+      http.get('/standards/fields', { params: pageSearchParams(params) }),
+    ),
+  listFields: () =>
+    fetchAllRecords((page, size) =>
+      unwrap<PageResult<import('./types').StdField>>(http.get('/standards/fields', { params: { page, size } })),
+    ),
   saveField: (body: import('./types').StdField) => unwrap(http.post('/standards/fields', body)),
 }
 
 export const governanceApi = {
-  pendingApprovals: () => unwrap<import('./types').GovApproval[]>(http.get('/governance/approvals/pending')),
+  pagePendingApprovals: (params?: PageParams) =>
+    unwrap<PageResult<import('./types').GovApproval>>(
+      http.get('/governance/approvals/pending', { params: pageQueryParams(params?.page, params?.size) }),
+    ),
+  pagePendingApprovalsReview: (params?: PageParams) =>
+    governanceApi.pageApprovalsReview({ ...params, status: 'pending' }),
+  pageApprovalsReview: (params?: PageParams & { status?: 'pending' | 'decided' | 'approved' | 'rejected' }) =>
+    unwrap<PageResult<import('./types').GovApprovalReviewView>>(
+      http.get('/governance/approvals/review', {
+        params: {
+          ...pageQueryParams(params?.page, params?.size),
+          status: params?.status ?? 'pending',
+        },
+      }),
+    ),
+  getApprovalReview: (id: number) =>
+    unwrap<import('./types').GovApprovalReviewView>(http.get(`/governance/approvals/${id}/review`)),
+  pendingApprovals: () =>
+    fetchAllRecords((page, size) =>
+      unwrap<PageResult<import('./types').GovApproval>>(
+        http.get('/governance/approvals/pending', { params: { page, size } }),
+      ),
+    ),
   decide: (id: number, approve: boolean) =>
-    unwrap(http.post(`/governance/approvals/${id}/decide`, null, { params: { approve } })),
+    unwrap(http.post(`/governance/approvals/${id}/decide`, null, { params: { approve }, timeout: 180_000 })),
 }
 
 export const platformJobApi = {
-  list: (limit = 50) => unwrap<import('./types').PlatformJob[]>(http.get('/platform/jobs', { params: { limit } })),
+  page: (params?: PageParams) =>
+    unwrap<PageResult<import('./types').PlatformJob>>(
+      http.get('/platform/jobs', { params: pageQueryParams(params?.page, params?.size) }),
+    ),
+  list: (limit = 50) =>
+    fetchAllRecords((page, size) =>
+      unwrap<PageResult<import('./types').PlatformJob>>(http.get('/platform/jobs', { params: { page, size } })),
+    ).then((rows) => rows.slice(0, limit)),
   get: (id: number) => unwrap<import('./types').PlatformJob>(http.get(`/platform/jobs/${id}`)),
 }
 
 export const qualityApi = {
   overview: () => unwrap<import('./types').DqOverview>(http.get('/quality/overview')),
   templates: () => unwrap<import('./types').DqTemplate[]>(http.get('/quality/templates')),
+  pageMonitors: (params?: PageParams & { datasetId?: number }) =>
+    unwrap<PageResult<import('./types').DqMonitor>>(
+      http.get('/quality/monitors', {
+        params: {
+          ...pageQueryParams(params?.page, params?.size),
+          ...(params?.datasetId != null ? { datasetId: params.datasetId } : {}),
+        },
+      }),
+    ),
   monitors: (datasetId?: number) =>
-    unwrap<import('./types').DqMonitor[]>(http.get('/quality/monitors', { params: datasetId ? { datasetId } : {} })),
+    fetchAllRecords((page, size) =>
+      unwrap<PageResult<import('./types').DqMonitor>>(
+        http.get('/quality/monitors', {
+          params: { page, size, ...(datasetId != null ? { datasetId } : {}) },
+        }),
+      ),
+    ),
   saveMonitor: (body: Partial<import('./types').DqMonitor>) =>
     unwrap<import('./types').DqMonitor>(http.post('/quality/monitors', body)),
   deleteMonitor: (id: number) => unwrap<void>(http.delete(`/quality/monitors/${id}`)),
+  pageChecks: (monitorId: number, params?: PageParams) =>
+    unwrap<PageResult<import('./types').DqCheckView>>(
+      http.get(`/quality/monitors/${monitorId}/checks`, {
+        params: pageQueryParams(params?.page, params?.size),
+      }),
+    ),
   checks: (monitorId: number) =>
-    unwrap<import('./types').DqCheckView[]>(http.get(`/quality/monitors/${monitorId}/checks`)),
+    fetchAllRecords((page, size) =>
+      unwrap<PageResult<import('./types').DqCheckView>>(
+        http.get(`/quality/monitors/${monitorId}/checks`, { params: { page, size } }),
+      ),
+    ),
   saveCheck: (monitorId: number, body: Partial<import('./types').DqCheck>) =>
     unwrap<import('./types').DqCheck>(http.post(`/quality/monitors/${monitorId}/checks`, body)),
   deleteCheck: (id: number) => unwrap<void>(http.delete(`/quality/checks/${id}`)),
   aiApply: (monitorId: number, text: string) =>
     unwrap<import('./types').DqAiApplyResult>(http.post(`/quality/monitors/${monitorId}/ai-apply`, { text })),
+  pageSubscriptions: (monitorId: number, params?: PageParams) =>
+    unwrap<PageResult<import('./types').DqAlertSubscription>>(
+      http.get(`/quality/monitors/${monitorId}/subscriptions`, {
+        params: pageQueryParams(params?.page, params?.size),
+      }),
+    ),
   subscriptions: (monitorId: number) =>
-    unwrap<import('./types').DqAlertSubscription[]>(http.get(`/quality/monitors/${monitorId}/subscriptions`)),
+    fetchAllRecords((page, size) =>
+      unwrap<PageResult<import('./types').DqAlertSubscription>>(
+        http.get(`/quality/monitors/${monitorId}/subscriptions`, { params: { page, size } }),
+      ),
+    ),
   saveSubscription: (monitorId: number, body: Partial<import('./types').DqAlertSubscription>) =>
     unwrap<import('./types').DqAlertSubscription>(http.post(`/quality/monitors/${monitorId}/subscriptions`, body)),
   deleteSubscription: (id: number) => unwrap<void>(http.delete(`/quality/subscriptions/${id}`)),
@@ -400,7 +891,14 @@ export const qualityApi = {
 }
 
 export const pillarsApi = {
-  listDqRules: () => unwrap<Record<string, unknown>[]>(http.get('/quality/rules')),
+  pageDqRules: (params?: PageParams) =>
+    unwrap<PageResult<Record<string, unknown>>>(
+      http.get('/quality/rules', { params: pageQueryParams(params?.page, params?.size) }),
+    ),
+  listDqRules: () =>
+    fetchAllRecords((page, size) =>
+      unwrap<PageResult<Record<string, unknown>>>(http.get('/quality/rules', { params: { page, size } })),
+    ),
   saveDqRule: (body: Record<string, unknown>) => unwrap(http.post('/quality/rules', body)),
   runDqRule: (id: number) => unwrap<Record<string, unknown>>(http.post(`/quality/rules/${id}/run`)),
   unityOntology: () => unwrap<Record<string, unknown>>(http.get('/unity/ontology')),
@@ -409,14 +907,65 @@ export const pillarsApi = {
   tcCatalogOverview: () => unwrap<Record<string, number>>(http.get('/tc-catalog/overview')),
   tcLineageGraph: () => unwrap<Record<string, unknown>>(http.get('/tc-catalog/lineage/graph')),
   owaspMatrix: () => unwrap<Record<string, unknown>[]>(http.get('/security/owasp-llm')),
-  pendingConfirmations: () => unwrap<Record<string, unknown>[]>(http.get('/security/confirmations/pending')),
+  pagePendingConfirmations: (params?: PageParams) =>
+    unwrap<PageResult<Record<string, unknown>>>(
+      http.get('/security/confirmations/pending', { params: pageQueryParams(params?.page, params?.size) }),
+    ),
+  pendingConfirmations: () =>
+    fetchAllRecords((page, size) =>
+      unwrap<PageResult<Record<string, unknown>>>(
+        http.get('/security/confirmations/pending', { params: { page, size } }),
+      ),
+    ),
   decideConfirmation: (id: number, approve: boolean) =>
     unwrap(http.post(`/security/confirmations/${id}/decide`, null, { params: { approve } })),
+}
+
+export const flywheelApi = {
+  summary: (days = 7) =>
+    unwrap<Record<string, unknown>>(http.get('/analytics/flywheel/summary', { params: { days } })),
+  pageEvents: (params?: PageParams) =>
+    unwrap<PageResult<Record<string, unknown>>>(
+      http.get('/analytics/flywheel/events', { params: pageQueryParams(params?.page, params?.size) }),
+    ),
+  pageInsights: (params?: PageParams & { status?: string }) =>
+    unwrap<PageResult<Record<string, unknown>>>(
+      http.get('/analytics/flywheel/insights', {
+        params: { ...pageQueryParams(params?.page, params?.size), status: params?.status },
+      }),
+    ),
+  refreshInsights: () => unwrap<Record<string, unknown>>(http.post('/analytics/flywheel/insights/refresh')),
+  dismissInsight: (id: number) =>
+    unwrap<Record<string, unknown>>(http.post(`/analytics/flywheel/insights/${id}/dismiss`)),
+  applyInsight: (id: number) =>
+    unwrap<Record<string, unknown>>(http.post(`/analytics/flywheel/insights/${id}/apply`)),
+  pageActionLog: (params?: PageParams) =>
+    unwrap<PageResult<Record<string, unknown>>>(
+      http.get('/analytics/flywheel/action-log', { params: pageQueryParams(params?.page, params?.size) }),
+    ),
+  config: () => unwrap<Record<string, unknown>>(http.get('/analytics/flywheel/config')),
+  importPharmaGolden: (filePath?: string) =>
+    unwrap<Record<string, unknown>>(http.post('/analytics/flywheel/golden/import-pharma', null, { params: { filePath } })),
 }
 
 export const harnessApi = {
   evalSummary: (limit = 100) => unwrap<Record<string, unknown>>(http.get('/harness/eval/summary', { params: { limit } })),
   runGoldenEval: () => unwrap<Record<string, unknown>>(http.post('/harness/eval/golden/run')),
+  pageGolden: (params?: PageParams) =>
+    unwrap<PageResult<import('./types').HarnessEvalGolden>>(
+      http.get('/harness/eval/golden', { params: pageQueryParams(params?.page, params?.size) }),
+    ),
+  listGolden: () =>
+    fetchAllRecords((page, size) =>
+      unwrap<PageResult<import('./types').HarnessEvalGolden>>(
+        http.get('/harness/eval/golden', { params: { page, size } }),
+      ),
+    ),
+  saveGolden: (body: import('./types').HarnessEvalGolden) =>
+    unwrap<import('./types').HarnessEvalGolden>(http.post('/harness/eval/golden', body)),
+  deleteGolden: (id: number) => unwrap<void>(http.delete(`/harness/eval/golden/${id}`)),
+  goldenFromVerified: (verifiedId: number) =>
+    unwrap<import('./types').HarnessEvalGolden>(http.post(`/harness/eval/golden/from-verified/${verifiedId}`)),
   supplyChain: () => unwrap<Record<string, string>>(http.get('/harness/security/supply-chain')),
   listSkills: (lineOfBusiness?: string) =>
     unwrap(http.get('/harness/skills', { params: { lineOfBusiness } })),

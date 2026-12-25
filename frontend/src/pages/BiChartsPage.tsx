@@ -1,21 +1,10 @@
-import { Button, Card, Col, Empty, Input, Row, Tag, Typography, message } from 'antd'
+import { Button, Card, Col, Empty, Input, Popconfirm, Row, Space, Tag, Typography, message } from 'antd'
 import { useEffect, useState } from 'react'
-import { Link } from 'react-router-dom'
-import { biApi } from '../api'
+import { Link, useSearchParams } from 'react-router-dom'
+import { biApi, harnessApi } from '../api'
 import type { AnalyticsQuery, BiChartCard, ChartSpec } from '../api/types'
-import BiChartView from '../components/buddy/BiChartView'
-
-function formatWhen(iso?: string) {
-  if (!iso) return ''
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return ''
-  return d.toLocaleString('zh-CN', {
-    month: 'numeric',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  })
-}
+import BiChartView from '../components/workbench/BiChartView'
+import { formatDateTime } from '../utils/formatDateTime'
 
 function csvCell(value: unknown) {
   const text = value == null ? '' : String(value)
@@ -39,13 +28,21 @@ function exportCsv(card: BiChartCard) {
   window.setTimeout(() => URL.revokeObjectURL(a.href), 1000)
 }
 
+function resolveReportId(card: BiChartCard): number | undefined {
+  if (card.reportId != null) return card.reportId
+  const match = /^report-(\d+)$/.exec(card.id)
+  if (match) return Number(match[1])
+  return undefined
+}
+
 async function exportXlsx(card: BiChartCard) {
-  if (!card.reportId) return
-  const res = await biApi.exportXlsx(card.reportId)
+  const reportId = resolveReportId(card)
+  if (!reportId) return
+  const res = await biApi.exportXlsx(reportId)
   const blob = res.data as Blob
   const a = document.createElement('a')
   a.href = URL.createObjectURL(blob)
-  a.download = `bi-report-${card.reportId}.xlsx`
+  a.download = `bi-report-${reportId}.xlsx`
   a.click()
   window.setTimeout(() => URL.revokeObjectURL(a.href), 1000)
 }
@@ -60,6 +57,8 @@ type RunResult = {
 }
 
 export default function BiChartsPage() {
+  const [searchParams] = useSearchParams()
+  const focusReportId = searchParams.get('reportId')
   const [cards, setCards] = useState<BiChartCard[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -78,6 +77,9 @@ export default function BiChartsPage() {
 
   useEffect(() => {
     void load()
+    const onProjectChange = () => void load()
+    window.addEventListener('wisedata-project-change', onProjectChange)
+    return () => window.removeEventListener('wisedata-project-change', onProjectChange)
   }, [])
 
   const applyRun = (card: BiChartCard, result: RunResult) => {
@@ -106,22 +108,53 @@ export default function BiChartsPage() {
         <Empty description="还没有报表。问数得到结果后，会出现在这里。" />
       ) : (
         <Row gutter={[16, 16]}>
-          {cards.map((card) => (
+          {cards.map((card) => {
+            const reportId = resolveReportId(card)
+            return (
             <Col key={card.id} xs={24} lg={12}>
               <Card
                 loading={loading}
+                style={
+                  focusReportId && reportId != null && focusReportId === String(reportId)
+                    ? { outline: '2px solid #1677ff' }
+                    : undefined
+                }
                 title={card.title || '查询结果'}
-                extra={<Tag>{card.chartType || card.chart?.chartType || 'chart'}</Tag>}
+                extra={(
+                  <Space size={8}>
+                    <Tag>{card.chartType || card.chart?.chartType || 'chart'}</Tag>
+                    {reportId ? (
+                      <Popconfirm
+                        title="删除这张报表？"
+                        description="看板里引用这张报表的格子也会一并移除。"
+                        okText="删除"
+                        cancelText="取消"
+                        okButtonProps={{ danger: true }}
+                        onConfirm={() => void biApi.deleteReport(reportId).then(() => {
+                          message.success('已删除')
+                          void load()
+                        }).catch((e: unknown) => message.error(e instanceof Error ? e.message : '删除失败'))}
+                      >
+                        <Button type="link" size="small" danger onClick={(e) => e.stopPropagation()}>
+                          删除
+                        </Button>
+                      </Popconfirm>
+                    ) : null}
+                  </Space>
+                )}
               >
                 <Typography.Text type="secondary" style={{ display: 'block', marginBottom: 8 }}>
-                  {card.question || '—'} · {formatWhen(card.createdAt)}
+                  {card.question || '—'}
+                </Typography.Text>
+                <Typography.Text type="secondary" style={{ display: 'block', marginBottom: 8, fontSize: 12 }}>
+                  创建时间：{formatDateTime(card.createdAt)}
                 </Typography.Text>
                 {card.error ? <Typography.Text type="danger">{card.error}</Typography.Text> : null}
                 {card.chart ? (
                   <BiChartView
                     chart={card.chart}
-                    onDrill={card.reportId ? (column, value) => {
-                      void biApi.drillReport(card.reportId!, column, value).then((result) => applyRun(card, result))
+                    onDrill={reportId ? (column, value) => {
+                      void biApi.drillReport(reportId, column, value).then((result) => applyRun(card, result))
                     } : undefined}
                   />
                 ) : null}
@@ -130,16 +163,36 @@ export default function BiChartsPage() {
                 ) : null}
                 <div style={{ marginTop: 8, display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
                   <Button size="small" onClick={() => exportCsv(card)} disabled={!card.chart?.data?.length}>CSV</Button>
-                  <Button size="small" onClick={() => void exportXlsx(card)} disabled={!card.reportId}>Excel</Button>
-                  {card.reportId ? (
-                    <Button size="small" onClick={() => void biApi.refreshReport(card.reportId!).then((result) => applyRun(card, result as RunResult))}>
+                  <Button size="small" onClick={() => void exportXlsx(card)} disabled={!reportId}>Excel</Button>
+                  {reportId ? (
+                    <Button size="small" onClick={() => void biApi.refreshReport(reportId).then((result) => applyRun(card, result as RunResult))}>
                       刷新
                     </Button>
                   ) : null}
                   {card.query ? (
                     <Button
                       size="small"
-                      onClick={() => void biApi.markVerified(card.question || card.title || '问数', card.query!).then(() => message.success('已记为正确问法'))}
+                      onClick={() =>
+                        void biApi.markVerified(card.question || card.title || '问数', card.query!).then((row) => {
+                          message.success(
+                            <span>
+                              已记为正确问数{' '}
+                              <Button
+                                type="link"
+                                size="small"
+                                style={{ padding: 0 }}
+                                onClick={() =>
+                                  void harnessApi.goldenFromVerified(row.id).then(() =>
+                                    message.success('已加入 Harness Golden'),
+                                  )
+                                }
+                              >
+                                加入 Golden
+                              </Button>
+                            </span>,
+                          )
+                        })
+                      }
                     >
                       标记正确
                     </Button>
@@ -148,17 +201,17 @@ export default function BiChartsPage() {
                     <Link to={`/workbench?session=${encodeURIComponent(card.sessionKey)}`}>打开问数</Link>
                   ) : null}
                 </div>
-                {card.reportId ? (
+                {reportId ? (
                   <div style={{ marginTop: 8, display: 'flex', gap: 8 }}>
                     <Input
                       size="small"
                       placeholder="cron，例如 0 0 8 * * *"
-                      value={crons[card.reportId] ?? card.cronExpr ?? ''}
-                      onChange={(e) => setCrons((prev) => ({ ...prev, [card.reportId!]: e.target.value }))}
+                      value={crons[reportId] ?? card.cronExpr ?? ''}
+                      onChange={(e) => setCrons((prev) => ({ ...prev, [reportId]: e.target.value }))}
                     />
                     <Button
                       size="small"
-                      onClick={() => void biApi.scheduleReport(card.reportId!, crons[card.reportId!] ?? card.cronExpr ?? '').then(() => message.success('已保存定时'))}
+                      onClick={() => void biApi.scheduleReport(reportId, crons[reportId] ?? card.cronExpr ?? '').then(() => message.success('已保存定时'))}
                     >
                       定时
                     </Button>
@@ -166,7 +219,8 @@ export default function BiChartsPage() {
                 ) : null}
               </Card>
             </Col>
-          ))}
+            )
+          })}
         </Row>
       )}
     </div>

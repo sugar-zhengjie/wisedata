@@ -1,30 +1,42 @@
 import { Button, Form, Input, Modal, Popconfirm, Table, Tag, Typography, message } from 'antd'
 import { useEffect, useState } from 'react'
 import { warehouseApi } from '../api'
-import type { DwBusinessProcess, DwDataDomain } from '../api/types'
+import type { DwDataDomain } from '../api/types'
+import { useListBatchDelete } from '../hooks/useListBatchDelete'
+import { usePagedList } from '../hooks/usePagedList'
 
 export default function WarehousePlanningPage() {
-  const [domains, setDomains] = useState<DwDataDomain[]>([])
+  const { records: domains, loading, pagination, reload } = usePagedList((page, size) =>
+    warehouseApi.pageDomains({ page, size }),
+  )
   const [matrix, setMatrix] = useState<{ layers?: string[]; rows?: Record<string, unknown>[]; gaps?: string[] }>({})
   const [domainOpen, setDomainOpen] = useState(false)
   const [domainForm] = Form.useForm()
 
+  useEffect(() => {
+    void warehouseApi.planningMatrix().then(setMatrix)
+  }, [])
+
   const load = () => {
-    void warehouseApi.listDomains().then(setDomains)
+    reload()
     void warehouseApi.planningMatrix().then(setMatrix)
   }
 
-  useEffect(() => {
-    load()
-  }, [])
+  const { rowSelection, batchDeleteToolbar } = useListBatchDelete<DwDataDomain>({
+    onDeleteOne: (id) => warehouseApi.deleteDomain(id),
+    onAfter: load,
+  })
 
   return (
     <div>
       <Typography.Title level={4}>数仓规划</Typography.Title>
       <Typography.Paragraph type="secondary">数据域 × 分层覆盖矩阵；缺口会提示缺少 DWD/DWS。</Typography.Paragraph>
-      <Button type="primary" style={{ marginBottom: 12 }} onClick={() => { domainForm.resetFields(); setDomainOpen(true) }}>
-        新建数据域
-      </Button>
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
+        <Button type="primary" onClick={() => { domainForm.resetFields(); setDomainOpen(true) }}>
+          新建数据域
+        </Button>
+        {batchDeleteToolbar}
+      </div>
       {matrix.gaps?.length ? (
         <Button onClick={() => message.info(matrix.gaps!.join('；'))}>查看缺口 ({matrix.gaps.length})</Button>
       ) : null}
@@ -47,8 +59,11 @@ export default function WarehousePlanningPage() {
       <Table
         style={{ marginTop: 24 }}
         rowKey="id"
+        loading={loading}
         dataSource={domains}
+        pagination={pagination}
         title={() => '数据域列表'}
+        rowSelection={rowSelection}
         columns={[
           { title: 'Code', dataIndex: 'code' },
           { title: '名称', dataIndex: 'name' },

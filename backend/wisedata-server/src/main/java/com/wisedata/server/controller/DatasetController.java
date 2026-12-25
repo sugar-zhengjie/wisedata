@@ -2,6 +2,8 @@ package com.wisedata.server.controller;
 
 
 
+import com.wisedata.common.web.PageQuery;
+import com.wisedata.common.web.PageResult;
 import com.wisedata.common.web.R;
 
 import com.wisedata.core.dataset.DatasetService;
@@ -65,7 +67,16 @@ public class DatasetController {
      * @param scope 默认全部；{@code warehouse} 仅 ODS/DWD/DWS/DIM/ADS（业务语义/术语/问数下拉）
      */
     @GetMapping
-    public R<List<DsDataset>> list(@RequestParam(required = false) String scope) {
+    public R<PageResult<DsDataset>> list(@RequestParam(required = false) String scope,
+                                         @RequestParam(required = false) String layer,
+                                         @RequestParam(required = false) String keyword,
+                                         @RequestParam(defaultValue = "1") Long page,
+                                         @RequestParam(defaultValue = "20") Long size) {
+        return R.ok(datasetService.page(PageQuery.of(page, size), scope, layer, keyword));
+    }
+
+    @GetMapping("/options")
+    public R<List<DsDataset>> options(@RequestParam(defaultValue = "warehouse") String scope) {
         if ("warehouse".equalsIgnoreCase(scope) || "semantic".equalsIgnoreCase(scope)) {
             return R.ok(datasetService.listWarehouseSemantic());
         }

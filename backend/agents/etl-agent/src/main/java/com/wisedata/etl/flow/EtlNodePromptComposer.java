@@ -91,6 +91,9 @@ public final class EtlNodePromptComposer {
                 case COLUMN_TO_ROW -> formatColumnToRow(root);
                 case SORT_ROWS -> formatSortRows(root);
                 case MATRIX_TRANSPOSE -> formatMatrixTranspose(root);
+                case ADD_COLUMN -> formatAddColumn(root);
+                case MERGE_COLUMNS -> formatMergeColumns(root);
+                case UNION_ROWS -> formatUnionRows(root);
                 default -> "";
             };
         } catch (Exception e) {
@@ -266,6 +269,43 @@ public final class EtlNodePromptComposer {
             return "矩阵转置：按行序号展开为新列；请使用 matrixTranspose。";
         }
         return "矩阵转置：动态列标题字段=" + header + "；请使用 matrixTranspose。";
+    }
+
+    private static String formatAddColumn(JsonNode root) {
+        String name = root.path("columnName").asText("");
+        String expr = root.path("expression").asText("");
+        if (!StringUtils.hasText(name) || !StringUtils.hasText(expr)) {
+            return "";
+        }
+        return "新增列 " + name + " = " + expr + "；请使用 addComputedColumn。";
+    }
+
+    private static String formatMergeColumns(JsonNode root) {
+        String newCol = root.path("newColumn").asText("");
+        JsonNode sources = root.path("sourceColumns");
+        if (!StringUtils.hasText(newCol) || !sources.isArray() || sources.isEmpty()) {
+            return "";
+        }
+        String sep = root.path("separator").asText("");
+        return "合并列 " + joinTextArray(sources) + " → " + newCol
+                + (StringUtils.hasText(sep) ? "（分隔符=" + sep + "）" : "")
+                + "；请使用 mergeColumns。";
+    }
+
+    private static String formatUnionRows(JsonNode root) {
+        JsonNode keys = root.path("inputKeys");
+        if (!keys.isArray() || keys.size() < 2) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder("纵向合并上游：");
+        for (int i = 0; i < keys.size(); i++) {
+            if (i > 0) {
+                sb.append("、");
+            }
+            sb.append(keys.get(i).asText());
+        }
+        sb.append("；请使用 unionRows。");
+        return sb.toString();
     }
 
     private static String joinTextArray(JsonNode array) {

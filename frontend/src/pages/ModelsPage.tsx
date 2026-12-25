@@ -4,6 +4,7 @@ import { modelApi } from '../api'
 import { getProjectCode } from '../api/client'
 import type { AiModelConfig, ModelConfigRequest } from '../api/types'
 import { useAsyncAction } from '../hooks/useAsyncAction'
+import { useListBatchDelete } from '../hooks/useListBatchDelete'
 
 export default function ModelsPage() {
   const [list, setList] = useState<AiModelConfig[]>([])
@@ -27,6 +28,12 @@ export default function ModelsPage() {
   useEffect(() => {
     load()
   }, [])
+
+  const { rowSelection, batchDeleteToolbar } = useListBatchDelete<AiModelConfig>({
+    onDeleteOne: (id) => modelApi.delete(id),
+    onAfter: load,
+    resetDeps: [list.length],
+  })
 
   const openEdit = (record?: AiModelConfig) => {
     form.resetFields()
@@ -107,6 +114,7 @@ export default function ModelsPage() {
             从默认项目复制基础配置
           </Button>
         )}
+        {batchDeleteToolbar}
       </Space>
       <Alert
         type="info"
@@ -130,6 +138,7 @@ export default function ModelsPage() {
         loading={loading}
         dataSource={list}
         scroll={{ x: 1100 }}
+        rowSelection={rowSelection}
         columns={[
           { title: 'ID', dataIndex: 'id', width: 70 },
           { title: '名称', dataIndex: 'name' },

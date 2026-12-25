@@ -1,5 +1,7 @@
 package com.wisedata.server.controller;
 
+import com.wisedata.common.web.PageQuery;
+import com.wisedata.common.web.PageResult;
 import com.wisedata.common.web.R;
 import com.wisedata.core.analytics.RowPolicyService;
 import com.wisedata.core.entity.BiRowPolicy;
@@ -23,8 +25,10 @@ public class BiRowPolicyController {
     private final RowPolicyService rowPolicyService;
 
     @GetMapping
-    public R<List<BiRowPolicy>> list(@RequestParam(required = false) Long datasetId) {
-        return R.ok(rowPolicyService.list(datasetId));
+    public R<PageResult<BiRowPolicy>> list(@RequestParam(required = false) Long datasetId,
+                                           @RequestParam(defaultValue = "1") Long page,
+                                           @RequestParam(defaultValue = "20") Long size) {
+        return R.ok(rowPolicyService.page(datasetId, PageQuery.of(page, size)));
     }
 
     @PostMapping

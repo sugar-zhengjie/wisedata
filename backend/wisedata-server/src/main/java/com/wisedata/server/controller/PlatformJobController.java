@@ -1,5 +1,7 @@
 package com.wisedata.server.controller;
 
+import com.wisedata.common.web.PageQuery;
+import com.wisedata.common.web.PageResult;
 import com.wisedata.common.web.R;
 import com.wisedata.core.entity.PlatformJob;
 import com.wisedata.core.platform.PlatformJobService;
@@ -18,8 +20,9 @@ public class PlatformJobController {
     private final FlowService flowService;
 
     @GetMapping
-    public R<List<PlatformJob>> list(@RequestParam(defaultValue = "50") int limit) {
-        return R.ok(platformJobService.listRecent(limit));
+    public R<PageResult<PlatformJob>> list(@RequestParam(defaultValue = "1") Long page,
+                                           @RequestParam(defaultValue = "20") Long size) {
+        return R.ok(platformJobService.page(PageQuery.of(page, size)));
     }
 
     @GetMapping("/{id}")

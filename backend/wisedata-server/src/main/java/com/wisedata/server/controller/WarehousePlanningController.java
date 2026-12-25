@@ -1,5 +1,7 @@
 package com.wisedata.server.controller;
 
+import com.wisedata.common.web.PageQuery;
+import com.wisedata.common.web.PageResult;
 import com.wisedata.common.web.R;
 import com.wisedata.core.entity.DwBusinessProcess;
 import com.wisedata.core.entity.DwDataDomain;
@@ -25,8 +27,9 @@ public class WarehousePlanningController {
     private final WarehousePlanningService planningService;
 
     @GetMapping("/domains")
-    public R<List<DwDataDomain>> domains() {
-        return R.ok(planningService.listDomains());
+    public R<PageResult<DwDataDomain>> domains(@RequestParam(defaultValue = "1") Long page,
+                                               @RequestParam(defaultValue = "20") Long size) {
+        return R.ok(planningService.pageDomains(PageQuery.of(page, size)));
     }
 
     @PostMapping("/domains")
@@ -41,8 +44,10 @@ public class WarehousePlanningController {
     }
 
     @GetMapping("/processes")
-    public R<List<DwBusinessProcess>> processes(@RequestParam(required = false) Long domainId) {
-        return R.ok(planningService.listProcesses(domainId));
+    public R<PageResult<DwBusinessProcess>> processes(@RequestParam(required = false) Long domainId,
+                                                      @RequestParam(defaultValue = "1") Long page,
+                                                      @RequestParam(defaultValue = "20") Long size) {
+        return R.ok(planningService.pageProcesses(domainId, PageQuery.of(page, size)));
     }
 
     @PostMapping("/processes")

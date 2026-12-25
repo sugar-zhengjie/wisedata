@@ -18,18 +18,23 @@ import {
 } from 'antd'
 import { useEffect, useMemo, useState } from 'react'
 import QueryPreviewTable from '../components/QueryPreviewTable'
-import { datasetApi, datasourceApi } from '../api'
+import { datasetApi, datasourceApi, warehouseApi } from '../api'
 import type {
   DatasetColumnRequest,
   DatasetRequest,
   DsDataset,
   DsDatasetColumn,
   DsDatasource,
+  DwDataDomain,
   QueryResult,
   RegisterOdsRequest,
 } from '../api/types'
 import { useAsyncAction } from '../hooks/useAsyncAction'
 import { useCapabilities } from '../hooks/useCapabilities'
+import ListKeywordSearch from '../components/ListKeywordSearch'
+import { useDebouncedValue } from '../hooks/useDebouncedValue'
+import { useListBatchDelete } from '../hooks/useListBatchDelete'
+import { usePagedList } from '../hooks/usePagedList'
 import { getProjectCode } from '../api/client'
 
 const DATASET_LAYER_OPTIONS = [
@@ -77,9 +82,22 @@ function suggestNameFromFilename(filename: string): string {
 }
 
 export default function DatasetsPage() {
-  const [list, setList] = useState<DsDataset[]>([])
+  const [layerTab, setLayerTab] = useState(LAYER_TAB_ALL)
+  const [keyword, setKeyword] = useState('')
+  const debouncedKeyword = useDebouncedValue(keyword)
+  const layerParam = layerTab === LAYER_TAB_ALL ? undefined : layerTab
+  const { records, loading, pagination, reload } = usePagedList(
+    (page, size) =>
+      datasetApi.page({
+        page,
+        size,
+        layer: layerParam,
+        keyword: debouncedKeyword || undefined,
+      }),
+    [layerTab, debouncedKeyword],
+  )
   const [datasources, setDatasources] = useState<DsDatasource[]>([])
-  const [loading, setLoading] = useState(false)
+  const [domains, setDomains] = useState<DwDataDomain[]>([])
   const [editOpen, setEditOpen] = useState(false)
   const [odsOpen, setOdsOpen] = useState(false)
   const [importOpen, setImportOpen] = useState(false)
@@ -92,13 +110,19 @@ export default function DatasetsPage() {
   const [importForm] = Form.useForm()
   const [colRows, setColRows] = useState<DatasetColumnRequest[]>([])
   const [importCodeOptions, setImportCodeOptions] = useState<{ value: string; label: string }[]>([])
-  const [layerTab, setLayerTab] = useState(LAYER_TAB_ALL)
   const [schemaOpen, setSchemaOpen] = useState(false)
   const [schemaDatasetId, setSchemaDatasetId] = useState<number>()
   const [schemaCols, setSchemaCols] = useState<DatasetColumnRequest[]>([])
   const [sourceTables, setSourceTables] = useState<string[]>([])
   const [odsSourceTables, setOdsSourceTables] = useState<string[]>([])
   const { withLoading, isLoading } = useAsyncAction()
+  const { rowSelection, batchDeleteToolbar } = useListBatchDelete<DsDataset>({
+    onDeleteOne: (id) => datasetApi.delete(id, true),
+    onAfter: reload,
+    resetDeps: [layerTab, debouncedKeyword],
+    description: (n) =>
+      `将删除 ${n} 个数据集的元数据与列定义，并对已登记物理表执行 DROP（与单条删除一致）。`,
+  })
   const { can } = useCapabilities()
 
   const editCode = Form.useWatch('code', form)
@@ -113,22 +137,11 @@ export default function DatasetsPage() {
 
   const layerKey = (layer?: string) => (layer ?? 'ODS').trim().toUpperCase()
 
-  const filteredList =
-    layerTab === LAYER_TAB_ALL ? list : list.filter((d) => layerKey(d.layer) === layerTab)
-
-  const load = async () => {
-    setLoading(true)
-    try {
-      const [datasets, ds] = await Promise.all([datasetApi.list(), datasourceApi.list()])
-      setList(datasets)
-      setDatasources(ds)
-    } finally {
-      setLoading(false)
-    }
-  }
-
   useEffect(() => {
-    load()
+    void Promise.all([datasourceApi.list(), warehouseApi.listDomains()]).then(([ds, doms]) => {
+      setDatasources(ds)
+      setDomains(doms)
+    })
   }, [])
 
   const loadSourceTables = (datasourceId: number | undefined, target: 'edit' | 'ods') => {
@@ -192,7 +205,7 @@ export default function DatasetsPage() {
     withLoading(`delete-${record.id}`, async () => {
       if (!record.id) return
       await datasetApi.delete(record.id, true)
-      await load()
+      reload()
     }, { successMessage: '已删除' })
 
   const onSave = () => withLoading('modal-edit-save', async () => {
@@ -201,14 +214,14 @@ export default function DatasetsPage() {
     values.storageType = 'WAREHOUSE_TABLE'
     await datasetApi.save(values)
     setEditOpen(false)
-    await load()
+    reload()
   }, { successMessage: '保存成功' })
 
   const onRegisterOds = () => withLoading('modal-ods-save', async () => {
     const values = await odsForm.validateFields()
     const result = await datasetApi.registerOds(values)
     setOdsOpen(false)
-    await load()
+    reload()
     message.success(
       `试同步 ${result.dataset.rowCount ?? 0} 条成功，全量同步已在后台执行（任务 #${result.fullSyncLog.id ?? ''}）`,
     )
@@ -248,7 +261,7 @@ export default function DatasetsPage() {
         })
       : await datasetApi.importExcel(file, { code: values.code, name: values.name })
     setImportOpen(false)
-    await load()
+    reload()
     message.success(
       `试导入 ${result.dataset.rowCount ?? 0} 条成功，全量写入数仓已在后台执行（任务 #${result.fullImportLog.id ?? ''}）`,
     )
@@ -272,7 +285,7 @@ export default function DatasetsPage() {
       } else {
         message.info(`同步 ${log.status}，行数 ${log.rowsSynced ?? '-'}`)
       }
-      await load()
+      reload()
     })
 
   const openSchemaDesign = (record: DsDataset) =>
@@ -298,7 +311,7 @@ export default function DatasetsPage() {
       if (!schemaDatasetId) return
       await datasetApi.replaceColumns(schemaDatasetId, schemaCols)
       setSchemaOpen(false)
-      await load()
+      reload()
     }, { successMessage: '字段元数据已更新' })
 
   return (
@@ -317,7 +330,9 @@ export default function DatasetsPage() {
 
       <Tabs
         activeKey={layerTab}
-        onChange={setLayerTab}
+        onChange={(key) => {
+          setLayerTab(key)
+        }}
         style={{ marginBottom: 8 }}
         items={[
           { key: LAYER_TAB_ALL, label: '全部' },
@@ -325,11 +340,22 @@ export default function DatasetsPage() {
         ]}
       />
 
+      <div style={{ marginBottom: 12, display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+        <ListKeywordSearch
+          value={keyword}
+          onChange={setKeyword}
+          placeholder="搜索编码、名称、物理表…"
+        />
+        {batchDeleteToolbar}
+      </div>
+
       <Table
         rowKey="id"
         loading={loading}
-        dataSource={filteredList}
+        dataSource={records}
+        pagination={pagination}
         scroll={{ x: 1200 }}
+        rowSelection={rowSelection}
         columns={[
           { title: 'ID', dataIndex: 'id', width: 70 },
           { title: '编码', dataIndex: 'code' },
@@ -419,6 +445,15 @@ export default function DatasetsPage() {
             <Form.Item name="name" label="名称" rules={[{ required: true }]} style={{ flex: 1 }}><Input /></Form.Item>
             <Form.Item name="layer" label="分层" style={{ width: 180 }}>
               <Select options={DATASET_LAYER_OPTIONS} />
+            </Form.Item>
+            <Form.Item name="domainId" label="数据域" style={{ width: 220 }}>
+              <Select
+                allowClear
+                showSearch
+                optionFilterProp="label"
+                placeholder="指标源表须挂载"
+                options={domains.map((d) => ({ value: d.id, label: d.name ?? d.code }))}
+              />
             </Form.Item>
           </Space>
           {layerKey(editLayer) === 'ODS' && !editDatasetId ? (

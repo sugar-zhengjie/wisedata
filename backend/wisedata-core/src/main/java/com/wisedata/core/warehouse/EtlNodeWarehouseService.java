@@ -112,6 +112,9 @@ public class EtlNodeWarehouseService {
             allRows.addAll(page.getRows());
             offset += pageSize;
         }
+        if (columns.isEmpty()) {
+            columns = new ArrayList<>(warehouseDatasetService.warehouse().readSchema(tableName).getColumns());
+        }
         return QueryResult.builder()
                 .columns(columns)
                 .rows(allRows)

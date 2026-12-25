@@ -36,6 +36,7 @@ public class SemanticQueryCompiler {
     private final RowPolicyService rowPolicyService;
     private final MandatoryFilterService mandatoryFilterService;
     private final DerivedMetricResolver derivedMetricResolver;
+    private final ExploreSqlPhysicalRewriter exploreSqlPhysicalRewriter;
 
     public Long datasetIdForMetric(String metricCode) {
         SemMetric metric = findMetric(null, metricCode);
@@ -47,12 +48,119 @@ public class SemanticQueryCompiler {
     }
 
     public CompileOutcome compile(AnalyticsQuery query, boolean enforceRls) {
+        if (query != null && query.isExploreQuery()) {
+            return compileExplore(query, enforceRls);
+        }
+        return compileInternal(query, enforceRls, false);
+    }
+
+    public CompileOutcome compileExplore(AnalyticsQuery query, boolean enforceRls) {
+        if (query == null || !query.isExploreQuery()
+                || query.getAdHocMeasures() == null || query.getAdHocMeasures().isEmpty()) {
+            return CompileOutcome.fail("探索问数缺少聚合口径");
+        }
+        if (query.getDatasetId() == null) {
+            return CompileOutcome.fail("探索问数未指定数据集");
+        }
+        if (org.springframework.util.StringUtils.hasText(query.getExploreSqlOverride())) {
+            return compileExploreSqlOverride(query, enforceRls);
+        }
+        long projectId = ProjectContextHolder.requireProjectId();
+        DsDataset dataset = datasetService.getById(query.getDatasetId());
+        if (dataset == null) {
+            return CompileOutcome.fail("数据集不存在");
+        }
+        if (dataset.getProjectId() != null && !dataset.getProjectId().equals(projectId)) {
+            return CompileOutcome.failCrossProject(AnalyticsBoundaryGuard.COMPILE_CROSS_PROJECT);
+        }
+        List<DsDatasetColumn> columns = datasetService.listColumnsForAnalytics(query.getDatasetId());
+        Set<String> names = columnNames(columns);
+        if (names.isEmpty()) {
+            return CompileOutcome.fail("数据集没有列定义（含数仓探测）");
+        }
+        if (query.getDimensions() == null) {
+            query.setDimensions(new ArrayList<>());
+        }
+        if (query.getFilters() == null) {
+            query.setFilters(new ArrayList<>());
+        }
+        for (String dim : query.getDimensions()) {
+            if (!names.contains(dim)) {
+                return CompileOutcome.fail("字段不存在: " + dim);
+            }
+        }
+        for (AnalyticsFilter filter : query.getFilters()) {
+            if (filter.getColumn() == null || !names.contains(filter.getColumn())) {
+                return CompileOutcome.fail("筛选字段不存在: " + (filter.getColumn() == null ? "" : filter.getColumn()));
+            }
+        }
+        try {
+            var warehouse = warehouseDatasetService.warehouse();
+            String dialect = warehouse.getDialect();
+            String tableRef = JdbcDataSourceConnector.quoteStatic(datasetService.resolveWarehouseTable(dataset), dialect);
+            AnalyticsQuery sqlQuery = query.copy();
+            List<AnalyticsFilter> mandatory = mandatoryFilterService.filtersFor(query.getDatasetId());
+            List<AnalyticsFilter> policies = rowPolicyService.filtersFor(query.getDatasetId(), enforceRls);
+            for (AnalyticsFilter filter : mandatory) {
+                if (!names.contains(filter.getColumn())) {
+                    return CompileOutcome.fail("必加过滤字段不存在: " + filter.getColumn());
+                }
+            }
+            for (AnalyticsFilter policy : policies) {
+                if (!names.contains(policy.getColumn())) {
+                    return CompileOutcome.fail("行级策略字段不存在: " + policy.getColumn());
+                }
+            }
+            sqlQuery.setFilters(mergeFilters(query.getFilters(), mandatory, policies));
+            AnalyticsSqlCompiler.CompiledSql compiled = AnalyticsSqlCompiler.compileExplore(dialect, tableRef, sqlQuery);
+            CompileOutcome outcome = CompileOutcome.success(query, compiled.sql(), null);
+            outcome.setRowPoliciesApplied(!policies.isEmpty());
+            outcome.setMandatoryFilterApplied(!mandatory.isEmpty());
+            return outcome;
+        } catch (BizException ex) {
+            return CompileOutcome.fail(ex.getMessage());
+        }
+    }
+
+    private CompileOutcome compileExploreSqlOverride(AnalyticsQuery query, boolean enforceRls) {
+        long projectId = ProjectContextHolder.requireProjectId();
+        DsDataset dataset = datasetService.getById(query.getDatasetId());
+        if (dataset == null) {
+            return CompileOutcome.fail("数据集不存在");
+        }
+        if (dataset.getProjectId() != null && !dataset.getProjectId().equals(projectId)) {
+            return CompileOutcome.failCrossProject(AnalyticsBoundaryGuard.COMPILE_CROSS_PROJECT);
+        }
+        try {
+            String sql = AnalyticsSqlCompiler.assertExploreOverrideSql(query.getExploreSqlOverride());
+            String warehouseTable = datasetService.resolveWarehouseTable(dataset);
+            sql = ExploreSqlPrimaryTableBinder.bindPrimaryTable(sql, warehouseTable);
+            sql = exploreSqlPhysicalRewriter.rewrite(sql, query.getDatasetId());
+            CompileOutcome outcome = CompileOutcome.success(query, sql, null);
+            outcome.setMandatoryFilterApplied(false);
+            outcome.setRowPoliciesApplied(false);
+            return outcome;
+        } catch (BizException ex) {
+            return CompileOutcome.fail(ex.getMessage());
+        }
+    }
+
+    /**
+     * 治理审批预览：允许草稿/审批中指标参与编译，便于审核人查看 SQL 口径。
+     */
+    public CompileOutcome compileForGovernanceReview(AnalyticsQuery query, boolean enforceRls) {
+        return compileInternal(query, enforceRls, true);
+    }
+
+    private CompileOutcome compileInternal(AnalyticsQuery query, boolean enforceRls, boolean governanceReview) {
         if (query == null || (query.getMetricCode() == null && query.getMetricId() == null)) {
             return CompileOutcome.fail("未指定指标");
         }
-        SemMetric surface = findMetric(query.getMetricId(), query.getMetricCode());
+        SemMetric surface = governanceReview
+                ? findMetricIncludingPending(query.getMetricId(), query.getMetricCode())
+                : findMetric(query.getMetricId(), query.getMetricCode());
         if (surface == null) {
-            return CompileOutcome.fail("未找到已发布指标");
+            return CompileOutcome.fail(governanceReview ? "未找到指标" : "未找到已发布指标");
         }
         DerivedMetricResolver.ResolvedMetric resolved = derivedMetricResolver.resolve(surface);
         SemMetric metric = resolved.physicalMetric();
@@ -147,10 +255,28 @@ public class SemanticQueryCompiler {
                     dialect, tableRef, formula, query.getMetricCode(), sqlQuery);
             CompileOutcome outcome = CompileOutcome.success(query, compiled.sql(), compiled.compareSql());
             outcome.setRowPoliciesApplied(!policies.isEmpty());
+            outcome.setMandatoryFilterApplied(!mandatory.isEmpty());
             return outcome;
         } catch (BizException ex) {
             return CompileOutcome.fail(ex.getMessage());
         }
+    }
+
+    private SemMetric findMetricIncludingPending(Long metricId, String metricCode) {
+        long projectId = ProjectContextHolder.requireProjectId();
+        if (metricId != null) {
+            SemMetric metric = metricMapper.selectById(metricId);
+            if (metric != null && metric.getProjectId() != null && metric.getProjectId().equals(projectId)) {
+                return metric;
+            }
+        }
+        if (metricCode == null || metricCode.isBlank()) {
+            return null;
+        }
+        return metricMapper.selectOne(new LambdaQueryWrapper<SemMetric>()
+                .eq(SemMetric::getProjectId, projectId)
+                .eq(SemMetric::getCode, metricCode)
+                .last("LIMIT 1"));
     }
 
     private SemMetric findMetric(Long metricId, String metricCode) {
@@ -203,5 +329,18 @@ public class SemanticQueryCompiler {
         }
         merged.addAll(policies);
         return merged;
+    }
+
+    private static Set<String> columnNames(List<DsDatasetColumn> columns) {
+        Set<String> names = new HashSet<>();
+        if (columns == null) {
+            return names;
+        }
+        for (DsDatasetColumn column : columns) {
+            if (column.getColumnName() != null) {
+                names.add(column.getColumnName());
+            }
+        }
+        return names;
     }
 }

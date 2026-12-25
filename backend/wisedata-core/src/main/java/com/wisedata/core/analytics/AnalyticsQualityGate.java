@@ -1,6 +1,6 @@
 package com.wisedata.core.analytics;
 
-import com.wisedata.core.analytics.dto.AnalyticsDegradeCode;
+import com.wisedata.common.enums.AnalyticsDegradeCode;
 import com.wisedata.core.analytics.dto.AnalyticsQuery;
 import com.wisedata.core.config.AnalyticsProperties;
 import lombok.RequiredArgsConstructor;

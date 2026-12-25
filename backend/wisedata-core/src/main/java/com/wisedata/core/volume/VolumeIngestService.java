@@ -1,8 +1,12 @@
 package com.wisedata.core.volume;
 
 import com.wisedata.common.enums.JobRunStatus;
+import com.wisedata.common.web.PageQuery;
+import com.wisedata.common.web.PageResult;
+import com.wisedata.core.persistence.MapperPage;
 import com.wisedata.common.enums.PlatformJobType;
 import com.wisedata.core.catalog.VolumeCatalogService;
+import com.wisedata.core.entity.CatVolume;
 import com.wisedata.core.entity.IngestJob;
 import com.wisedata.core.entity.VolumeArtifact;
 import com.wisedata.core.mapper.IngestJobMapper;
@@ -26,9 +30,10 @@ public class VolumeIngestService {
     private final VolumeIngestWorker volumeIngestWorker;
 
     public IngestJob submitIngest(Long volumeId, String sessionId, String triggerBy) {
+        CatVolume volume = volumeCatalogService.require(volumeId);
         volumeCatalogService.scanVolumeObjects(volumeId);
         var platformJob = platformJobService.create(PlatformJobType.VOLUME_INGEST, "ingest_job", null,
-                sessionId, triggerBy);
+                sessionId, triggerBy, volume.getProjectId());
         IngestJob job = new IngestJob();
         job.setVolumeId(volumeId);
         job.setPlatformJobId(platformJob.getId());
@@ -46,9 +51,31 @@ public class VolumeIngestService {
     public List<IngestJob> listJobs(Long volumeId) {
         var q = new LambdaQueryWrapper<IngestJob>().orderByDesc(IngestJob::getId);
         if (volumeId != null) {
+            volumeCatalogService.require(volumeId);
             q.eq(IngestJob::getVolumeId, volumeId);
+        } else {
+            var volumeIds = volumeCatalogService.listVolumes().stream().map(CatVolume::getId).toList();
+            if (volumeIds.isEmpty()) {
+                return List.of();
+            }
+            q.in(IngestJob::getVolumeId, volumeIds);
         }
         return ingestJobMapper.selectList(q);
+    }
+
+    public PageResult<IngestJob> pageJobs(Long volumeId, PageQuery query) {
+        var q = new LambdaQueryWrapper<IngestJob>().orderByDesc(IngestJob::getId);
+        if (volumeId != null) {
+            volumeCatalogService.require(volumeId);
+            q.eq(IngestJob::getVolumeId, volumeId);
+        } else {
+            var volumeIds = volumeCatalogService.listVolumes().stream().map(CatVolume::getId).toList();
+            if (volumeIds.isEmpty()) {
+                return PageResult.of(0, query.page(), query.size(), List.of());
+            }
+            q.in(IngestJob::getVolumeId, volumeIds);
+        }
+        return MapperPage.select(ingestJobMapper, q, query);
     }
 
     public IngestJob get(Long id) {

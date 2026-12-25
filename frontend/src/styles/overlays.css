@@ -1,0 +1,56 @@
+/**
+ * Modal / Drawer: fixed header & footer, scrollable body (all pages).
+ * Ant Design 6 uses .ant-modal-container and .ant-drawer-section.
+ */
+.ant-modal-root .ant-modal {
+  top: 24px;
+  padding-bottom: 24px;
+  max-width: calc(100vw - 32px);
+}
+
+.ant-modal-root .ant-modal-wrap {
+  overflow: hidden;
+}
+
+.ant-modal-root .ant-modal-container,
+.ant-modal-root .ant-modal-content {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100vh - 48px);
+  max-height: calc(100dvh - 48px);
+  overflow: hidden;
+}
+
+.ant-modal-root .ant-modal-header,
+.ant-modal-root .ant-modal-footer {
+  flex: 0 0 auto;
+}
+
+.ant-modal-root .ant-modal-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: calc(100vh - 180px);
+  max-height: calc(100dvh - 180px);
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+.ant-drawer .ant-drawer-section,
+.ant-drawer .ant-drawer-content {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  overflow: hidden;
+}
+
+.ant-drawer .ant-drawer-header,
+.ant-drawer .ant-drawer-footer {
+  flex: 0 0 auto;
+}
+
+.ant-drawer .ant-drawer-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+}

@@ -4,7 +4,9 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.wisedata.common.enums.MetricType;
 import com.wisedata.common.enums.SemanticStatus;
 import com.wisedata.common.exception.BizException;
+import com.wisedata.core.entity.SemBinding;
 import com.wisedata.core.entity.SemMetric;
+import com.wisedata.core.mapper.SemBindingMapper;
 import com.wisedata.core.mapper.SemMetricMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
@@ -17,6 +19,8 @@ import java.util.Set;
 public class MetricModelValidator {
 
     private final SemMetricMapper metricMapper;
+    private final SemBindingMapper bindingMapper;
+    private final MetricSourceEligibilityService sourceEligibilityService;
 
     public void normalizeDraft(SemMetric metric) {
         MetricType type = MetricType.from(metric.getMetricType());
@@ -53,6 +57,19 @@ public class MetricModelValidator {
         boolean hasFormula = metric.getFormula() != null && !metric.getFormula().isBlank();
         if (!hasFormula) {
             throw new BizException("原子指标需要填写公式或完成物理绑定");
+        }
+        Long datasetId = metric.getSourceDatasetId();
+        if (datasetId == null) {
+            SemBinding binding = bindingMapper.selectOne(new LambdaQueryWrapper<SemBinding>()
+                    .eq(SemBinding::getLogicalType, "METRIC")
+                    .eq(SemBinding::getLogicalId, metric.getId())
+                    .last("LIMIT 1"));
+            if (binding != null) {
+                datasetId = binding.getDatasetId();
+            }
+        }
+        if (datasetId != null) {
+            sourceEligibilityService.assertEligible(datasetId);
         }
     }
 

@@ -1,6 +1,8 @@
 package com.wisedata.server.controller;
 
 import com.wisedata.common.enums.RunMode;
+import com.wisedata.common.web.PageQuery;
+import com.wisedata.common.web.PageResult;
 import com.wisedata.common.web.R;
 import com.wisedata.core.entity.EtlFlow;
 import com.wisedata.core.entity.EtlJobRun;
@@ -11,10 +13,12 @@ import com.wisedata.etl.flow.FlowService;
 import com.wisedata.etl.flow.dto.EtlAiDraftRequest;
 import com.wisedata.etl.flow.dto.EtlAiDraftResponse;
 import com.wisedata.etl.flow.dto.EtlFlowChatRequest;
+import com.wisedata.etl.flow.dto.EtlFlowSchemaLineageResponse;
 import com.wisedata.etl.flow.dto.FlowDetailResponse;
 import com.wisedata.etl.flow.dto.FlowSaveRequest;
 import com.wisedata.etl.flow.dto.JobDetailResponse;
 import com.wisedata.etl.flow.dto.PreviewResult;
+import lombok.Data;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 
@@ -34,8 +38,13 @@ public class EtlFlowController {
      * @return 流程列表
      */
     @GetMapping("/api/etl/flows")
-    public R<List<EtlFlow>> listFlows() {
-        return R.ok(flowService.listFlows());
+    public R<PageResult<EtlFlow>> listFlows(@RequestParam(defaultValue = "1") Long page,
+                                            @RequestParam(defaultValue = "20") Long size,
+                                            @RequestParam(required = false) String status,
+                                            @RequestParam(required = false) String statuses,
+                                            @RequestParam(required = false) String origin,
+                                            @RequestParam(required = false) String keyword) {
+        return R.ok(flowService.pageFlows(PageQuery.of(page, size), status, statuses, origin, keyword));
     }
 
     /**
@@ -47,6 +56,18 @@ public class EtlFlowController {
     @GetMapping("/api/etl/flows/{id}")
     public R<FlowDetailResponse> getFlow(@PathVariable Long id) {
         return R.ok(flowService.getFlow(id));
+    }
+
+    /** 推演已保存流程的各节点字段血缘（输入多路上游列 + 本节点输出列）。 */
+    @GetMapping("/api/etl/flows/{id}/schema-lineage")
+    public R<EtlFlowSchemaLineageResponse> schemaLineage(@PathVariable Long id) {
+        return R.ok(flowService.computeSchemaLineage(id));
+    }
+
+    /** 推演未保存画布上的字段血缘。 */
+    @PostMapping("/api/etl/flows/schema-lineage")
+    public R<EtlFlowSchemaLineageResponse> schemaLineageDraft(@RequestBody FlowSaveRequest request) {
+        return R.ok(flowService.computeSchemaLineage(request));
     }
 
     /**
@@ -75,6 +96,23 @@ public class EtlFlowController {
         return R.ok(etlFlowAiService.chat(id, request));
     }
 
+    /** AI 重新生成整条流程（写库） */
+    @PostMapping("/api/etl/flows/{id}/ai/regenerate")
+    public R<EtlAiDraftResponse> regenerateFlow(@PathVariable Long id, @RequestBody(required = false) Map<String, String> body) {
+        String message = body != null ? body.get("message") : null;
+        return R.ok(etlFlowAiService.regenerateFlow(id, message));
+    }
+
+    /** AI 重新生成单个加工节点（返回草案，需应用后保存） */
+    @PostMapping("/api/etl/flows/{id}/nodes/{nodeKey}/ai/regenerate")
+    public R<EtlAiDraftResponse> regenerateNode(
+            @PathVariable Long id,
+            @PathVariable String nodeKey,
+            @RequestBody(required = false) Map<String, String> body) {
+        String hint = body != null ? body.get("message") : null;
+        return R.ok(etlFlowAiService.regenerateNode(id, nodeKey, hint));
+    }
+
     @GetMapping("/api/etl/flows/{id}/chat/messages")
     public R<List<ConversationMessage>> chatMessages(@PathVariable Long id) {
         return R.ok(etlFlowAiService.listChatMessages(id));
@@ -91,6 +129,12 @@ public class EtlFlowController {
      * @param id 流程 ID
      * @return 空成功响应
      */
+    @PostMapping("/api/etl/flows/batch-delete")
+    public R<Void> deleteFlowsBatch(@RequestBody BatchDeleteRequest body) {
+        flowService.deleteFlowsBatch(body != null ? body.getIds() : null);
+        return R.ok();
+    }
+
     @DeleteMapping("/api/etl/flows/{id}")
     public R<Void> deleteFlow(@PathVariable Long id) {
         flowService.deleteFlow(id);
@@ -108,11 +152,11 @@ public class EtlFlowController {
     }
 
     /**
-     * 以全量模式运行 ETL 流程。
+     * 异步启动全量运行：立即返回 RUNNING 作业，通过 GET /api/etl/jobs/{runId} 轮询状态。
      *
      * @param id        流程 ID
      * @param triggerBy 触发者标识，默认 system
-     * @return 作业运行记录
+     * @return 已创建的作业记录（status=RUNNING）
      */
     @PostMapping("/api/etl/flows/{id}/run")
     public R<EtlJobRun> run(@PathVariable Long id, @RequestParam(defaultValue = "system") String triggerBy) {
@@ -160,10 +204,10 @@ public class EtlFlowController {
      * @return 作业运行列表
      */
     @GetMapping("/api/etl/jobs")
-    public R<List<EtlJobRun>> listJobs(@RequestParam(required = false) Long flowId,
-                                       @RequestParam(defaultValue = "1") long page,
-                                       @RequestParam(defaultValue = "20") long size) {
-        return R.ok(flowService.listJobs(flowId, page, size));
+    public R<PageResult<EtlJobRun>> listJobs(@RequestParam(required = false) Long flowId,
+                                             @RequestParam(defaultValue = "1") Long page,
+                                             @RequestParam(defaultValue = "20") Long size) {
+        return R.ok(flowService.pageJobs(flowId, PageQuery.of(page, size)));
     }
 
     /**
@@ -187,5 +231,10 @@ public class EtlFlowController {
     public R<Map<String, String>> cancel(@PathVariable Long runId) {
         flowService.cancelJob(runId);
         return R.ok(Map.of("status", "cancelled"));
+    }
+
+    @Data
+    public static class BatchDeleteRequest {
+        private List<Long> ids;
     }
 }

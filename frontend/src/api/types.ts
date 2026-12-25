@@ -64,11 +64,47 @@ export interface DatasetColumnRequest {
   ordinalPos?: number
 }
 
+export interface AnalyticsProvenanceTermHit {
+  termId?: number
+  term?: string
+  targetType?: string
+  metricCode?: string
+  columnName?: string
+  datasetId?: number
+}
+
+export interface AnalyticsProvenance {
+  metricId?: number
+  metricCode?: string
+  metricName?: string
+  datasetId?: number
+  datasetCode?: string
+  datasetName?: string
+  warehouseTable?: string
+  dimensions?: string[]
+  verifiedMatch?: string
+  termHits?: AnalyticsProvenanceTermHit[]
+  schemaCandidatesUsed?: string[]
+  mandatoryFilterApplied?: boolean
+  rowPoliciesApplied?: boolean
+  dqStatus?: string
+  dqMessages?: string[]
+}
+
+export type AnalyticsDegradeCode =
+  | 'NONE'
+  | 'CROSS_PROJECT'
+  | 'QUERY_TIMEOUT'
+  | 'ROW_LIMIT'
+  | 'POLICY_EMPTY'
+  | 'DATA_QUALITY'
+
 export interface DatasetRequest {
   id?: number
   code: string
   name: string
   layer?: string
+  domainId?: number
   datasourceId?: number
   sourceRef?: string
   storageType?: string
@@ -124,6 +160,9 @@ export interface BizKnowledgeTerm {
   term: string
   definition: string
   synonyms?: string
+  metricCode?: string
+  targetType?: string
+  priority?: number
   datasetId?: number
   columnName?: string
   tableName?: string
@@ -138,6 +177,9 @@ export interface KnowledgeTermRequest {
   term: string
   definition: string
   synonyms?: string
+  metricCode?: string
+  targetType?: string
+  priority?: number
   datasetId?: number
   columnName?: string
   tableName?: string
@@ -219,6 +261,44 @@ export function resolveEtlFlowOrigin(flow: EtlFlow): EtlFlowOrigin {
   return 'cleaning'
 }
 
+/** 仅草案/驳回后可点「提交审批」 */
+export function etlFlowCanSubmit(status?: string | null): boolean {
+  const s = (status ?? 'DRAFT').toUpperCase()
+  return s === 'DRAFT' || s === 'REJECTED'
+}
+
+export function etlFlowStatusLabel(status?: string | null): string {
+  const s = (status ?? 'DRAFT').toUpperCase()
+  switch (s) {
+    case 'DRAFT':
+      return '草案'
+    case 'PENDING_APPROVAL':
+      return '待审批'
+    case 'APPROVED':
+      return '已通过'
+    case 'REJECTED':
+      return '已驳回'
+    default:
+      return status ?? '草案'
+  }
+}
+
+export function etlFlowStatusTagColor(status?: string | null): string {
+  const s = (status ?? 'DRAFT').toUpperCase()
+  switch (s) {
+    case 'APPROVED':
+      return 'success'
+    case 'PENDING_APPROVAL':
+      return 'processing'
+    case 'REJECTED':
+      return 'error'
+    case 'DRAFT':
+      return 'default'
+    default:
+      return 'default'
+  }
+}
+
 export interface EtlFlowNode {
   id?: number
   flowId?: number
@@ -271,6 +351,31 @@ export interface FlowEdgeRequest {
   toNodeKey: string
 }
 
+export interface EtlSchemaColumn {
+  name: string
+  type?: string
+}
+
+export interface EtlUpstreamSchema {
+  nodeKey: string
+  nodeName?: string
+  columns: EtlSchemaColumn[]
+}
+
+export interface EtlNodeSchemaLineage {
+  nodeKey: string
+  nodeName?: string
+  nodeType?: string
+  inputs: EtlUpstreamSchema[]
+  outputs: EtlSchemaColumn[]
+}
+
+export interface EtlFlowSchemaLineageResponse {
+  cyclic?: boolean
+  message?: string | null
+  nodes: EtlNodeSchemaLineage[]
+}
+
 export interface FlowSaveRequest {
   id?: number
   name: string
@@ -278,6 +383,7 @@ export interface FlowSaveRequest {
   outputDatasetId?: number
   nodes?: FlowNodeRequest[]
   edges?: FlowEdgeRequest[]
+  lastPlanningMessage?: string
 }
 
 export interface FlowDetailResponse {
@@ -286,8 +392,12 @@ export interface FlowDetailResponse {
   description?: string
   status?: string
   outputDatasetId?: number
+  /** 最近一次 AI 清洗目标，可在助手内修改后重新生成 */
+  lastPlanningMessage?: string
   nodes: EtlFlowNode[]
   edges: EtlFlowEdge[]
+  createdAt?: string
+  updatedAt?: string
 }
 
 export interface EtlAiDraftRequest {
@@ -314,9 +424,16 @@ export interface PlatformUser {
   authenticated?: boolean
 }
 
+export interface AuthProjectSummary {
+  id?: number
+  code: string
+  name?: string
+}
+
 export interface AuthLoginResult {
   token: string
   user: PlatformUser
+  projects?: AuthProjectSummary[]
 }
 
 export interface PlatformProject {
@@ -325,6 +442,51 @@ export interface PlatformProject {
   name: string
   remark?: string
   enabled?: boolean
+  /** 开启后该项目 ETL 提交即自动审批并 FULL 运行 */
+  etlAutoApprove?: boolean
+}
+
+export interface SysRole {
+  id?: number
+  code: string
+  name: string
+  description?: string
+  roleScope?: string
+  systemBuiltin?: boolean
+  enabled?: boolean
+}
+
+export interface SysMenu {
+  id?: number
+  parentId?: number | null
+  menuCode: string
+  title: string
+  path?: string | null
+  icon?: string | null
+  menuType?: string
+  sortOrder?: number
+  visible?: boolean
+  permissionCode?: string | null
+}
+
+export interface AuthMenuNode {
+  key: string
+  menuCode?: string
+  title: string
+  path?: string
+  icon?: string
+  menuType?: string
+  id?: number
+  children?: AuthMenuNode[]
+}
+
+export interface IamAssignment {
+  id: number
+  userId: number
+  projectId?: number | null
+  roleId: number
+  roleCode?: string
+  roleName?: string
 }
 
 export interface EtlJobRun {
@@ -337,6 +499,10 @@ export interface EtlJobRun {
   startedAt?: string
   finishedAt?: string
   createdAt?: string
+  progressNodeKey?: string
+  progressNodeName?: string
+  progressNodeStatus?: string
+  progressNodeError?: string
 }
 
 export interface EtlNodeRun {
@@ -383,12 +549,14 @@ export interface PreviewResult {
 export interface ConversationSession {
   id?: number
   sessionKey: string
+  title?: string
   triggerBy?: string
 }
 
 export interface ConversationSessionItem {
   sessionKey: string
   title: string
+  createdAt?: string
   updatedAt?: string
   messageCount: number
 }
@@ -539,9 +707,11 @@ export interface WorkflowTraceNode {
 }
 
 export interface WorkflowStepsPayload {
+  anchorMiss?: boolean
   steps: WorkflowStep[]
   planDraft: WorkflowPlanDraft
   trace?: WorkflowTraceNode[]
+  archived?: boolean
 }
 
 export interface AgentResponse {
@@ -580,6 +750,27 @@ export interface SemMetric {
   confidence?: number
   sourceDatasetId?: number
   status?: string
+}
+
+export interface OdsToDwdShellResult {
+  odsDatasetId?: number
+  odsCode?: string
+  dwdDatasetId?: number
+  dwdCode?: string
+  created?: boolean
+  message?: string
+}
+
+export interface OdsToDwdShellBatchRequest {
+  ensureDomainCode?: string
+  ensureDomainName?: string
+  backfillOdsDomain?: boolean
+}
+
+export interface OdsToDwdShellAllResult {
+  domain?: DwDataDomain
+  odsDomainBackfill?: number
+  results?: OdsToDwdShellResult[]
 }
 
 export interface DwDataDomain {
@@ -634,6 +825,34 @@ export interface SemDimension {
   status?: string
 }
 
+export type MetricDeriveTemplate =
+  | 'FLAG_COUNT_DISTINCT'
+  | 'FLAG_COUNT_ROWS'
+  | 'NUMERIC_SUM'
+  | 'NUMERIC_COUNT_DISTINCT'
+
+export interface DeriveMetricFromDimensionRequest {
+  template?: MetricDeriveTemplate
+  code?: string
+  name?: string
+  grainColumn?: string
+  flagValue?: string
+  flagColumn?: string
+}
+
+export interface DeriveDimensionFromMetricRequest {
+  code?: string
+  name?: string
+}
+
+export interface SemanticDeriveResult {
+  sourceDimensionId?: number
+  sourceMetricId?: number
+  metric?: SemMetric
+  dimension?: SemDimension
+  bindingsCopied?: number
+}
+
 export interface SemEntity {
   id?: number
   code: string
@@ -672,6 +891,40 @@ export interface GovApproval {
   targetType?: string
   targetId?: number
   status?: string
+  submittedBy?: string
+  decidedBy?: string
+  comment?: string
+  createdAt?: string
+  decidedAt?: string
+}
+
+export interface GovApprovalReviewView {
+  approval?: GovApproval
+  title?: string
+  dslJson?: string
+  sqlPreview?: string
+  compileNote?: string
+}
+
+export interface HarnessEvalGolden {
+  id?: number
+  caseCode: string
+  agentType?: string
+  userPrompt: string
+  expectedReply?: string
+  expectedDslJson?: string
+  expectedSqlContains?: string
+  evalMode?: 'REPLY' | 'DSL' | 'DSL_SQL'
+  minSimilarity?: number
+  enabled?: boolean
+  createdAt?: string
+}
+
+export interface MetricPublishResult {
+  metricPublishApproval: boolean
+  mode: 'APPROVAL' | 'DIRECT'
+  approval?: GovApproval
+  metric?: SemMetric
 }
 
 export interface PlatformJob {

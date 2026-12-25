@@ -9,6 +9,7 @@ import com.wisedata.common.context.UserContextHolder;
 import com.wisedata.common.exception.BizException;
 import com.wisedata.core.entity.PlatformProjectMember;
 import com.wisedata.core.mapper.PlatformProjectMemberMapper;
+import com.wisedata.core.project.UserProjectAccessService;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -20,6 +21,8 @@ import java.util.Set;
 public class ProjectAuthorizationService {
 
     private final PlatformProjectMemberMapper memberMapper;
+    private final SysIamService sysIamService;
+    private final UserProjectAccessService userProjectAccessService;
 
     public void loadProjectAuthContext(long projectId) {
         if (UserContextHolder.get() == null) {
@@ -46,26 +49,27 @@ public class ProjectAuthorizationService {
                 .eq(PlatformProjectMember::getUserId, userId)
                 .eq(PlatformProjectMember::getEnabled, true));
         if (member == null) {
-            ProjectAuthContextHolder.set(new ProjectAuthContext(ProjectRole.VIEWER.name(), Set.of()));
+            var extra = sysIamService.resolvePermissions(userId, projectId, null, false);
+            ProjectAuthContextHolder.set(new ProjectAuthContext(
+                    ProjectRole.VIEWER.name(),
+                    extra.isEmpty() ? Set.of() : extra));
             return;
         }
-        ProjectRole role = ProjectRole.from(member.getRoleCode());
-        ProjectAuthContextHolder.set(new ProjectAuthContext(role.name(), ProjectRolePermissions.permissionsFor(role)));
+        String roleCode = member.getRoleCode();
+        Set<String> perms = sysIamService.resolvePermissions(userId, projectId, roleCode, false);
+        if (perms.isEmpty()) {
+            perms = sysIamService.fallbackEnumPermissions(roleCode);
+        }
+        String primary = sysIamService.resolvePrimaryRoleCode(userId, projectId, roleCode, false);
+        ProjectAuthContextHolder.set(new ProjectAuthContext(primary, perms));
     }
 
     public boolean canAccessProject(long projectId) {
         if (UserContextHolder.get() == null) {
             return true;
         }
-        if (UserContextHolder.isPlatformAdmin()) {
-            return true;
-        }
         Long userId = UserContextHolder.requireUserId();
-        PlatformProjectMember member = memberMapper.selectOne(new LambdaQueryWrapper<PlatformProjectMember>()
-                .eq(PlatformProjectMember::getProjectId, projectId)
-                .eq(PlatformProjectMember::getUserId, userId)
-                .eq(PlatformProjectMember::getEnabled, true));
-        return member != null;
+        return userProjectAccessService.canAccess(userId, projectId, UserContextHolder.isPlatformAdmin());
     }
 
     public void assertCanAccessProject(long projectId) {

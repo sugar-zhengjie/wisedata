@@ -4,6 +4,7 @@ import com.wisedata.common.enums.MetricType;
 import com.wisedata.common.enums.SemanticStatus;
 import com.wisedata.common.exception.BizException;
 import com.wisedata.core.entity.SemMetric;
+import com.wisedata.core.mapper.SemBindingMapper;
 import com.wisedata.core.mapper.SemMetricMapper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -19,6 +20,10 @@ class MetricModelValidatorTest {
 
     @Mock
     private SemMetricMapper metricMapper;
+    @Mock
+    private SemBindingMapper bindingMapper;
+    @Mock
+    private MetricSourceEligibilityService sourceEligibilityService;
 
     @InjectMocks
     private MetricModelValidator validator;

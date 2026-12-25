@@ -28,6 +28,7 @@ public class CatalogAgentFacade implements AgentFacade {
     private final VolumeIngestService volumeIngestService;
     private final HarnessSessionService sessionService;
     private final AgentLlmSupport agentLlmSupport;
+    private final CatalogCommandHandler catalogCommandHandler;
 
     @Override
     public AgentType agentType() {
@@ -36,6 +37,10 @@ public class CatalogAgentFacade implements AgentFacade {
 
     @Override
     public AgentResponse handle(AgentRequest request) {
+        var commandHandled = catalogCommandHandler.tryHandle(request);
+        if (commandHandled.isPresent()) {
+            return commandHandled.get();
+        }
         String msg = request.getUserMessage() != null ? request.getUserMessage() : "";
         if (msg.contains("摄取") || msg.toLowerCase().contains("ingest")) {
             Long volumeId = parseLong(msg, "volumeId");

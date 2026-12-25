@@ -1,10 +1,11 @@
 package com.wisedata.core.analytics;
 
-import com.wisedata.core.analytics.dto.AnalyticsDegradeCode;
+import com.wisedata.common.enums.AnalyticsDegradeCode;
 import com.wisedata.core.analytics.dto.AnalyticsExecution;
 import com.wisedata.core.analytics.dto.AnalyticsFilter;
 import com.wisedata.core.analytics.dto.AnalyticsQuery;
 import com.wisedata.core.analytics.dto.CompileOutcome;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
@@ -38,9 +39,46 @@ class AnalyticsBoundaryTest {
     private com.wisedata.core.config.HarnessProperties harnessProperties;
 
     @InjectMocks
+    @Mock
+    private TermResolutionService termResolutionService;
+    @Mock
+    private AnalyticsRetrievalService retrievalService;
+    @Mock
+    private AnalyticsAskPreflightService preflightService;
+    @Mock
+    private AnalyticsProvenanceAssembler provenanceAssembler;
+    @Mock
+    private com.wisedata.core.config.AnalyticsProperties analyticsProperties;
+    @Mock
+    private FlywheelEventRecorder flywheelEventRecorder;
+
+    @Mock
+    private MetricAskClarifyService metricAskClarifyService;
+    @Mock
+    private LegacyExplorePlannerChain legacyExplorePlannerChain;
+    @Mock
+    private AskCompilePipeline askCompilePipeline;
+    @Mock
+    private AskSemanticCatalogMaintainer askSemanticCatalogMaintainer;
+
+    @InjectMocks
     private AnalyticsExecutionService analyticsExecutionService;
 
-    @Test
+    @BeforeEach
+    void wireTrustStubs() {
+        lenient().when(termResolutionService.resolve(any())).thenReturn(List.of());
+        lenient().when(semanticService.listPublishedMetrics()).thenReturn(List.of());
+        lenient().when(verifiedQueryService.hints()).thenReturn(List.of());
+        lenient().when(retrievalService.metricCandidates(any(), any(Integer.class))).thenReturn(List.of());
+        lenient().when(retrievalService.schemaCandidates(any(), any(), any(Integer.class))).thenReturn(List.of());
+        lenient().when(analyticsProperties.getRetrievalTopK()).thenReturn(8);
+        lenient().when(analyticsProperties.isAskPipelineV2()).thenReturn(false);
+        lenient().when(analyticsProperties.isLegacyExplorePlanners()).thenReturn(true);
+        lenient().when(preflightService.check(any()))
+                .thenReturn(AnalyticsAskPreflightService.PreflightResult.ok());
+        lenient().when(metricAskClarifyService.formatUserMessage(any(), any()))
+                .thenAnswer(inv -> inv.getArgument(0));
+    }
     void crossProjectQuestionClarifiesWithoutCompile() {
         AnalyticsExecution planned = analyticsExecutionService.plan("对比一下另一个项目的销售额", null);
         assertThat(planned.isClarify()).isTrue();

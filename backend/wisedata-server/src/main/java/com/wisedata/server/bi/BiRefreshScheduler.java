@@ -63,7 +63,8 @@ public class BiRefreshScheduler {
     }
 
     private void refreshReport(BiReport report) {
-        var job = platformJobService.create(PlatformJobType.BI_REFRESH, "bi_report", report.getId(), null, "schedule");
+        var job = platformJobService.create(PlatformJobType.BI_REFRESH, "bi_report", report.getId(), null, "schedule",
+                report.getProjectId());
         Long userId = report.getSavedUserId();
         String roleCode = report.getSavedRoleCode();
         boolean noSavedIdentity = userId == null && (roleCode == null || roleCode.isBlank());

@@ -54,6 +54,12 @@ public class DocumentKnowledgeService {
                 .orderByDesc(AgentKnowledgeDoc::getId));
     }
 
+    public com.wisedata.common.web.PageResult<AgentKnowledgeDoc> page(com.wisedata.common.web.PageQuery query) {
+        return com.wisedata.core.persistence.MapperPage.select(docMapper, new LambdaQueryWrapper<AgentKnowledgeDoc>()
+                .eq(AgentKnowledgeDoc::getProjectId, ProjectContextHolder.requireProjectId())
+                .orderByDesc(AgentKnowledgeDoc::getId), query);
+    }
+
     /**
      * 小文件 multipart 直传（同步向量化）。
      */

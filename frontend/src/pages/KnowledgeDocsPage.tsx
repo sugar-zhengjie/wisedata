@@ -2,12 +2,12 @@ import { Alert, Button, Input, Progress, Select, Space, Table, Typography, Uploa
 import type { UploadProps } from 'antd'
 import { useEffect, useState } from 'react'
 import { datasetApi, knowledgeApi, resolveBrowserFile } from '../api'
-import type { AgentKnowledgeDoc, DsDataset } from '../api/types'
+import type { DsDataset } from '../api/types'
 import { useAsyncAction } from '../hooks/useAsyncAction'
+import { usePagedList } from '../hooks/usePagedList'
 
 export default function KnowledgeDocsPage() {
-  const [list, setList] = useState<AgentKnowledgeDoc[]>([])
-  const [loading, setLoading] = useState(false)
+  const { records, loading, pagination, reload } = usePagedList((page, size) => knowledgeApi.pageDocs({ page, size }))
   const [datasets, setDatasets] = useState<DsDataset[]>([])
   const [schemaQ, setSchemaQ] = useState('')
   const [schemaResult, setSchemaResult] = useState<{ text: string }[]>([])
@@ -16,19 +16,8 @@ export default function KnowledgeDocsPage() {
   const [uploadPhase, setUploadPhase] = useState<'upload' | 'merge'>('upload')
   const { withLoading, isLoading } = useAsyncAction()
 
-  const load = async () => {
-    setLoading(true)
-    try {
-      const [docs, ds] = await Promise.all([knowledgeApi.listDocs(), datasetApi.listWarehouse()])
-      setList(docs)
-      setDatasets(ds)
-    } finally {
-      setLoading(false)
-    }
-  }
-
   useEffect(() => {
-    load()
+    datasetApi.listWarehouse().then(setDatasets)
   }, [])
 
   const runDocUpload = async (raw: File | Blob) => {
@@ -41,7 +30,7 @@ export default function KnowledgeDocsPage() {
         setUploadPhase(phase)
       })
       setUploadPct(null)
-      await load()
+      reload()
       if (doc.status === 'PROCESSING' || large) {
         message.success('文件已上传，正在后台解析并向量化，可稍后刷新查看状态')
       }
@@ -105,7 +94,8 @@ export default function KnowledgeDocsPage() {
       <Table
         rowKey="id"
         loading={loading}
-        dataSource={list}
+        dataSource={records}
+        pagination={pagination}
         columns={[
           { title: 'ID', dataIndex: 'id', width: 70 },
           { title: '文件名', dataIndex: 'filename' },

@@ -13,13 +13,9 @@
 | 多轮对话 | ✅ | 近 10 条入 LLM；超长滚动摘要；RAG query 扩展（见 conversation-context.md） |
 | 数仓 DDL（可选） | ⚙️ | `wisedata.warehouse.allow-ddl-alter=true` 时字段设计可 ADD COLUMN |
 
-## 迁移（按序）
+## 迁移
 
-1. `schema-platform-project.sql`
-2. `schema-platform-iam.sql`
-3. `schema-platform-m6-ext.sql`
-4. `schema-harness-eval-v2.sql`
-5. `schema-platform-ai-ready.sql`
+新环境执行 `mysql-wise_data-bootstrap.sql` 即可（`schema-wise_data-base.sql` + `schema-migrations-v1.0.sql`）。基线内已按序包含 project、IAM、m6、harness-eval-v2、ai-ready 等段。
 
 ## 配置建议
 

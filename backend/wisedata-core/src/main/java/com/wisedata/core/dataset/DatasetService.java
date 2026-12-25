@@ -163,6 +163,26 @@ public class DatasetService {
     }
 
     /**
+     * 分页查询数据集；scope=warehouse 仅 ODS/DWD/DWS/DIM/ADS。
+     */
+    public com.wisedata.common.web.PageResult<DsDataset> page(com.wisedata.common.web.PageQuery query, String scope,
+                                                              String layer, String keyword) {
+        var wrapper = new LambdaQueryWrapper<DsDataset>()
+                .eq(DsDataset::getProjectId, ProjectContextHolder.requireProjectId())
+                .orderByDesc(DsDataset::getId);
+        if ("warehouse".equalsIgnoreCase(scope) || "semantic".equalsIgnoreCase(scope)) {
+            wrapper.in(DsDataset::getLayer, "ODS", "DWD", "DWS", "DIM", "ADS");
+        }
+        if (layer != null && !layer.isBlank() && !"ALL".equalsIgnoreCase(layer.trim())
+                && !"__ALL__".equalsIgnoreCase(layer.trim())) {
+            wrapper.eq(DsDataset::getLayer, layer.trim().toUpperCase());
+        }
+        com.wisedata.core.persistence.KeywordFilters.applyOrLike(
+                wrapper, keyword, DsDataset::getCode, DsDataset::getName, DsDataset::getStorageRef);
+        return com.wisedata.core.persistence.MapperPage.select(datasetMapper, wrapper, query);
+    }
+
+    /**
      * 数仓业务分层（ODS/DWD/DWS/DIM/ADS），不含 ETL 流程节点中间表。
      */
     public List<DsDataset> listWarehouseSemantic() {
@@ -228,16 +248,57 @@ public class DatasetService {
     }
 
     /**
-     * 在当前项目内按数据集编码查找。
+     * 问数/探索：优先用已登记列；若无元数据则从数仓表结构探测（避免「已入仓但未同步列」导致问数失败）。
+     */
+    public List<DsDatasetColumn> listColumnsForAnalytics(Long datasetId) {
+        List<DsDatasetColumn> cols = listColumns(datasetId);
+        if (!cols.isEmpty()) {
+            return cols;
+        }
+        try {
+            DsDataset ds = getById(datasetId);
+            String table = resolveWarehouseTable(ds);
+            TableSchema schema = warehouseDatasetService.warehouse().readSchema(table);
+            if (schema.getColumns() == null || schema.getColumns().isEmpty()) {
+                return List.of();
+            }
+            List<DsDatasetColumn> probed = new ArrayList<>();
+            int pos = 0;
+            for (ColumnSchema col : schema.getColumns()) {
+                if (!StringUtils.hasText(col.getName())) {
+                    continue;
+                }
+                DsDatasetColumn dc = new DsDatasetColumn();
+                dc.setDatasetId(datasetId);
+                dc.setColumnName(col.getName());
+                dc.setColumnType(col.getType());
+                dc.setNullableFlag(col.isNullable());
+                dc.setOrdinalPos(pos++);
+                probed.add(dc);
+            }
+            return probed;
+        } catch (RuntimeException ex) {
+            log.debug("probe warehouse columns for analytics failed datasetId={}: {}", datasetId, ex.getMessage());
+            return List.of();
+        }
+    }
+
+    /**
+     * 在当前项目内按数据集编码查找（规范化后直查库，避免 list 缓存/竞态导致误判不存在）。
      */
     public DsDataset findByCode(String code) {
+        return findByProjectAndCode(code);
+    }
+
+    public DsDataset findByProjectAndCode(String code) {
         if (!StringUtils.hasText(code)) {
             return null;
         }
-        return list().stream()
-                .filter(d -> code.equals(d.getCode()))
-                .findFirst()
-                .orElse(null);
+        String normalized = WarehouseTableNaming.normalizeCode(code);
+        return datasetMapper.selectOne(new LambdaQueryWrapper<DsDataset>()
+                .eq(DsDataset::getProjectId, ProjectContextHolder.requireProjectId())
+                .eq(DsDataset::getCode, normalized)
+                .last("LIMIT 1"));
     }
 
     /**
@@ -354,6 +415,8 @@ public class DatasetService {
 
         entity.setLayer(layer);
 
+        entity.setDomainId(request.getDomainId());
+
         entity.setDatasourceId(request.getDatasourceId());
 
         entity.setSourceRef(request.getSourceRef());
@@ -369,6 +432,17 @@ public class DatasetService {
         entity.setUpdatedAt(LocalDateTime.now());
 
         if (entity.getId() == null) {
+            DsDataset existingByCode = findByProjectAndCode(code);
+            if (existingByCode != null) {
+                entity.setId(existingByCode.getId());
+                entity.setCreatedAt(existingByCode.getCreatedAt());
+                if (entity.getRowCount() == null) {
+                    entity.setRowCount(existingByCode.getRowCount() != null ? existingByCode.getRowCount() : 0L);
+                }
+            }
+        }
+
+        if (entity.getId() == null) {
 
             ensureCodeAvailable(code);
 
@@ -376,7 +450,21 @@ public class DatasetService {
 
             entity.setRowCount(0L);
 
-            datasetMapper.insert(entity);
+            try {
+                datasetMapper.insert(entity);
+            } catch (org.springframework.dao.DuplicateKeyException dup) {
+                DsDataset raced = findByProjectAndCode(code);
+                if (raced == null) {
+                    throw dup;
+                }
+                entity.setId(raced.getId());
+                entity.setCreatedAt(raced.getCreatedAt());
+                datasetMapper.updateById(entity);
+                if (request.getColumns() != null) {
+                    columnMapper.delete(new LambdaQueryWrapper<DsDatasetColumn>()
+                            .eq(DsDatasetColumn::getDatasetId, entity.getId()));
+                }
+            }
 
         } else {
 

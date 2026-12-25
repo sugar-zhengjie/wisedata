@@ -59,10 +59,11 @@ class AnalyticsReadinessServiceTest {
         DsDataset dwd = new DsDataset();
         dwd.setId(10L);
         dwd.setLayer(DatasetLayer.DWD.name());
-        when(datasetService.list()).thenReturn(List.of(dwd));
+        when(datasetService.listWarehouseSemantic()).thenReturn(List.of(dwd));
         var decision = service.evaluate("按地区汇总订单金额", null);
-        assertThat(decision.getOutcome()).isEqualTo(AnalyticsReadinessDecision.Outcome.NEED_BUILD);
         assertThat(decision.getPlan().getAction()).isEqualTo("PARTIAL");
+        assertThat(decision.getOutcome()).isEqualTo(AnalyticsReadinessDecision.Outcome.PROCEED);
+        assertThat(decision.getPreferredDatasetId()).isEqualTo(10L);
     }
 
     @Test

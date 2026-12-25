@@ -3,7 +3,9 @@ package com.wisedata.core.analytics.dto;
 import lombok.Data;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 @Data
 public class AnalyticsQuery {
@@ -23,6 +25,15 @@ public class AnalyticsQuery {
     private String sort;
     private Integer limit;
     private String question;
+    /** 探索问数：直接按数仓列聚合，无需已发布指标 */
+    private boolean exploreQuery;
+    private List<AdHocMeasure> adHocMeasures = new ArrayList<>();
+    /** 探索问数：维度物理列名 → GROUP BY 用表达式（如 ECOG 分层） */
+    private Map<String, String> dimensionGroupExprs = new LinkedHashMap<>();
+    /** 探索问数：完整 SELECT（多表 join 等），优先于单表 {@link #adHocMeasures} 编译 */
+    private String exploreSqlOverride;
+    /** 为 true 时：出图/BI/口径说明，但不将推断维度指标写入语义层、不触发入仓 */
+    private boolean ephemeralAsk;
 
     public AnalyticsQuery copy() {
         AnalyticsQuery copy = new AnalyticsQuery();
@@ -47,6 +58,18 @@ public class AnalyticsQuery {
         copy.sort = sort;
         copy.limit = limit;
         copy.question = question;
+        copy.exploreQuery = exploreQuery;
+        copy.adHocMeasures = new ArrayList<>();
+        if (adHocMeasures != null) {
+            for (AdHocMeasure m : adHocMeasures) {
+                copy.adHocMeasures.add(m.copy());
+            }
+        }
+        copy.dimensionGroupExprs = dimensionGroupExprs == null
+                ? new LinkedHashMap<>()
+                : new LinkedHashMap<>(dimensionGroupExprs);
+        copy.exploreSqlOverride = exploreSqlOverride;
+        copy.ephemeralAsk = ephemeralAsk;
         return copy;
     }
 }

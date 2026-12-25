@@ -1,45 +1,32 @@
 # 部署（Deploy）
 
-本目录存放 **与环境相关** 的资产；业务代码在 `backend/`、`frontend/`。
+与环境相关的资产：`docker-compose.example.yml`、演示数据 **`fixtures/`**。应用代码在 `backend/`、`frontend/`。
 
-## 数据库迁移
+## 数据库（v1.0）
 
-目录：`backend/wisedata-server/src/main/resources/db/`
+详见 **[docs/DATABASE.md](../docs/DATABASE.md)**。
 
-**推荐（本地一键，均在 `db/` 目录下执行）：**
+| 步骤 | 在 `backend/wisedata-server/src/main/resources/db/` 执行 |
+|------|--------------------------------------------------------|
+| 业务库 | `mysql -u root -p < mysql-wise_data-bootstrap.sql` |
+| 数仓 | `mysql -u root -p < mysql-wise_data_dw-bootstrap.sql` |
+| 向量库 | `createdb wise_data_vector` 后 `psql … -f postgresql-bootstrap.sql` |
 
-| 引擎 | 总脚本 | 库名 |
-|------|--------|------|
-| MySQL 业务 | `mysql-wise_data-bootstrap.sql` | `wise_data` |
-| MySQL 数仓 | `mysql-wise_data_dw-bootstrap.sql` | `wise_data_dw` |
-| PostgreSQL 向量 | `postgresql-bootstrap.sql` | `wise_data_vector`（先 `createdb`） |
+旧库只补结构：同一目录下 `schema-migrations-v1.0.sql`。
 
-```bash
-mysql -u root -p < mysql-wise_data-bootstrap.sql
-mysql -u root -p < mysql-wise_data_dw-bootstrap.sql
-createdb -U postgres wise_data_vector
-psql -U postgres -d wise_data_vector -f postgresql-bootstrap.sql
-```
+## 本地运行
 
-**按需单独执行**（路径相对于仓库根）：
-
-1. `backend/wisedata-server/src/main/resources/db/schema-platform-project.sql`
-2. `schema-platform-iam.sql`
-3. `schema-platform-m6-ext.sql`
-4. `schema-harness-eval-v2.sql`
-5. `schema-platform-ai-ready.sql`（依赖 harness_eval_golden 表）
-6. `schema-platform-model-project.sql`
-6. 其余 `schema-*.sql`、`vector-init.sql` 按需
-
-## 本地一键（参考）
-
-| 步骤 | 命令 |
-|------|------|
-| 后端 | 仓库根：`mvn -pl backend/wisedata-server -am spring-boot:run` |
+| 组件 | 命令（仓库根） |
+|------|----------------|
+| 后端 | `mvn -pl backend/wisedata-server -am spring-boot:run`（**JDK 21**） |
 | 前端 | `cd frontend && npm run dev` |
 
 环境变量：`WISEDATA_API_KEY`、`WISEDATA_JWT_SECRET`、`WISEDATA_ADMIN_PASSWORD` 等见 `application.yml`。
 
+## 演示数据
+
+医药 ODS 复杂问数包：**[fixtures/pharma-demo-ods/README.md](./fixtures/pharma-demo-ods/README.md)**（含 `QUESTIONS.md` 验收清单）。
+
 ## Docker
 
-`docker-compose.example.yml` 为 **示例**，未内置镜像构建；可按需增加 `Dockerfile`（多阶段：backend JAR + frontend 静态资源）。
+`docker-compose.example.yml` 为示例，未内置镜像构建；生产镜像需自行 Dockerfile 多阶段打包。

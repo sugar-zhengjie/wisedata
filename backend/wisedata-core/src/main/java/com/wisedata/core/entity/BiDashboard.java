@@ -14,6 +14,9 @@ public class BiDashboard {
     @TableId(type = IdType.AUTO)
     private Long id;
     private Long projectId;
+    private String sessionKey;
+    private Long workflowRunId;
+    private Integer userTurnIndex;
     private String title;
     private String filtersJson;
     private String cronExpr;

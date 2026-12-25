@@ -12,6 +12,7 @@ import java.time.LocalDateTime;
 public class SemDiscoverRun {
     @TableId(type = IdType.AUTO)
     private Long id;
+    private Long projectId;
     private String sourceType;
     private Long sourceId;
     private String triggeredBy;

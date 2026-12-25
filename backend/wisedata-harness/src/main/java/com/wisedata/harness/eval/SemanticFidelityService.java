@@ -45,11 +45,16 @@ public class SemanticFidelityService {
 
     public Map<String, Object> runAllGolden(java.util.function.BiFunction<String, String, String> executor) {
         List<HarnessEvalGolden> cases = goldenMapper.selectList(new LambdaQueryWrapper<HarnessEvalGolden>()
+                .eq(HarnessEvalGolden::getProjectId, com.wisedata.common.context.ProjectContextHolder.requireProjectId())
                 .eq(HarnessEvalGolden::getEnabled, true));
         List<Map<String, Object>> results = new ArrayList<>();
         int passed = 0;
         double simSum = 0;
         for (HarnessEvalGolden g : cases) {
+            String mode = g.getEvalMode() == null ? "REPLY" : g.getEvalMode().toUpperCase(Locale.ROOT);
+            if (!"REPLY".equals(mode)) {
+                continue;
+            }
             String actual = executor.apply(g.getAgentType(), g.getUserPrompt());
             double sim = similarity(g.getExpectedReply(), actual != null ? actual : "");
             boolean ok = sim >= (g.getMinSimilarity() != null ? g.getMinSimilarity() : 0.75);

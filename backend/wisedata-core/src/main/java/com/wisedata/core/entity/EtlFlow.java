@@ -63,6 +63,10 @@ public class EtlFlow {
     @ApiModelProperty(value = "ETL 流程 AI 对话会话 Key")
     private String chatSessionKey;
 
+    @TableField("last_planning_message")
+    @ApiModelProperty(value = "最近一次 AI 清洗规划输入")
+    private String lastPlanningMessage;
+
     @TableField("enabled")
     @ApiModelProperty(value = "是否启用")
     private Boolean enabled;

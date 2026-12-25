@@ -29,4 +29,4 @@
 
 ## 迁移
 
-执行 `backend/wisedata-server/src/main/resources/db/schema-platform-model-project.sql`。
+执行 `mysql-wise_data-bootstrap.sql`（内含 `schema-wise_data-base.sql` 的 **schema-platform-model-project** 段）。

@@ -2,6 +2,7 @@ import { Button, Form, Input, Popconfirm, Select, Table, Tabs } from 'antd'
 import { useEffect, useState } from 'react'
 import { biApi, datasetApi } from '../../api'
 import type { BiMandatoryFilter, BiRowPolicy, DsDataset, DsDatasetColumn } from '../../api/types'
+import { useListBatchDelete } from '../../hooks/useListBatchDelete'
 
 const ROLES = ['OWNER', 'DEVELOPER', 'APPROVER', 'ANALYST', 'VIEWER']
 const OPS = ['eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'like', 'in']
@@ -32,9 +33,15 @@ function RowPoliciesTab() {
     }
   }, [datasetId, pickedDataset])
 
+  const { rowSelection, batchDeleteToolbar } = useListBatchDelete<BiRowPolicy>({
+    onDeleteOne: (id) => biApi.deleteRowPolicy(id),
+    onAfter: () => load(datasetId),
+    resetDeps: [datasetId, pickedDataset],
+  })
+
   return (
     <>
-      <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
+      <div style={{ display: 'flex', gap: 8, marginBottom: 12, flexWrap: 'wrap', alignItems: 'center' }}>
         <Select
           allowClear
           placeholder="按数据集筛选"
@@ -43,6 +50,7 @@ function RowPoliciesTab() {
           onChange={setDatasetId}
           options={datasets.map((d) => ({ value: d.id!, label: `${d.name} (#${d.id})` }))}
         />
+        {batchDeleteToolbar}
       </div>
       <Form
         form={form}
@@ -85,6 +93,7 @@ function RowPoliciesTab() {
         size="small"
         dataSource={policies}
         pagination={false}
+        rowSelection={rowSelection}
         columns={[
           { title: '数据集', dataIndex: 'datasetId' },
           { title: '角色', dataIndex: 'roleCode' },
@@ -131,12 +140,18 @@ function MandatoryFiltersTab() {
     }
   }, [datasetId, pickedDataset])
 
+  const { rowSelection, batchDeleteToolbar } = useListBatchDelete<BiMandatoryFilter>({
+    onDeleteOne: (id) => biApi.deleteMandatoryFilter(id),
+    onAfter: () => load(datasetId),
+    resetDeps: [datasetId, pickedDataset],
+  })
+
   return (
     <>
       <div style={{ marginBottom: 8, color: 'rgba(0,0,0,0.45)', fontSize: 13 }}>
         全员必加条件会在编译 SQL 时强制 AND，优先级高于用户同列筛选。
       </div>
-      <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
+      <div style={{ display: 'flex', gap: 8, marginBottom: 12, flexWrap: 'wrap', alignItems: 'center' }}>
         <Select
           allowClear
           placeholder="按数据集筛选"
@@ -145,6 +160,7 @@ function MandatoryFiltersTab() {
           onChange={setDatasetId}
           options={datasets.map((d) => ({ value: d.id!, label: `${d.name} (#${d.id})` }))}
         />
+        {batchDeleteToolbar}
       </div>
       <Form
         form={form}
@@ -185,6 +201,7 @@ function MandatoryFiltersTab() {
         size="small"
         dataSource={rows}
         pagination={false}
+        rowSelection={rowSelection}
         columns={[
           { title: '数据集', dataIndex: 'datasetId', render: (v) => (v == null ? '（项目级）' : v) },
           { title: '列', dataIndex: 'columnName' },

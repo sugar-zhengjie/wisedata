@@ -26,7 +26,20 @@ public class AnalyticsReadinessService {
                     .preferredDatasetId(plan.getStartDatasetId())
                     .build();
         }
-        if ("PARTIAL".equalsIgnoreCase(plan.getAction()) || "FULL".equalsIgnoreCase(plan.getAction())) {
+        if ("PARTIAL".equalsIgnoreCase(plan.getAction())) {
+            if (plan.getStartDatasetId() != null && !plan.isNeedClarify()) {
+                return AnalyticsReadinessDecision.builder()
+                        .outcome(AnalyticsReadinessDecision.Outcome.PROCEED)
+                        .plan(plan)
+                        .preferredDatasetId(plan.getStartDatasetId())
+                        .build();
+            }
+            return AnalyticsReadinessDecision.builder()
+                    .outcome(AnalyticsReadinessDecision.Outcome.NEED_BUILD)
+                    .plan(plan)
+                    .build();
+        }
+        if ("FULL".equalsIgnoreCase(plan.getAction())) {
             return AnalyticsReadinessDecision.builder()
                     .outcome(AnalyticsReadinessDecision.Outcome.NEED_BUILD)
                     .plan(plan)

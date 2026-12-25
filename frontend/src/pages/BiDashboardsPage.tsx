@@ -1,11 +1,13 @@
 import { PlusOutlined, ReloadOutlined, RobotOutlined } from '@ant-design/icons'
-import { Button, Card, Col, DatePicker, Drawer, Empty, Input, Modal, Row, Select, Space, Spin, Tag, Typography, message } from 'antd'
+import { Button, Card, Col, DatePicker, Drawer, Empty, Input, Modal, Popconfirm, Row, Select, Space, Spin, Table, Tag, Typography, message } from 'antd'
 import dayjs, { type Dayjs } from 'dayjs'
 import { useEffect, useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import { biApi } from '../api'
 import type { BiChartCard, BiDashboard } from '../api/types'
-import BiChartView from '../components/buddy/BiChartView'
+import BiChartView from '../components/workbench/BiChartView'
+import { useListBatchDelete } from '../hooks/useListBatchDelete'
+import { formatDateTime } from '../utils/formatDateTime'
 
 const CHART_TYPES = [
   { value: 'bar', label: '柱状图' },
@@ -34,7 +36,17 @@ function rangeFromFilters(filters?: BiDashboard['filters']): [Dayjs, Dayjs] | nu
   return [start, end]
 }
 
+function parseDashboardRouteId(raw?: string): number | null {
+  if (!raw) return null
+  const n = Number(raw)
+  return Number.isFinite(n) && n > 0 ? n : null
+}
+
 export default function BiDashboardsPage() {
+  const navigate = useNavigate()
+  const { dashboardId: dashboardIdParam } = useParams()
+  const routeBoardId = parseDashboardRouteId(dashboardIdParam)
+
   const [dashboards, setDashboards] = useState<BiDashboard[]>([])
   const [reports, setReports] = useState<BiChartCard[]>([])
   const [current, setCurrent] = useState<BiDashboard | null>(null)
@@ -60,26 +72,72 @@ export default function BiDashboardsPage() {
       .finally(() => setLoadingList(false))
   }
 
+  const loadReports = () => {
+    void biApi.listCharts().then(setReports).catch(() => setReports([]))
+  }
+
+  const removeDashboard = (id: number) =>
+    biApi.deleteDashboard(id).then(() => {
+      message.success('已删除')
+      loadList()
+    }).catch((e: unknown) => message.error(e instanceof Error ? e.message : '删除失败'))
+
+  const { rowSelection, batchDeleteToolbar } = useListBatchDelete<BiDashboard>({
+    onDeleteOne: (id) => biApi.deleteDashboard(id),
+    onDeleteBatch: (ids) => biApi.deleteDashboardsBatch(ids),
+    onAfter: () => loadList(),
+    resetDeps: [dashboards.length],
+    title: '批量删除所选看板？',
+    description: (count) => `将删除 ${count} 块看板配置，已保存的报表不受影响。`,
+  })
+
   useEffect(() => {
     loadList()
-    void biApi.listCharts().then(setReports).catch(() => setReports([]))
-  }, [])
+    loadReports()
+    const onProjectChange = () => {
+      loadList()
+      loadReports()
+      navigate('/bi/dashboards', { replace: true })
+    }
+    window.addEventListener('wisedata-project-change', onProjectChange)
+    return () => window.removeEventListener('wisedata-project-change', onProjectChange)
+  }, [navigate])
 
-  const openBoard = (id: number) => {
+  useEffect(() => {
+    if (routeBoardId == null) {
+      setCurrent(null)
+      return
+    }
+    let cancelled = false
     setLoadingBoard(true)
-    setCurrent({ id, title: '看板' })
+    setCurrent({ id: routeBoardId, title: '看板' })
     void biApi
-      .getDashboard(id)
+      .getDashboard(routeBoardId)
       .then((board) => {
+        if (cancelled) return
         setCurrent(board)
         setRange(rangeFromFilters(board.filters))
         setChartTypes({})
       })
       .catch((e: unknown) => {
+        if (cancelled) return
         message.error(e instanceof Error ? e.message : '打开看板失败')
-        setCurrent(null)
+        navigate('/bi/dashboards', { replace: true })
       })
-      .finally(() => setLoadingBoard(false))
+      .finally(() => {
+        if (!cancelled) setLoadingBoard(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [routeBoardId, navigate])
+
+  const openBoard = (id: number) => {
+    navigate(`/bi/dashboards/${id}`)
+  }
+
+  const backToList = () => {
+    navigate('/bi/dashboards')
   }
 
   const applyFilters = (next: [Dayjs, Dayjs] | null) => {
@@ -136,6 +194,10 @@ export default function BiDashboardsPage() {
         setRange(rangeFromFilters(board.filters))
         setCurrent(board)
         loadList()
+        if (routeBoardId === board.id) {
+          return
+        }
+        navigate(`/bi/dashboards/${board.id}`)
       })
       .catch((e: unknown) => message.error(e instanceof Error ? e.message : '生成看板失败'))
       .finally(() => setAiLoading(false))
@@ -161,20 +223,24 @@ export default function BiDashboardsPage() {
       <div>
         <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, marginBottom: 12 }}>
           <Space>
-            <Button onClick={() => setCurrent(null)}>返回看板列表</Button>
-            <Typography.Title level={4} style={{ margin: 0 }}>{current.title}</Typography.Title>
+            <Button onClick={backToList}>返回看板列表</Button>
+            <div>
+              <Typography.Title level={4} style={{ margin: 0 }}>{current.title}</Typography.Title>
+              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                创建时间：{formatDateTime(current.createdAt)}
+              </Typography.Text>
+            </div>
           </Space>
-          <Button
-            danger
-            onClick={() => {
-              void biApi.deleteDashboard(current.id).then(() => {
-                setCurrent(null)
-                loadList()
-              })
-            }}
+          <Popconfirm
+            title="删除这块看板？"
+            description="看板配置会删除，已保存的报表不受影响。"
+            okText="删除"
+            cancelText="取消"
+            okButtonProps={{ danger: true }}
+            onConfirm={() => void removeDashboard(current.id).then(() => backToList())}
           >
-            删除看板
-          </Button>
+            <Button danger>删除看板</Button>
+          </Popconfirm>
         </div>
         <Card size="small" style={{ marginBottom: 16 }}>
           <Space wrap>
@@ -219,7 +285,7 @@ export default function BiDashboardsPage() {
                       title={card.title || '报表'}
                       size="small"
                       extra={(
-                        <Space>
+                        <Space wrap>
                           <Select
                             size="small"
                             value={type}
@@ -248,6 +314,9 @@ export default function BiDashboardsPage() {
                         </Space>
                       )}
                     >
+                      <Typography.Text type="secondary" style={{ fontSize: 12, display: 'block', marginBottom: 8 }}>
+                        创建时间：{formatDateTime(card.createdAt)}
+                      </Typography.Text>
                       {card.error ? <Typography.Text type="danger">{card.error}</Typography.Text> : null}
                       {card.chart ? <BiChartView chart={{ ...card.chart, chartType: type }} /> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="这张报表还没有图" />}
                       {card.narrative ? <Typography.Paragraph type="secondary" style={{ marginTop: 8, marginBottom: 0 }}>{card.narrative}</Typography.Paragraph> : null}
@@ -303,7 +372,12 @@ export default function BiDashboardsPage() {
           ) : (
             availableReports.map((report) => (
               <div key={report.reportId} style={{ display: 'flex', justifyContent: 'space-between', gap: 8, marginBottom: 8 }}>
-                <Typography.Text ellipsis>{report.title || report.question || `#${report.reportId}`}</Typography.Text>
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <Typography.Text ellipsis>{report.title || report.question || `#${report.reportId}`}</Typography.Text>
+                  <Typography.Text type="secondary" style={{ fontSize: 11, display: 'block' }}>
+                    创建 {formatDateTime(report.createdAt)}
+                  </Typography.Text>
+                </div>
                 <Button size="small" onClick={() => setPicked((prev) => [...prev, report.reportId!])}>添加</Button>
               </div>
             ))
@@ -340,21 +414,71 @@ export default function BiDashboardsPage() {
         </Space>
       </div>
       <Typography.Paragraph type="secondary">
-        先进入一块看板，再添加报表。顶部的时间筛选会一起作用到看板上的报表。
+        点击「打开」进入看板并添加报表；勾选多行可批量删除。顶部时间筛选进入看板后生效。
       </Typography.Paragraph>
+      <Space wrap style={{ marginBottom: 12 }}>
+        <Button icon={<ReloadOutlined />} onClick={loadList}>
+          刷新
+        </Button>
+        {batchDeleteToolbar}
+      </Space>
       <Spin spinning={loadingList}>
         {dashboards.length === 0 ? (
           <Empty description="还没有看板" />
         ) : (
-          <Row gutter={[16, 16]}>
-            {dashboards.map((item) => (
-              <Col key={item.id} xs={24} sm={12} lg={8}>
-                <Card hoverable onClick={() => openBoard(item.id)} title={item.title}>
-                  <Typography.Text type="secondary">{item.itemCount ?? 0} 张报表</Typography.Text>
-                </Card>
-              </Col>
-            ))}
-          </Row>
+          <Table
+            rowKey="id"
+            dataSource={dashboards}
+            rowSelection={rowSelection}
+            pagination={false}
+            columns={[
+              {
+                title: '名称',
+                dataIndex: 'title',
+                render: (title: string, record) => (
+                  <Button type="link" style={{ padding: 0 }} onClick={() => openBoard(record.id)}>
+                    {title}
+                  </Button>
+                ),
+              },
+              {
+                title: '报表数',
+                dataIndex: 'itemCount',
+                width: 100,
+                render: (n: number | undefined) => n ?? 0,
+              },
+              {
+                title: '创建时间',
+                dataIndex: 'createdAt',
+                width: 168,
+                render: (v: string | undefined) => formatDateTime(v),
+              },
+              {
+                title: '操作',
+                key: 'actions',
+                width: 160,
+                render: (_, record) => (
+                  <Space>
+                    <Button size="small" onClick={() => openBoard(record.id)}>
+                      打开
+                    </Button>
+                    <Popconfirm
+                      title="删除这块看板？"
+                      description="看板配置会删除，已保存的报表不受影响。"
+                      okText="删除"
+                      cancelText="取消"
+                      okButtonProps={{ danger: true }}
+                      onConfirm={() => void removeDashboard(record.id)}
+                    >
+                      <Button size="small" danger>
+                        删除
+                      </Button>
+                    </Popconfirm>
+                  </Space>
+                ),
+              },
+            ]}
+          />
         )}
       </Spin>
       <Modal

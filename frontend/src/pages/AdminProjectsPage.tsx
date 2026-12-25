@@ -1,29 +1,28 @@
-import { Button, Form, Input, Modal, Space, Table, Tag, message } from 'antd'
-import { useEffect, useState } from 'react'
+import { Button, Form, Input, Modal, Space, Switch, Table, Tag, Tooltip, message } from 'antd'
+import { useState } from 'react'
 import { adminApi } from '../api'
-import type { PlatformProject } from '../api/types'
 import { useAsyncAction } from '../hooks/useAsyncAction'
+import { usePagedList } from '../hooks/usePagedList'
 
 export default function AdminProjectsPage() {
-  const [list, setList] = useState<PlatformProject[]>([])
+  const { records, loading, pagination, reload } = usePagedList((page, size) => adminApi.pageProjects({ page, size }))
   const [open, setOpen] = useState(false)
   const [form] = Form.useForm()
   const { withLoading, isLoading } = useAsyncAction()
 
-  const load = async () => {
-    setList(await adminApi.listProjects())
-  }
-
-  useEffect(() => {
-    load().catch(() => message.error('需要平台管理员登录'))
-  }, [])
+  const setEtlAutoApprove = (id: number, etlAutoApprove: boolean) =>
+    withLoading(`etl-auto-${id}`, async () => {
+      await adminApi.updateProject(id, { etlAutoApprove })
+      message.success(etlAutoApprove ? '已开启 ETL 自动审批并全量运行' : '已关闭，ETL 须走治理审批')
+      reload()
+    })
 
   const onCreate = () => withLoading('create', async () => {
     const v = await form.validateFields()
     await adminApi.createProject(v)
     setOpen(false)
     form.resetFields()
-    await load()
+    reload()
   }, { successMessage: '项目已创建' })
 
   return (
@@ -42,7 +41,9 @@ export default function AdminProjectsPage() {
       </Space>
       <Table
         rowKey="id"
-        dataSource={list}
+        loading={loading}
+        dataSource={records}
+        pagination={pagination}
         columns={[
           { title: 'ID', dataIndex: 'id', width: 70 },
           { title: '编码', dataIndex: 'code' },
@@ -52,6 +53,20 @@ export default function AdminProjectsPage() {
             title: '启用',
             dataIndex: 'enabled',
             render: (v) => (v !== false ? <Tag color="green">是</Tag> : <Tag>否</Tag>),
+          },
+          {
+            title: 'ETL 自动审批',
+            dataIndex: 'etlAutoApprove',
+            width: 140,
+            render: (v, row) => (
+              <Tooltip title="开启：提交审批后自动通过并 FULL 运行到底；关闭：须在治理审批中人工通过后再运行">
+                <Switch
+                  checked={v === true}
+                  loading={isLoading(`etl-auto-${row.id}`)}
+                  onChange={(checked) => void setEtlAutoApprove(row.id, checked)}
+                />
+              </Tooltip>
+            ),
           },
         ]}
       />

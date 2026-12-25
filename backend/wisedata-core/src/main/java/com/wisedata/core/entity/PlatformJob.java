@@ -12,6 +12,7 @@ import java.time.LocalDateTime;
 public class PlatformJob {
     @TableId(type = IdType.AUTO)
     private Long id;
+    private Long projectId;
     private String jobType;
     private String status;
     private String refType;

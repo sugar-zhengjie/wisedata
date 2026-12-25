@@ -12,6 +12,7 @@ import java.time.LocalDateTime;
 public class CatExternalMirror {
     @TableId(type = IdType.AUTO)
     private Long id;
+    private Long projectId;
     private String name;
     private Long datasourceId;
     private String mirrorConfig;

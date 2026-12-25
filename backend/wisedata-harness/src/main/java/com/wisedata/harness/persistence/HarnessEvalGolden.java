@@ -12,10 +12,15 @@ import java.time.LocalDateTime;
 public class HarnessEvalGolden {
     @TableId(type = IdType.AUTO)
     private Long id;
+    private Long projectId;
     private String caseCode;
     private String agentType;
     private String userPrompt;
     private String expectedReply;
+    private String expectedDslJson;
+    private String expectedSqlContains;
+    /** REPLY | DSL | DSL_SQL */
+    private String evalMode;
     private Double minSimilarity;
     private Boolean enabled;
     private LocalDateTime createdAt;

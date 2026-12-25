@@ -2,6 +2,9 @@ package com.wisedata.core.quality;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.wisedata.common.exception.BizException;
+import com.wisedata.common.web.PageQuery;
+import com.wisedata.common.web.PageResult;
+import com.wisedata.core.persistence.MapperPage;
 import com.wisedata.core.dataset.DatasetService;
 import com.wisedata.core.datasource.model.QueryResult;
 import com.wisedata.core.entity.DqAnomalyProfile;
@@ -35,10 +38,35 @@ public class DataQualityService {
     private final QualityMonitorService qualityMonitorService;
 
     public List<DqRule> listRules() {
-        return ruleMapper.selectList(new LambdaQueryWrapper<DqRule>().orderByDesc(DqRule::getId));
+        List<Long> datasetIds = datasetService.list().stream()
+                .map(d -> d.getId())
+                .filter(Objects::nonNull)
+                .toList();
+        if (datasetIds.isEmpty()) {
+            return List.of();
+        }
+        return ruleMapper.selectList(new LambdaQueryWrapper<DqRule>()
+                .in(DqRule::getDatasetId, datasetIds)
+                .orderByDesc(DqRule::getId));
+    }
+
+    public PageResult<DqRule> pageRules(PageQuery query) {
+        List<Long> datasetIds = datasetService.list().stream()
+                .map(d -> d.getId())
+                .filter(Objects::nonNull)
+                .toList();
+        if (datasetIds.isEmpty()) {
+            return PageResult.of(0, query.page(), query.size(), List.of());
+        }
+        return MapperPage.select(ruleMapper, new LambdaQueryWrapper<DqRule>()
+                .in(DqRule::getDatasetId, datasetIds)
+                .orderByDesc(DqRule::getId), query);
     }
 
     public DqRule saveRule(DqRule rule) {
+        if (rule.getDatasetId() != null) {
+            datasetService.getById(rule.getDatasetId());
+        }
         rule.setUpdatedAt(LocalDateTime.now());
         if (rule.getId() == null) {
             rule.setCreatedAt(LocalDateTime.now());
@@ -53,6 +81,9 @@ public class DataQualityService {
         DqRule rule = ruleMapper.selectById(ruleId);
         if (rule == null) {
             throw new BizException("rule not found");
+        }
+        if (rule.getDatasetId() != null) {
+            datasetService.getById(rule.getDatasetId());
         }
         List<DqRuleSpec> specs = yamlRuleParser.parse(rule.getYamlBody());
         if (specs.isEmpty()) {
@@ -75,10 +106,18 @@ public class DataQualityService {
     }
 
     public void assertEtlGate(Long flowId) {
+        List<Long> datasetIds = datasetService.list().stream()
+                .map(d -> d.getId())
+                .filter(java.util.Objects::nonNull)
+                .toList();
+        if (datasetIds.isEmpty()) {
+            return;
+        }
         List<DqRule> rules = ruleMapper.selectList(new LambdaQueryWrapper<DqRule>()
                 .eq(DqRule::getEnabled, true)
                 .eq(DqRule::getEtlGate, true)
-                .and(w -> w.eq(DqRule::getFlowId, flowId).or().isNull(DqRule::getFlowId)));
+                .and(w -> w.eq(DqRule::getFlowId, flowId)
+                        .or(x -> x.isNull(DqRule::getFlowId).in(DqRule::getDatasetId, datasetIds))));
         for (DqRule rule : rules) {
             DqRuleRun run = executeRule(rule.getId());
             if (!"PASS".equals(run.getStatus())) {

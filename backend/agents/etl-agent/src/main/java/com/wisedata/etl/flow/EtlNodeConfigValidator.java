@@ -16,13 +16,52 @@ public final class EtlNodeConfigValidator {
     private EtlNodeConfigValidator() {
     }
 
+    /** 结构化配置是否足以走本地直算（不调用 Normalize / ReAct Agent）。 */
+    public static boolean isStructuredExecutable(EtlNodeType type, String nodeConfigJson) {
+        if (!type.isTransform() || !StringUtils.hasText(nodeConfigJson)) {
+            return false;
+        }
+        EtlNodePromptComposer.ExecutionMode mode = EtlNodePromptComposer.readExecutionMode(nodeConfigJson);
+        if (mode == EtlNodePromptComposer.ExecutionMode.PROMPT_ONLY) {
+            return false;
+        }
+        String structured = EtlNodePromptComposer.formatStructured(type, nodeConfigJson);
+        if (!StringUtils.hasText(structured)) {
+            return false;
+        }
+        try {
+            validateStructured("structured-exec", type, nodeConfigJson, true);
+            return true;
+        } catch (BizException e) {
+            return false;
+        }
+    }
+
     public static void validate(String nodeKey, String nodeName, EtlNodeType type,
                                 String nodeConfigJson, String prompt) {
+        validate(nodeKey, nodeName, type, nodeConfigJson, prompt, false);
+    }
+
+    /**
+     * @param requireStructuredExecutable 为 true 时运行期只认结构化直算（默认产品行为）：须通过 {@link #isStructuredExecutable}。
+     */
+    public static void validate(String nodeKey, String nodeName, EtlNodeType type,
+                                String nodeConfigJson, String prompt, boolean requireStructuredExecutable) {
         if (!type.isTransform()) {
             return;
         }
         EtlNodePromptComposer.ExecutionMode mode = EtlNodePromptComposer.readExecutionMode(nodeConfigJson);
         String label = StringUtils.hasText(nodeName) ? nodeName + " (" + nodeKey + ")" : nodeKey;
+
+        if (requireStructuredExecutable) {
+            if (mode == EtlNodePromptComposer.ExecutionMode.PROMPT_ONLY) {
+                throw new BizException("节点「" + label + "」不应使用「仅补充说明」：运行期按表单直算，请补全结构化配置");
+            }
+            if (!isStructuredExecutable(type, nodeConfigJson)) {
+                validateStructured(label, type, nodeConfigJson, true);
+            }
+            return;
+        }
 
         switch (mode) {
             case PROMPT_ONLY -> {
@@ -40,6 +79,18 @@ public final class EtlNodeConfigValidator {
                     throw new BizException("节点「" + label + "」请配置结构化规则或填写补充说明（至少一项）");
                 }
             }
+        }
+    }
+
+    /** 提交流程/全量运行前：加工节点须可结构化直算（问数建仓空配置透传节点除外）。 */
+    public static void assertStructuredExecutableOrPassthrough(
+            String nodeKey, String nodeName, EtlNodeType type, String nodeConfigJson, boolean askWarehousePassthroughOk) {
+        if (!type.isTransform() || askWarehousePassthroughOk) {
+            return;
+        }
+        if (!isStructuredExecutable(type, nodeConfigJson)) {
+            String label = StringUtils.hasText(nodeName) ? nodeName + " (" + nodeKey + ")" : nodeKey;
+            throw new BizException("节点「" + label + "」缺少完整结构化配置，无法在无 LLM 模式下运行");
         }
     }
 
@@ -107,6 +158,20 @@ public final class EtlNodeConfigValidator {
                 }
                 case MATRIX_TRANSPOSE -> {
                     // headerColumn 可选
+                }
+                case ADD_COLUMN -> {
+                    requireText(root, "columnName", label, "新列名");
+                    requireText(root, "expression", label, "表达式（可用 {列名} 占位）");
+                }
+                case MERGE_COLUMNS -> {
+                    requireText(root, "newColumn", label, "合并后列名");
+                    requireNonEmptyArray(root, "sourceColumns", label, "待合并列");
+                }
+                case UNION_ROWS -> {
+                    JsonNode keys = root.path("inputKeys");
+                    if (!keys.isArray() || keys.size() < 2) {
+                        throw missing(label, "至少两个上游节点（inputKeys）");
+                    }
                 }
                 default -> {
                 }

@@ -27,7 +27,8 @@ public class DerivedMetricResolver {
             throw new BizException("metric not found");
         }
         if (MetricType.from(published.getMetricType()) != MetricType.DERIVED) {
-            return new ResolvedMetric(published, List.of(), grainFrom(null, published.getPreferredGrain()));
+            List<AnalyticsFilter> modifiers = parseModifiers(published.getModifierJson());
+            return new ResolvedMetric(published, modifiers, grainFrom(null, published.getPreferredGrain()));
         }
         SemMetric base = metricModelValidator.requirePublishedBase(published.getBaseMetricId());
         List<AnalyticsFilter> modifiers = parseModifiers(published.getModifierJson());

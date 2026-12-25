@@ -1,5 +1,7 @@
 server:
   port: 8080
+  tomcat:
+    connection-timeout: 600s
 
 spring:
   application:
@@ -22,7 +24,7 @@ wisedata:
     jwt-secret: ${WISEDATA_JWT_SECRET:wisedata-jwt-secret-change-me-32ch}
     jwt-expire-hours: 24
     default-admin-username: admin
-    default-admin-password: ${WISEDATA_ADMIN_PASSWORD:admin123}
+    default-admin-password: ${WISEDATA_ADMIN_PASSWORD:admin@123}
     default-admin-display-name: 平台管理员
     encrypt-password: wisedata-secret-key-32chars!!
     encrypt-salt: deadbeef
@@ -52,7 +54,9 @@ wisedata:
   rag:
     hybrid:
       enabled: true
+      # 每条候选一次 Chat；ETL 草案接口已跳过 Rerank，问数/建仓仍可用
       llm-rerank-enabled: true
+      llm-rerank-max-candidates: 8
       vector-top-k: 40
       bm25-top-k: 40
       fuse-top-k: 30
@@ -69,10 +73,40 @@ wisedata:
     quality-null-rate-threshold: 0.3
     quality-min-distinct: 2
     quality-min-sample-rows: 10
+    retrieval-top-k: 8
+    dq-block-on-failed-check: false
+    dq-warn-on-stale-hours: 72
+    explore-without-published-metric: true
+    ask-pipeline-v2: true
+    ask-intent-llm: true
+    ask-plan-llm: true
+    ask-plan-timeout-seconds: 45
+    explore-llm-timeout-seconds: 45
+  governance:
+    metric-publish-approval: true
+  flywheel:
+    auto-apply-enabled: false
+    auto-apply-interval-minutes: 15
+    max-actions-per-run: 10
+    allowed-insight-types: TERM_GAP,NEED_ETL,GOLDEN_FAIL,VERIFIED_PROMOTE
+    auto-promote-verified: true
+    verified-promote-hit-threshold: 5
+    golden-after-etl: true
+    golden-pass-rate-threshold: 1.0
+  semantic:
+    ods-auto-discover: true
+    ods-auto-discover-metrics: false
+    discover-metrics-from-layer: DWD
   harness:
     enabled: true
     ingest-pool-size: 4
     analytics-row-limit: 500
+    intent:
+      default-to-analytics: true
+      substantive-ask:
+        min-chars: 28
+      fresh-question:
+        min-chars: 36
     security:
       input-guardrail-enabled: true
       output-guardrail-enabled: true
@@ -100,6 +134,12 @@ wisedata:
       rag-query-expansion-enabled: true
       rag-query-max-chars: 1024
   knowledge:
+    embedding:
+      batch-size: 25
+      max-batch-size: 25
+      batch-delay-ms: 11000
+      rate-limit-backoff-ms: 65000
+      max-retries-per-batch: 3
     term-reindex:
       batch-size: 10
       batch-delay-ms: 11000
@@ -111,6 +151,11 @@ wisedata:
     chunk-size-bytes: ${WISEDATA_KNOWLEDGE_CHUNK_BYTES:8388608}
     # 大于此值前端走分片接口，避免单次超大 multipart
     direct-multipart-max-bytes: 33554432
+  logging:
+    http:
+      enabled: true
+      slow-threshold-ms: 3000
+      workflow-steps-at-debug: true
 
 mybatis-plus:
   configuration:
@@ -126,5 +171,14 @@ springdoc:
     path: /swagger-ui.html
 
 logging:
+  pattern:
+    console: "%d{yyyy-MM-dd HH:mm:ss.SSS} %5p [%X{requestId:-}] [%X{projectCode:-}] [%X{user:-}] %logger{48} - %msg%n"
   level:
-    com.wisedata: INFO
+    root: INFO
+    com.wisedata: DEBUG
+    com.wisedata.server.config.HttpRequestLoggingFilter: DEBUG
+    com.wisedata.harness.orchestration: DEBUG
+    com.wisedata.etl.flow: DEBUG
+    com.wisedata.core.analytics: DEBUG
+    com.wisedata.analytics: DEBUG
+    ask.explore.trace: DEBUG

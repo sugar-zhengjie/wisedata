@@ -1,5 +1,9 @@
 package com.wisedata.core.catalog;
 
+import com.wisedata.common.context.ProjectContextHolder;
+import com.wisedata.common.web.PageQuery;
+import com.wisedata.common.web.PageResult;
+import com.wisedata.core.persistence.MapperPage;
 import com.wisedata.core.entity.CatModelAsset;
 import com.wisedata.core.mapper.CatModelAssetMapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -16,10 +20,19 @@ public class ModelCatalogService {
     private final CatModelAssetMapper mapper;
 
     public List<CatModelAsset> list() {
-        return mapper.selectList(new LambdaQueryWrapper<CatModelAsset>().orderByDesc(CatModelAsset::getId));
+        return mapper.selectList(new LambdaQueryWrapper<CatModelAsset>()
+                .eq(CatModelAsset::getProjectId, ProjectContextHolder.requireProjectId())
+                .orderByDesc(CatModelAsset::getId));
+    }
+
+    public PageResult<CatModelAsset> page(PageQuery query) {
+        return MapperPage.select(mapper, new LambdaQueryWrapper<CatModelAsset>()
+                .eq(CatModelAsset::getProjectId, ProjectContextHolder.requireProjectId())
+                .orderByDesc(CatModelAsset::getId), query);
     }
 
     public CatModelAsset save(CatModelAsset asset) {
+        asset.setProjectId(ProjectContextHolder.requireProjectId());
         if (asset.getId() == null) {
             asset.setCreatedAt(LocalDateTime.now());
             mapper.insert(asset);

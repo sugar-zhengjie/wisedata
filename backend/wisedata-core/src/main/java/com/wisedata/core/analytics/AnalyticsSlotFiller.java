@@ -1,6 +1,8 @@
 package com.wisedata.core.analytics;
 
 import com.wisedata.core.analytics.dto.AnalyticsFilter;
+import com.wisedata.core.analytics.dto.AnalyticsPlanHints;
+import com.wisedata.core.analytics.dto.AnalyticsProvenance;
 import com.wisedata.core.analytics.dto.AnalyticsQuery;
 import com.wisedata.core.analytics.dto.SlotFillResult;
 
@@ -34,12 +36,18 @@ public final class AnalyticsSlotFiller {
 
     public static SlotFillResult fill(String question, AnalyticsQuery previous, List<MetricHint> metrics,
                                       List<ColumnHint> columns, List<VerifiedHint> verified, boolean columnsKnown) {
-        return fill(question, previous, metrics, columns, verified, columnsKnown, LocalDate.now());
+        return fill(question, previous, metrics, columns, verified, columnsKnown, LocalDate.now(), null);
     }
 
     public static SlotFillResult fill(String question, AnalyticsQuery previous, List<MetricHint> metrics,
                                       List<ColumnHint> columns, List<VerifiedHint> verified, boolean columnsKnown,
                                       LocalDate today) {
+        return fill(question, previous, metrics, columns, verified, columnsKnown, today, null);
+    }
+
+    public static SlotFillResult fill(String question, AnalyticsQuery previous, List<MetricHint> metrics,
+                                      List<ColumnHint> columns, List<VerifiedHint> verified, boolean columnsKnown,
+                                      LocalDate today, AnalyticsPlanHints hints) {
         String text = question == null ? "" : question.trim();
         if (VERIFIED.matcher(text).find()) {
             if (previous == null || previous.getMetricCode() == null) {
@@ -57,6 +65,8 @@ public final class AnalyticsSlotFiller {
             locked.setQuestion(text);
             SlotFillResult result = SlotFillResult.ready(locked);
             result.setLocked(true);
+            result.setVerifiedMatch("exact");
+            copyHints(result, hints);
             return result;
         }
         AnalyticsQuery basePrevious = previous;
@@ -88,7 +98,28 @@ public final class AnalyticsSlotFiller {
             query.setComparison("none");
         }
 
-        List<MetricHint> hits = matchMetrics(text, metrics);
+        List<MetricHint> hits = new ArrayList<>(matchMetrics(text, metrics));
+        if (hints != null && hints.getTermHits() != null) {
+            for (AnalyticsProvenance.TermHit th : hints.getTermHits()) {
+                if (th.getTargetType() != null && "METRIC".equalsIgnoreCase(th.getTargetType())
+                        && th.getMetricCode() != null) {
+                    for (MetricHint m : metrics) {
+                        if (th.getMetricCode().equalsIgnoreCase(m.code())
+                                && hits.stream().noneMatch(h -> h.code().equalsIgnoreCase(m.code()))) {
+                            hits.add(m);
+                        }
+                    }
+                }
+            }
+        }
+        if (hints != null && hints.getSchemaColumnCandidates() != null) {
+            for (String c : hints.getSchemaColumnCandidates()) {
+                if (columns.stream().noneMatch(col -> col.name().equals(c))) {
+                    columns = new ArrayList<>(columns);
+                    columns.add(new ColumnHint(c, c));
+                }
+            }
+        }
         if (hits.size() > 1) {
             List<String> names = hits.stream().map(MetricHint::name).toList();
             return SlotFillResult.clarify("匹配到多个指标，请说明要看哪一个：" + String.join("、", names), names);
@@ -99,7 +130,7 @@ public final class AnalyticsSlotFiller {
             query.setMetricCode(hit.code());
             query.setMetricName(hit.name());
         } else if (!followUp || query.getMetricCode() == null) {
-            return SlotFillResult.clarify("未匹配已发布指标，请使用指标名称或编码提问", List.of());
+            return SlotFillResult.clarify("未匹配到已发布指标", List.of());
         }
 
         String chart = chartType(text);
@@ -202,7 +233,27 @@ public final class AnalyticsSlotFiller {
         if (query.getLimit() == null) {
             query.setLimit(200);
         }
-        return SlotFillResult.ready(query);
+        SlotFillResult ready = SlotFillResult.ready(query);
+        if (prefix != null) {
+            ready.setVerifiedMatch("prefix");
+        }
+        copyHints(ready, hints);
+        return ready;
+    }
+
+    private static void copyHints(SlotFillResult result, AnalyticsPlanHints hints) {
+        if (hints == null) {
+            return;
+        }
+        if (hints.getTermHits() != null) {
+            result.setTermHits(new ArrayList<>(hints.getTermHits()));
+        }
+        if (hints.getSchemaColumnCandidates() != null) {
+            result.setSchemaCandidatesUsed(new ArrayList<>(hints.getSchemaColumnCandidates()));
+        }
+        if (hints.getVerifiedMatch() != null) {
+            result.setVerifiedMatch(hints.getVerifiedMatch());
+        }
     }
 
     private static boolean onlyTimeDimension(AnalyticsQuery query) {

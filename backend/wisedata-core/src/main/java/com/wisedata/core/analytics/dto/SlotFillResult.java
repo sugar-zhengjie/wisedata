@@ -13,6 +13,9 @@ public class SlotFillResult {
     private String message;
     private List<String> candidates = new ArrayList<>();
     private AnalyticsQuery query;
+    private String verifiedMatch = "none";
+    private java.util.List<AnalyticsProvenance.TermHit> termHits = new ArrayList<>();
+    private java.util.List<String> schemaCandidatesUsed = new ArrayList<>();
 
     public static SlotFillResult ready(AnalyticsQuery query) {
         SlotFillResult result = new SlotFillResult();

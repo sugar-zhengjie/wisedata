@@ -8,6 +8,8 @@ import com.wisedata.core.analytics.MandatoryFilterService;
 import com.wisedata.core.analytics.RowPolicyService;
 import com.wisedata.core.entity.BiMandatoryFilter;
 import com.wisedata.core.entity.BiRowPolicy;
+import com.wisedata.common.enums.SemanticStatus;
+import com.wisedata.core.analytics.AnalyticsSlotFiller;
 import com.wisedata.core.entity.SemBinding;
 import com.wisedata.core.entity.SemMetric;
 import com.wisedata.core.mapper.SemBindingMapper;
@@ -15,8 +17,10 @@ import com.wisedata.core.mapper.SemMetricMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 @Service
@@ -63,5 +67,27 @@ public class MetricCatalogService {
             }
         }
         return map;
+    }
+
+    public List<AnalyticsSlotFiller.MetricHint> searchPublishedMetricHints(String question, int topK) {
+        if (question == null || question.isBlank()) {
+            return List.of();
+        }
+        String q = question.toLowerCase(Locale.ROOT);
+        List<SemMetric> published = metricMapper.selectList(new LambdaQueryWrapper<SemMetric>()
+                .eq(SemMetric::getProjectId, ProjectContextHolder.requireProjectId())
+                .eq(SemMetric::getStatus, SemanticStatus.PUBLISHED.name()));
+        List<AnalyticsSlotFiller.MetricHint> hits = new ArrayList<>();
+        for (SemMetric m : published) {
+            if (m.getName() != null && q.contains(m.getName().toLowerCase(Locale.ROOT))) {
+                hits.add(new AnalyticsSlotFiller.MetricHint(m.getId(), m.getCode(), m.getName()));
+            } else if (m.getCode() != null && q.contains(m.getCode().toLowerCase(Locale.ROOT))) {
+                hits.add(new AnalyticsSlotFiller.MetricHint(m.getId(), m.getCode(), m.getName()));
+            }
+            if (hits.size() >= topK) {
+                break;
+            }
+        }
+        return hits;
     }
 }

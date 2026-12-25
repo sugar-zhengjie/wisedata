@@ -12,6 +12,7 @@ import java.time.LocalDateTime;
 public class CatModelAsset {
     @TableId(type = IdType.AUTO)
     private Long id;
+    private Long projectId;
     private String name;
     private String version;
     private String endpoint;

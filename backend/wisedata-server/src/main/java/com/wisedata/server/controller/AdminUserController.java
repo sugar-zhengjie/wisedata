@@ -1,5 +1,7 @@
 package com.wisedata.server.controller;
 
+import com.wisedata.common.web.PageQuery;
+import com.wisedata.common.web.PageResult;
 import com.wisedata.common.web.R;
 import com.wisedata.core.auth.PlatformUserService;
 import com.wisedata.core.auth.ProjectAuthorizationService;
@@ -19,9 +21,12 @@ public class AdminUserController {
     private final ProjectAuthorizationService projectAuthorizationService;
 
     @GetMapping
-    public R<List<PlatformUser>> list() {
+    public R<PageResult<PlatformUser>> list(@RequestParam(defaultValue = "1") Long page,
+                                            @RequestParam(defaultValue = "20") Long size) {
         projectAuthorizationService.assertPlatformAdmin();
-        return R.ok(platformUserService.listAll());
+        PageResult<PlatformUser> result = platformUserService.page(PageQuery.of(page, size));
+        result.getRecords().forEach(u -> u.setPasswordHash(null));
+        return R.ok(result);
     }
 
     @PostMapping
@@ -49,5 +54,27 @@ public class AdminUserController {
         PlatformUser user = platformUserService.setEnabled(id, enabled);
         user.setPasswordHash(null);
         return R.ok(user);
+    }
+
+    @PutMapping("/{id}")
+    public R<PlatformUser> update(@PathVariable Long id, @RequestBody Map<String, Object> body) {
+        projectAuthorizationService.assertPlatformAdmin();
+        String displayName = body.get("displayName") != null ? String.valueOf(body.get("displayName")) : null;
+        Boolean platformAdmin = body.containsKey("platformAdmin") ? Boolean.TRUE.equals(body.get("platformAdmin")) : null;
+        Boolean enabled = body.containsKey("enabled") ? Boolean.TRUE.equals(body.get("enabled")) : null;
+        String password = body.get("password") != null ? String.valueOf(body.get("password")) : null;
+        if (password != null && password.isBlank()) {
+            password = null;
+        }
+        PlatformUser user = platformUserService.updateUser(id, displayName, platformAdmin, enabled, password);
+        user.setPasswordHash(null);
+        return R.ok(user);
+    }
+
+    @DeleteMapping("/{id}")
+    public R<Void> delete(@PathVariable Long id) {
+        projectAuthorizationService.assertPlatformAdmin();
+        platformUserService.deleteUser(id);
+        return R.ok(null);
     }
 }

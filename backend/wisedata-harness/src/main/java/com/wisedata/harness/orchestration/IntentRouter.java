@@ -1,21 +1,36 @@
 package com.wisedata.harness.orchestration;
 
 import com.wisedata.common.enums.AgentType;
+import com.wisedata.core.warehouse.WarehouseLayerIntentHelper;
 import com.wisedata.harness.facade.AgentRequest;
+import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
 import java.util.Locale;
 import java.util.Map;
 
 @Component
+@RequiredArgsConstructor
 public class IntentRouter {
+
+    private final AnalyticsIntentMatcher analyticsIntentMatcher;
 
     public RoutedIntent route(AgentRequest request, Map<String, Object> slots) {
         if (request.getHintedAgent() != null && request.getHintedAgent() != AgentType.ORCHESTRATOR) {
             return new RoutedIntent(request.getHintedAgent(), false, 1.0);
         }
         String msg = request.getUserMessage() != null ? request.getUserMessage().toLowerCase(Locale.ROOT) : "";
-        if (slots.get("activeFlowId") != null || msg.contains("etl") || msg.contains("清洗") || msg.contains("流程")) {
+
+        if (WarehouseLayerIntentHelper.looksLikeCleaningToDwd(request.getUserMessage())) {
+            return new RoutedIntent(AgentType.ETL, false, 0.88);
+        }
+        if (analyticsIntentMatcher.looksLikeAnalytics(request.getUserMessage())) {
+            return new RoutedIntent(AgentType.ANALYTICS, false, 0.82);
+        }
+        if (analyticsIntentMatcher.looksLikeEtlSubmit(request.getUserMessage())) {
+            return new RoutedIntent(AgentType.ETL, false, 0.9);
+        }
+        if (analyticsIntentMatcher.looksLikeEtlOps(msg)) {
             return new RoutedIntent(AgentType.ETL, false, 0.85);
         }
         if (msg.contains("volume") || msg.contains("目录") || msg.contains("登记") || msg.contains("摄取")) {
@@ -30,13 +45,19 @@ public class IntentRouter {
             }
             return new RoutedIntent(AgentType.SEMANTIC, false, 0.85);
         }
-        if (msg.contains("问") || msg.contains("分析") || msg.contains("多少") || msg.contains("趋势")
-                || msg.contains("query") || msg.contains("sql")) {
-            return new RoutedIntent(AgentType.ANALYTICS, false, 0.8);
-        }
-        if (msg.contains("治理") || msg.contains("审批") || msg.contains("口径")) {
+        if (msg.contains("治理") || (msg.contains("审批") && !analyticsIntentMatcher.looksLikeEtlSubmit(msg))
+                || (msg.contains("口径") && !msg.contains("提交"))) {
             return new RoutedIntent(AgentType.GOVERNANCE, false, 0.85);
         }
-        return new RoutedIntent(AgentType.ANALYTICS, false, 0.5);
+        if (analyticsIntentMatcher.looksLikeSmallTalk(request.getUserMessage())) {
+            return new RoutedIntent(AgentType.ORCHESTRATOR, false, 0.9);
+        }
+        if (analyticsIntentMatcher.looksLikeFreshAnalyticsQuestion(request.getUserMessage())) {
+            return new RoutedIntent(AgentType.ANALYTICS, false, 0.78);
+        }
+        if (analyticsIntentMatcher.defaultToAnalytics()) {
+            return new RoutedIntent(AgentType.ANALYTICS, false, 0.55);
+        }
+        return new RoutedIntent(AgentType.ORCHESTRATOR, false, 0.45);
     }
 }

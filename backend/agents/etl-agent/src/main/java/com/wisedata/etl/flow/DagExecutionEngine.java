@@ -1,10 +1,13 @@
 package com.wisedata.etl.flow;
 
+import com.wisedata.common.context.ProjectContext;
+import com.wisedata.common.context.ProjectContextHolder;
 import com.wisedata.common.enums.EtlNodeType;
 import com.wisedata.common.event.EtlFlowRunCompletedEvent;
 import com.wisedata.common.enums.JobRunStatus;
 import com.wisedata.common.enums.RunMode;
 import com.wisedata.common.exception.BizException;
+import com.wisedata.common.observability.StepTimings;
 import com.wisedata.core.config.EtlProperties;
 import com.wisedata.core.dataset.DatasetService;
 import com.wisedata.core.datasource.model.ColumnSchema;
@@ -22,6 +25,7 @@ import com.wisedata.etl.agent.dto.NormalizedQueryResult;
 import com.wisedata.etl.store.NodeTempDatasetStore;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -59,13 +63,13 @@ public class DagExecutionEngine {
     private final ApplicationEventPublisher eventPublisher;
 
     /**
-     * æææé¡ºåºæ§è¡ DAG æµç¨ï¼éèç¹è¿è¡ Agent å¹¶æä¹åè¾åºã
+     * 按拓扑顺序执行 DAG 流程；加工节点默认按 node_config_json 本地直算（见 {@link EtlProperties#isAllowRuntimeAgentTransform()}）。
      *
-     * @param flowId        æµç¨ ID
-     * @param mode          è¿è¡æ¨¡å¼ï¼å¨é/é¢è§ï¼
-     * @param triggerBy     è§¦åèæ è¯
-     * @param targetNodeKey ç®æ èç¹é®ï¼é null æ¶ä»æ§è¡è¯¥èç¹åå¶ä¸æ¸¸
-     * @return ä½ä¸è¿è¡è®°å½
+     * @param flowId        流程 ID
+     * @param mode          运行模式（全量/预览）
+     * @param triggerBy     触发者标识
+     * @param targetNodeKey 目标节点键，非 null 时仅执行该节点及其上游
+     * @return 作业运行记录
      */
     public EtlJobRun execute(Long flowId, RunMode mode, String triggerBy, String targetNodeKey) {
         dataQualityService.assertEtlGate(flowId);
@@ -111,12 +115,16 @@ public class DagExecutionEngine {
                 .eq(EtlFlowEdge::getFlowId, flowId));
 
         List<EtlFlowNode> ordered = topologicalSort(nodes, edges, targetNodeKey);
+        long jobStartNanos = StepTimings.start();
+        String jobTrace = "etl-job-" + job.getId();
+        log.info("[{}] job start flowId={} flowName={} mode={} nodeCount={} targetNode={}",
+                jobTrace, flowId, flow.getName(), mode, ordered.size(), targetNodeKey);
         Map<String, EtlFlowNode> nodeMap = nodes.stream()
                 .collect(Collectors.toMap(EtlFlowNode::getNodeKey, n -> n, (a, b) -> a));
         Map<String, String> nodeOutputTables = new HashMap<>();
         boolean failed = false;
         String failedNodeKey = null;
-        String skipReason = "æ¶å©ç¶éºåå£éµÑîæ¾¶è¾«è§¦éå±¾æ¹­æ©æ¯î";
+        String skipReason = "前置节点失败，跳过后续节点";
         List<EtlFlowNode> orderedForEvent = ordered;
 
         try {
@@ -127,77 +135,121 @@ public class DagExecutionEngine {
                     break;
                 }
                 if (failed) {
+                    log.info("[{}] node skip key={} reason={}", jobTrace, node.getNodeKey(), skipReason);
                     createSkippedNodeRun(job.getId(), node, skipReason);
                     continue;
                 }
                 EtlNodeRun nodeRun = createNodeRun(job.getId(), node);
+                EtlNodeType nodeType = EtlNodeType.from(node.getNodeType());
+                String nodeTrace = jobTrace + " node=" + node.getNodeKey();
+                long nodeStart = System.nanoTime();
+                StepTimings.logStep(log, nodeTrace, "node_start", nodeStart, "type=" + nodeType);
 
                 try {
                     String storageKey = tempStore.buildKey(job.getId(), node.getId());
+                    long loadStart = System.nanoTime();
                     loadInputData(node, edges, nodeMap, nodeOutputTables, job.getId(), storageKey, mode);
+                    long loadMs = (System.nanoTime() - loadStart) / 1_000_000L;
+                    StepTimings.logStep(log, nodeTrace, "load_input", loadStart);
                     nodeRun.setInputSchema(schemaJson(storageKey));
 
                     List<Long> inputDatasetIds = resolveInputDatasetIds(node, edges, nodeMap);
                     String inputContextDesc = buildInputContextDesc(
                             node, edges, nodeMap, job.getId(), nodeOutputTables, storageKey, inputDatasetIds);
 
-                    EtlNodeType nodeType = EtlNodeType.from(node.getNodeType());
                     String sessionId = resolveHarnessSessionId(flow, job);
 
+                    long normalizeMs = 0;
+                    long executeMs = 0;
+                    String transformMode = "passthrough";
+                    long transformStart = System.nanoTime();
                     String agentResult;
                     if (nodeType == EtlNodeType.INPUT) {
                         agentResult = "input datasets loaded";
+                        transformMode = "input";
                     } else if (nodeType == EtlNodeType.OUTPUT) {
                         agentResult = "output sink";
+                        transformMode = "output";
                     } else if (nodeType.isTransform()) {
-                        if (EtlStructuredTransformApplier.applyIfStructured(
-                                nodeType, node.getNodeConfigJson(), tempStore, storageKey)) {
-                            agentResult = "structured transform applied";
-                        } else {
+                        long structStart = System.nanoTime();
+                        if (shouldPassthroughAskWarehouseTransform(flow, node, nodeType)) {
+                            executeMs = (System.nanoTime() - structStart) / 1_000_000L;
+                            transformMode = "passthrough";
+                            agentResult = "问数建仓分层登记：透传上游数据（未调用 LLM）";
+                            StepTimings.logStep(log, nodeTrace, "transform_passthrough", structStart);
+                        } else if (EtlStructuredTransformApplier.applyIfStructured(
+                                nodeType, node.getNodeConfigJson(), tempStore, storageKey,
+                                job.getId(), nodeMap, node)) {
+                            executeMs = (System.nanoTime() - structStart) / 1_000_000L;
+                            transformMode = "structured";
+                            agentResult = "structured transform applied (no LLM)";
+                            String structuredSummary = EtlNodePromptComposer.formatStructured(
+                                    nodeType, node.getNodeConfigJson());
+                            nodeRun.setNormalizedQuery(objectMapper.writeValueAsString(Map.of(
+                                    "canonicalQuery", structuredSummary,
+                                    "clarifiedIntent", "结构化本地直算",
+                                    "structured", true)));
+                            StepTimings.logStep(log, nodeTrace, "transform_structured",
+                                    structStart, "ms=" + executeMs);
+                        } else if (etlProperties.isAllowRuntimeAgentTransform()) {
+                            transformMode = "agent";
                             String rawPrompt = EtlNodePromptComposer.compose(
                                     nodeType, node.getNodeConfigJson(), node.getPrompt());
+                            long normStart = System.nanoTime();
                             NormalizedQueryResult normalized = queryClarifyNormalizeAgent.normalize(
                                     rawPrompt, nodeRun.getInputSchema(), inputContextDesc, inputDatasetIds,
                                     flowId, node.getId(), sessionId);
+                            normalizeMs = (System.nanoTime() - normStart) / 1_000_000L;
+                            StepTimings.logStep(log, nodeTrace, "normalize", normStart);
                             nodeRun.setNormalizedQuery(objectMapper.writeValueAsString(normalized));
-                            log.info("Node {} ({}) normalized: {}", node.getNodeKey(), nodeType, normalized.getCanonicalQuery());
+                            log.info("[{}] normalized intent: {}", nodeTrace, normalized.getCanonicalQuery());
+                            long execStart = System.nanoTime();
                             agentResult = etlCleanAgent.executeNode(
                                     normalized.getCanonicalQuery(), nodeRun.getInputSchema(), inputContextDesc,
                                     inputDatasetIds, storageKey, flowId, node.getId(), sessionId);
+                            executeMs = (System.nanoTime() - execStart) / 1_000_000L;
+                            StepTimings.logStep(log, nodeTrace, "execute_agent", execStart);
+                        } else {
+                            throw new BizException(structuredTransformRequiredMessage(node));
                         }
                     } else {
                         throw new BizException("unsupported node type: " + node.getNodeType());
                     }
+                    StepTimings.logStep(log, nodeTrace, "transform", transformStart, "mode=" + transformMode);
 
                     NodeTempDatasetStore.TempDataset output = tempStore.get(storageKey);
                     if (output == null) {
                         throw new BizException("node produced no output");
                     }
+                    List<ColumnSchema> persistColumns = resolvePersistColumns(output, nodeRun);
+                    if ((output.getColumns() == null || output.getColumns().isEmpty()) && !persistColumns.isEmpty()) {
+                        tempStore.save(storageKey, persistColumns, output.getRows());
+                        output = tempStore.get(storageKey);
+                    }
                     nodeRun.setOutputSchema(schemaJson(storageKey));
                     nodeRun.setRowCount((long) output.getRows().size());
                     nodeRun.setStatus(JobRunStatus.SUCCESS.name());
-                    nodeRun.setRunLog(truncateLog(agentResult));
                     nodeRun.setFinishedAt(LocalDateTime.now());
-                    nodeRunMapper.updateById(nodeRun);
 
+                    long persistStart = System.nanoTime();
                     String warehouseTable;
                     if (mode == RunMode.NODE_RERUN) {
                         warehouseTable = etlNodeWarehouseService.resolveNodePersistTable(
                                 flow.getId(), node.getId(), node.getNodeKey());
                         etlNodeWarehouseService.replaceNodeTable(
-                                warehouseTable, output.getColumns(), output.getRows());
+                                warehouseTable, persistColumns, output.getRows());
                     } else {
                         warehouseTable = etlNodeWarehouseService.writeNodeOutput(
-                                flow.getId(), job.getId(), node.getId(), output.getColumns(), output.getRows());
+                                flow.getId(), job.getId(), node.getId(), persistColumns, output.getRows());
                     }
                     persistNodeDataset(job.getId(), node.getId(), storageKey, warehouseTable, output);
                     schemaVectorService.reindexEtlNode(
                             flow.getId(), job.getId(), node.getId(), node.getNodeKey(),
-                            warehouseTable, output.getColumns());
+                            warehouseTable, persistColumns);
                     if (mode == RunMode.NODE_RERUN || mode == RunMode.PREVIEW || mode == RunMode.FULL) {
                         etlNodeDatasetRegistrar.registerNodeSnapshot(
                                 flow.getId(), flow.getName(), node.getNodeKey(), node.getNodeName(),
-                                warehouseTable, output.getColumns(), output.getRows().size(), inputDatasetIds);
+                                warehouseTable, persistColumns, output.getRows().size(), inputDatasetIds);
                     }
                     boolean registerLayer = nodeType == EtlNodeType.OUTPUT && mode == RunMode.FULL;
                     if (registerLayer) {
@@ -205,7 +257,7 @@ public class DagExecutionEngine {
                                 node.getTargetLayer(),
                                 node.getOutputDatasetCode(),
                                 warehouseTable,
-                                output.getColumns(),
+                                persistColumns,
                                 output.getRows().size(),
                                 inputDatasetIds,
                                 flow.getId(),
@@ -223,17 +275,32 @@ public class DagExecutionEngine {
                         }
                     }
                     nodeOutputTables.put(node.getNodeKey(), warehouseTable);
-                    log.info("Node {} completed, warehouse table {}: {}", node.getNodeKey(), warehouseTable, agentResult);
+                    long persistMs = (System.nanoTime() - persistStart) / 1_000_000L;
+                    long nodeMs = (System.nanoTime() - nodeStart) / 1_000_000L;
+                    StepTimings.logStep(log, nodeTrace, "persist", persistStart,
+                            "table=" + warehouseTable + " rows=" + output.getRows().size());
+                    String timingBlock = StepTimings.nodeTimingBlock(
+                            loadMs, normalizeMs, executeMs, persistMs, nodeMs, transformMode);
+                    nodeRun.setRunLog(truncateLog(joinRunLog(agentResult, timingBlock)));
+                    nodeRunMapper.updateById(nodeRun);
+                    StepTimings.logStep(log, nodeTrace, "node_done", nodeStart,
+                            "rows=" + output.getRows().size() + " transformMode=" + transformMode
+                                    + " load=" + loadMs + "ms normalize=" + normalizeMs + "ms execute=" + executeMs
+                                    + "ms persist=" + persistMs + "ms total=" + nodeMs + "ms");
                 } catch (Exception e) {
                     failed = true;
                     failedNodeKey = node.getNodeKey();
-                    skipReason = "éºåå£ " + node.getNodeKey() + " æ¾¶è¾«è§¦éå±¼ç¬å¨åæ¹­æ©æ¯î";
+                    skipReason = "节点 " + node.getNodeKey() + " 失败，跳过后续节点";
+                    long failedMs = (System.nanoTime() - nodeStart) / 1_000_000L;
                     nodeRun.setStatus(JobRunStatus.FAILED.name());
                     nodeRun.setErrorLog(e.getMessage());
+                    nodeRun.setRunLog(truncateLog("失败耗时: "
+                            + String.format(Locale.ROOT, "%.3fs", failedMs / 1000.0) + "\n" + e.getMessage()));
                     nodeRun.setFinishedAt(LocalDateTime.now());
                     nodeRunMapper.updateById(nodeRun);
-                    job.setErrorMsg("Node " + node.getNodeKey() + " failed: " + e.getMessage());
-                    log.error("Node execution failed", e);
+                    job.setErrorMsg("Node " + node.getNodeKey() + " failed: " + formatNodeFailure(e));
+                    log.error("[{}] node failed duration={} error={}", nodeTrace,
+                            StepTimings.formatSec(failedMs / 1000.0), e.getMessage(), e);
                 }
             }
 
@@ -258,6 +325,8 @@ public class DagExecutionEngine {
             jobRunMapper.updateById(job);
             tempStore.clearRun(job.getId());
             cancellationRegistry.clear(job.getId());
+            StepTimings.logStep(log, jobTrace, "job_finish", jobStartNanos,
+                    "status=" + job.getStatus() + (job.getErrorMsg() != null ? " error=" + job.getErrorMsg() : ""));
             publishRunCompletedIfNeeded(flowId, flow, mode, job, orderedForEvent, failedNodeKey);
         }
         return job;
@@ -277,9 +346,13 @@ public class DagExecutionEngine {
         }
         boolean ok = JobRunStatus.SUCCESS.name().equals(job.getStatus());
         Long outputDatasetId = resolveOutputDatasetId(ordered, flow);
+        ProjectContext projectContext = ProjectContextHolder.get();
+        if (projectContext == null && flow.getProjectId() != null) {
+            projectContext = new ProjectContext(flow.getProjectId(), null);
+        }
         eventPublisher.publishEvent(new EtlFlowRunCompletedEvent(
                 this, job.getId(), flowId, flow.getSourceSessionKey(),
-                outputDatasetId, mode, ok, job.getErrorMsg(), failedNodeKey));
+                outputDatasetId, mode, ok, job.getErrorMsg(), failedNodeKey, projectContext));
     }
 
     private Long resolveOutputDatasetId(List<EtlFlowNode> ordered, EtlFlow flow) {
@@ -302,12 +375,12 @@ public class DagExecutionEngine {
     }
 
     /**
-     * åå»ºå¹¶æä¹åæ°çä½ä¸è¿è¡è®°å½ã
+     * 创建并持久化新的作业运行记录。
      *
-     * @param flowId    æµç¨ ID
-     * @param mode      è¿è¡æ¨¡å¼
-     * @param triggerBy è§¦åèæ è¯
-     * @return æ°å»ºçä½ä¸è¿è¡å®ä½
+     * @param flowId    流程 ID
+     * @param mode      运行模式
+     * @param triggerBy 触发者标识
+     * @return 新建的作业运行实体
      */
     private EtlJobRun createJob(Long flowId, RunMode mode, String triggerBy) {
         EtlJobRun job = new EtlJobRun();
@@ -322,11 +395,11 @@ public class DagExecutionEngine {
     }
 
     /**
-     * åå»ºå¹¶æä¹åèç¹è¿è¡è®°å½ã
+     * 创建并持久化节点运行记录。
      *
-     * @param jobRunId ä½ä¸è¿è¡ ID
-     * @param node     æµç¨èç¹
-     * @return æ°å»ºçèç¹è¿è¡å®ä½
+     * @param jobRunId 作业运行 ID
+     * @param node     流程节点
+     * @return 新建的节点运行实体
      */
     private EtlNodeRun createNodeRun(Long jobRunId, EtlFlowNode node) {
         EtlNodeRun nodeRun = new EtlNodeRun();
@@ -340,15 +413,15 @@ public class DagExecutionEngine {
     }
 
     /**
-     * å è½½èç¹è¾å¥æ°æ®å°ä¸´æ¶å­å¨ï¼ä¼åä»ä¸æ¸¸èç¹ï¼å¦åä»æ°æ®éå¼ç¨ã
+     * 加载节点输入数据到临时存储，优先从上游节点，否则从数据集引用。
      *
-     * @param node              å½åèç¹
-     * @param edges             æµç¨è¾¹åè¡¨
-     * @param nodeMap           èç¹é®å°èç¹çæ å°
-     * @param nodeOutputTables  å·²æ§è¡èç¹çæ°ä»è¾åºè¡¨æ å°
-     * @param jobRunId          ä½ä¸è¿è¡ ID
-     * @param storageKey        å½åèç¹å­å¨é®
-     * @param mode              è¿è¡æ¨¡å¼
+     * @param node              当前节点
+     * @param edges             流程边列表
+     * @param nodeMap           节点键到节点的映射
+     * @param nodeOutputTables  已执行节点的数仓输出表映射
+     * @param jobRunId          作业运行 ID
+     * @param storageKey        当前节点存储键
+     * @param mode              运行模式
      */
     private void loadInputData(EtlFlowNode node, List<EtlFlowEdge> edges, Map<String, EtlFlowNode> nodeMap,
                                Map<String, String> nodeOutputTables, Long jobRunId, String storageKey, RunMode mode) {
@@ -393,14 +466,14 @@ public class DagExecutionEngine {
     }
 
     /**
-     * ä»ä¸æ¸¸èç¹çæ°ä»è¾åºè¡¨å è½½æ°æ®å°ä¸´æ¶å­å¨ã
+     * 从上游节点的数仓输出表加载数据到临时存储。
      *
-     * @param upstreamEdges     ä¸æ¸¸è¾¹åè¡¨
-     * @param nodeOutputTables  å·²æ§è¡èç¹çæ°ä»è¾åºè¡¨æ å°
-     * @param nodeMap           èç¹é®å°èç¹çæ å°
-     * @param jobRunId          ä½ä¸è¿è¡ ID
-     * @param storageKey        ä¸»è¾å¥å­å¨é®
-     * @param limit             æå¤§å è½½è¡æ°
+     * @param upstreamEdges     上游边列表
+     * @param nodeOutputTables  已执行节点的数仓输出表映射
+     * @param nodeMap           节点键到节点的映射
+     * @param jobRunId          作业运行 ID
+     * @param storageKey        主输入存储键
+     * @param limit             最大加载行数
      */
     private void loadFromUpstream(List<EtlFlowEdge> upstreamEdges, Map<String, String> nodeOutputTables,
                                   Map<String, EtlFlowNode> nodeMap, Long jobRunId, String storageKey, int limit) {
@@ -447,16 +520,16 @@ public class DagExecutionEngine {
     }
 
     /**
-     * æå»ºèç¹è¾å¥ä¸ä¸æç JSON æè¿°ï¼ä¾ Agent ä½¿ç¨ã
+     * 构建节点输入上下文的 JSON 描述，供 Agent 使用。
      *
-     * @param node              å½åèç¹
-     * @param edges             æµç¨è¾¹åè¡¨
-     * @param nodeMap           èç¹é®å°èç¹çæ å°
-     * @param jobRunId          ä½ä¸è¿è¡ ID
-     * @param nodeOutputTables  å·²æ§è¡èç¹çæ°ä»è¾åºè¡¨æ å°
-     * @param storageKey        ä¸»è¾å¥å­å¨é®
-     * @param inputDatasetIds   è¾å¥æ°æ®é ID åè¡¨
-     * @return è¾å¥ä¸ä¸æ JSON å­ç¬¦ä¸²
+     * @param node              当前节点
+     * @param edges             流程边列表
+     * @param nodeMap           节点键到节点的映射
+     * @param jobRunId          作业运行 ID
+     * @param nodeOutputTables  已执行节点的数仓输出表映射
+     * @param storageKey        主输入存储键
+     * @param inputDatasetIds   输入数据集 ID 列表
+     * @return 输入上下文 JSON 字符串
      */
     private String buildInputContextDesc(EtlFlowNode node, List<EtlFlowEdge> edges, Map<String, EtlFlowNode> nodeMap,
                                          Long jobRunId, Map<String, String> nodeOutputTables, String storageKey,
@@ -499,14 +572,14 @@ public class DagExecutionEngine {
     }
 
     /**
-     * åè¾å¥æè¿°åè¡¨è¿½å åä¸ªæ°æ®éçåä¿¡æ¯ã
+     * 向输入描述列表追加单个数据集的元信息。
      *
-     * @param inputs         è¾å¥æè¿°åè¡¨
-     * @param storageKey     å­å¨é®
-     * @param primary        æ¯å¦ä¸ºä¸»è¾å¥
-     * @param nodeKey        èç¹é®
-     * @param warehouseTable æ°ä»è¡¨å
-     * @param dataset        ä¸´æ¶æ°æ®é
+     * @param inputs         输入描述列表
+     * @param storageKey     存储键
+     * @param primary        是否为主输入
+     * @param nodeKey        节点键
+     * @param warehouseTable 数仓表名
+     * @param dataset        临时数据集
      */
     private void appendInputDescriptor(List<Map<String, Object>> inputs, String storageKey, boolean primary,
                                        String nodeKey, String warehouseTable,
@@ -523,11 +596,11 @@ public class DagExecutionEngine {
     }
 
     /**
-     * æéå¶æªæ­è¡æ°æ®åè¡¨ã
+     * 按限制截断行数据列表。
      *
-     * @param rows  åå§è¡æ°æ®
-     * @param limit æå¤§è¡æ°
-     * @return æªæ­åçè¡æ°æ®åè¡¨
+     * @param rows  原始行数据
+     * @param limit 最大行数
+     * @return 截断后的行数据列表
      */
     private List<Map<String, Object>> trimRows(List<Map<String, Object>> rows, int limit) {
         if (limit > 0 && limit != Integer.MAX_VALUE && rows.size() > limit) {
@@ -537,10 +610,10 @@ public class DagExecutionEngine {
     }
 
     /**
-     * è§£æèç¹ç inputDatasetRefs å­ç¬¦ä¸²ä¸ºæ°æ®é ID åè¡¨ã
+     * 解析节点的 inputDatasetRefs 字符串为数据集 ID 列表。
      *
-     * @param refs JSON æ°ç»æéå·åéç ID å­ç¬¦ä¸²
-     * @return æ°æ®é ID åè¡¨
+     * @param refs JSON 数组或逗号分隔的 ID 字符串
+     * @return 数据集 ID 列表
      */
     private List<Long> parseDatasetRefs(String refs) {
         if (refs == null || refs.isBlank()) {
@@ -558,11 +631,11 @@ public class DagExecutionEngine {
     }
 
     /**
-     * å°æµç¨æåä¸èç¹çè¾åºåå¥æµç¨è¾åºæ°æ®éå¹¶éå»ºç´¢å¼ã
+     * 将流程最后一节点的输出写入流程输出数据集并重建索引。
      *
-     * @param flow              æµç¨å®ä½
-     * @param ordered           æææåºåçèç¹åè¡¨
-     * @param nodeOutputTables  èç¹æ°ä»è¾åºè¡¨æ å°
+     * @param flow              流程实体
+     * @param ordered           拓扑排序后的节点列表
+     * @param nodeOutputTables  节点数仓输出表映射
      */
     private void persistFlowOutput(EtlFlow flow, List<EtlFlowNode> ordered, Map<String, String> nodeOutputTables) {
         if (ordered.isEmpty()) {
@@ -580,13 +653,13 @@ public class DagExecutionEngine {
     }
 
     /**
-     * æä¹åèç¹è¾åºæ°æ®éåä¿¡æ¯å°æ°æ®åºã
+     * 持久化节点输出数据集元信息到数据库。
      *
-     * @param jobRunId       ä½ä¸è¿è¡ ID
-     * @param nodeId         èç¹ ID
-     * @param storageKey     ä¸´æ¶å­å¨é®
-     * @param warehouseTable æ°ä»è¾åºè¡¨å
-     * @param output         èç¹è¾åºä¸´æ¶æ°æ®é
+     * @param jobRunId       作业运行 ID
+     * @param nodeId         节点 ID
+     * @param storageKey     临时存储键
+     * @param warehouseTable 数仓输出表名
+     * @param output         节点输出临时数据集
      */
     private void persistNodeDataset(Long jobRunId, Long nodeId, String storageKey, String warehouseTable,
                                     NodeTempDatasetStore.TempDataset output) throws JsonProcessingException {
@@ -607,10 +680,10 @@ public class DagExecutionEngine {
     }
 
     /**
-     * åå»ºç¶æä¸º SKIPPED çèç¹è¿è¡è®°å½ã
+     * 创建状态为 SKIPPED 的节点运行记录。
      *
-     * @param jobRunId ä½ä¸è¿è¡ ID
-     * @param node     è¢«è·³è¿çèç¹
+     * @param jobRunId 作业运行 ID
+     * @param node     被跳过的节点
      */
     private void createSkippedNodeRun(Long jobRunId, EtlFlowNode node, String reason) {
         EtlNodeRun nodeRun = new EtlNodeRun();
@@ -623,6 +696,16 @@ public class DagExecutionEngine {
         nodeRunMapper.insert(nodeRun);
     }
 
+    private static String joinRunLog(String agentResult, String timingBlock) {
+        if (timingBlock == null || timingBlock.isBlank()) {
+            return agentResult;
+        }
+        if (agentResult == null || agentResult.isBlank()) {
+            return timingBlock;
+        }
+        return agentResult.trim() + "\n\n" + timingBlock;
+    }
+
     private static String truncateLog(String text) {
         if (text == null) {
             return null;
@@ -631,10 +714,10 @@ public class DagExecutionEngine {
     }
 
     /**
-     * å°ä¸´æ¶æ°æ®éçå schema åºååä¸º JSON å­ç¬¦ä¸²ã
+     * 将临时数据集的列 schema 序列化为 JSON 字符串。
      *
-     * @param storageKey å­å¨é®
-     * @return å schema JSONï¼æ°æ®éä¸å­å¨æ¶è¿å "[]"
+     * @param storageKey 存储键
+     * @return 列 schema JSON，数据集不存在时返回 "[]"
      */
     private String schemaJson(String storageKey) throws JsonProcessingException {
         NodeTempDatasetStore.TempDataset ds = tempStore.get(storageKey);
@@ -645,12 +728,71 @@ public class DagExecutionEngine {
     }
 
     /**
-     * å¯¹ DAG èç¹è¿è¡æææåºï¼å¯ééå®å°ç®æ èç¹åå¶ä¸æ¸¸ã
+     * 过滤为 0 行时仍落空表：列结构优先用当前输出，否则回退到节点输入 schema。
+     */
+    private List<ColumnSchema> resolvePersistColumns(NodeTempDatasetStore.TempDataset output, EtlNodeRun nodeRun) {
+        if (output.getColumns() != null && !output.getColumns().isEmpty()) {
+            return output.getColumns();
+        }
+        if (output.getRows() != null && !output.getRows().isEmpty()) {
+            List<ColumnSchema> inferred = new ArrayList<>();
+            for (String key : output.getRows().getFirst().keySet()) {
+                inferred.add(ColumnSchema.builder().name(key).type("STRING").nullable(true).build());
+            }
+            return inferred;
+        }
+        try {
+            String json = nodeRun.getInputSchema();
+            if (StringUtils.hasText(json) && !"[]".equals(json.trim())) {
+                List<ColumnSchema> fromInput = objectMapper.readValue(json, new TypeReference<>() {
+                });
+                if (fromInput != null && !fromInput.isEmpty()) {
+                    return fromInput;
+                }
+            }
+        } catch (Exception e) {
+            log.warn("resolvePersistColumns: input schema parse failed: {}", e.getMessage());
+        }
+        throw new BizException("columns required");
+    }
+
+    private static String structuredTransformRequiredMessage(EtlFlowNode node) {
+        String label = StringUtils.hasText(node.getNodeName()) ? node.getNodeName() : node.getNodeKey();
+        return "节点「" + label + "」缺少可执行的结构化配置：请在画布表单中补全 nodeConfig（或由构图 AI 生成），"
+                + "运行期不再逐节点调用 LLM。若确需旧版 Agent 执行，可设置 wisedata.etl.allow-runtime-agent-transform=true";
+    }
+
+    private boolean shouldPassthroughAskWarehouseTransform(EtlFlow flow, EtlFlowNode node, EtlNodeType nodeType) {
+        if (!etlProperties.isPassthroughAskWarehouseTransformNodes() || !nodeType.isTransform()) {
+            return false;
+        }
+        boolean fromAskWarehouse = StringUtils.hasText(flow.getSourceSessionKey())
+                || (flow.getName() != null && flow.getName().startsWith("问数建仓"));
+        if (!fromAskWarehouse) {
+            return false;
+        }
+        String config = node.getNodeConfigJson();
+        return config == null || config.isBlank() || "{}".equals(config.trim());
+    }
+
+    private static String formatNodeFailure(Exception e) {
+        if (e == null) {
+            return "unknown error";
+        }
+        String msg = e.getMessage();
+        if (msg != null && !msg.isBlank()) {
+            return msg;
+        }
+        return e.getClass().getSimpleName();
+    }
+
+    /**
+     * 对 DAG 节点进行拓扑排序，可选限定到目标节点及其上游。
      *
-     * @param nodes         èç¹åè¡¨
-     * @param edges         è¾¹åè¡¨
-     * @param targetNodeKey ç®æ èç¹é®ï¼null è¡¨ç¤ºæåºå¨é¨èç¹
-     * @return æææåºåçèç¹åè¡¨
+     * @param nodes         节点列表
+     * @param edges         边列表
+     * @param targetNodeKey 目标节点键，null 表示排序全部节点
+     * @return 拓扑排序后的节点列表
      */
     private List<EtlFlowNode> topologicalSort(List<EtlFlowNode> nodes, List<EtlFlowEdge> edges, String targetNodeKey) {
         Map<String, EtlFlowNode> nodeMap = nodes.stream()
@@ -699,11 +841,11 @@ public class DagExecutionEngine {
     }
 
     /**
-     * è®¡ç®ç®æ èç¹çææä¸æ¸¸èç¹é®éåã
+     * 计算目标节点的所有上游节点键集合。
      *
-     * @param targetNodeKey ç®æ èç¹é®
-     * @param edges         è¾¹åè¡¨
-     * @return ä¸æ¸¸èç¹é®éåï¼ä¸å«ç®æ èç¹æ¬èº«ï¼
+     * @param targetNodeKey 目标节点键
+     * @param edges         边列表
+     * @return 上游节点键集合（不含目标节点本身）
      */
     private Set<String> upstreamClosure(String targetNodeKey, List<EtlFlowEdge> edges) {
         Set<String> result = new HashSet<>();
@@ -718,22 +860,5 @@ public class DagExecutionEngine {
             }
         }
         return result;
-    }
-
-    /**
-     * æ ¹æ®èç¹ç±»åè¿åé»è®¤ prompt ææ¬ã
-     *
-     * @param node æµç¨èç¹
-     * @return é»è®¤ prompt
-     */
-    private static String composeTransformPrompt(EtlNodeType type, String userPrompt) {
-        String instruction = type.getDefaultInstruction();
-        if (instruction == null || instruction.isBlank()) {
-            instruction = "æèç¹ç±»åå®ææ°æ®å å·¥";
-        }
-        if (userPrompt != null && !userPrompt.isBlank()) {
-            return instruction + "\nç¨æ·è¯´æï¼" + userPrompt.trim();
-        }
-        return instruction;
     }
 }

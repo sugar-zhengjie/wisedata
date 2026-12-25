@@ -4,6 +4,8 @@ package com.wisedata.server.controller;
 
 import com.wisedata.common.exception.BizException;
 
+import com.wisedata.common.web.PageQuery;
+import com.wisedata.common.web.PageResult;
 import com.wisedata.common.web.R;
 
 import com.wisedata.core.entity.AiModelConfig;
@@ -91,9 +93,11 @@ public class KnowledgeController {
      */
     @GetMapping("/api/knowledge/terms")
 
-    public R<List<BizKnowledgeTerm>> listTerms() {
+    public R<PageResult<BizKnowledgeTerm>> listTerms(@RequestParam(defaultValue = "1") Long page,
+                                                     @RequestParam(defaultValue = "20") Long size,
+                                                     @RequestParam(required = false) String keyword) {
 
-        return R.ok(businessKnowledgeService.list());
+        return R.ok(businessKnowledgeService.page(PageQuery.of(page, size), keyword));
 
     }
 
@@ -165,9 +169,10 @@ public class KnowledgeController {
      */
     @GetMapping("/api/knowledge/docs")
 
-    public R<List<AgentKnowledgeDoc>> listDocs() {
+    public R<PageResult<AgentKnowledgeDoc>> listDocs(@RequestParam(defaultValue = "1") Long page,
+                                                     @RequestParam(defaultValue = "20") Long size) {
 
-        return R.ok(documentKnowledgeService.list());
+        return R.ok(documentKnowledgeService.page(PageQuery.of(page, size)));
 
     }
 

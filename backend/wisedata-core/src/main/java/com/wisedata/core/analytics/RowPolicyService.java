@@ -6,6 +6,9 @@ import com.wisedata.common.context.ProjectAuthContextHolder;
 import com.wisedata.common.context.ProjectContextHolder;
 import com.wisedata.common.context.UserContextHolder;
 import com.wisedata.common.exception.BizException;
+import com.wisedata.common.web.PageQuery;
+import com.wisedata.common.web.PageResult;
+import com.wisedata.core.persistence.MapperPage;
 import com.wisedata.core.analytics.dto.AnalyticsFilter;
 import com.wisedata.core.dataset.DatasetService;
 import com.wisedata.core.entity.BiRowPolicy;
@@ -36,6 +39,16 @@ public class RowPolicyService {
             query.eq(BiRowPolicy::getDatasetId, datasetId);
         }
         return policyMapper.selectList(query);
+    }
+
+    public PageResult<BiRowPolicy> page(Long datasetId, PageQuery pageQuery) {
+        LambdaQueryWrapper<BiRowPolicy> query = new LambdaQueryWrapper<BiRowPolicy>()
+                .eq(BiRowPolicy::getProjectId, ProjectContextHolder.requireProjectId())
+                .orderByDesc(BiRowPolicy::getId);
+        if (datasetId != null) {
+            query.eq(BiRowPolicy::getDatasetId, datasetId);
+        }
+        return MapperPage.select(policyMapper, query, pageQuery);
     }
 
     public BiRowPolicy save(BiRowPolicy policy) {

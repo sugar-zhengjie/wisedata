@@ -3,6 +3,9 @@ package com.wisedata.core.project;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.wisedata.common.context.ProjectContextHolder;
 import com.wisedata.common.exception.BizException;
+import com.wisedata.common.web.PageQuery;
+import com.wisedata.common.web.PageResult;
+import com.wisedata.core.persistence.MapperPage;
 import com.wisedata.core.entity.PlatformProject;
 import com.wisedata.core.mapper.PlatformProjectMapper;
 import com.wisedata.core.model.ProjectModelBootstrapService;
@@ -25,6 +28,17 @@ public class PlatformProjectService {
         return projectMapper.selectList(new LambdaQueryWrapper<PlatformProject>()
                 .eq(PlatformProject::getEnabled, true)
                 .orderByAsc(PlatformProject::getId));
+    }
+
+    public PageResult<PlatformProject> pageEnabled(PageQuery query) {
+        return MapperPage.select(projectMapper, new LambdaQueryWrapper<PlatformProject>()
+                .eq(PlatformProject::getEnabled, true)
+                .orderByAsc(PlatformProject::getId), query);
+    }
+
+    public PageResult<PlatformProject> pageAll(PageQuery query) {
+        return MapperPage.select(projectMapper, new LambdaQueryWrapper<PlatformProject>()
+                .orderByAsc(PlatformProject::getId), query);
     }
 
     public PlatformProject getById(Long id) {
@@ -55,6 +69,14 @@ public class PlatformProjectService {
     public PlatformProject resolveContextProject() {
         long id = ProjectContextHolder.requireProjectId();
         return requireById(id);
+    }
+
+    public boolean isEtlAutoApprove(Long projectId) {
+        if (projectId == null) {
+            return false;
+        }
+        PlatformProject p = getById(projectId);
+        return p != null && Boolean.TRUE.equals(p.getEtlAutoApprove());
     }
 
     public PlatformProject create(String code, String name, String remark) {

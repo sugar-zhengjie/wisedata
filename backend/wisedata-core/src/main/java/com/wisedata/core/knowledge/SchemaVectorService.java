@@ -10,9 +10,14 @@ import com.wisedata.core.datasource.model.TableSchema;
 import com.wisedata.common.context.ProjectContextHolder;
 import com.wisedata.core.entity.DsDataset;
 import com.wisedata.core.entity.DsDatasetColumn;
+import com.wisedata.core.entity.KnowledgeChunk;
+import com.wisedata.common.context.ProjectContextHolder;
+import com.wisedata.common.event.DatasetSchemaReindexEvent;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.document.Document;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
@@ -29,6 +34,7 @@ import java.util.stream.Collectors;
 /**
  * 表结构 Schema 向量索引与检索服务。
  */
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class SchemaVectorService {
@@ -40,6 +46,7 @@ public class SchemaVectorService {
     private final DataSourceConnectorFactory connectorFactory;
     private final AgentVectorStoreService vectorStoreService;
     private final ObjectProvider<KnowledgeChunkStore> knowledgeChunkStore;
+    private final ApplicationEventPublisher applicationEventPublisher;
 
     /**
      * 重建数据集的表与字段向量索引。
@@ -171,6 +178,45 @@ public class SchemaVectorService {
             return;
         }
         reindexDataset(datasetId);
+    }
+
+    /**
+     * 事务提交后异步重建 Schema 向量（ETL 登记输出等热路径请用此方法）。
+     */
+    public void scheduleReindexAfterCommit(Long datasetId, DatasetSchemaSnapshot before) {
+        if (datasetId == null) {
+            return;
+        }
+        String fp = before != null ? before.columnsFingerprint() : null;
+        Long projectId = ProjectContextHolder.requireProjectId();
+        applicationEventPublisher.publishEvent(
+                new DatasetSchemaReindexEvent(this, datasetId, projectId, fp));
+    }
+
+    /**
+     * 供异步监听器调用：列设计未变则跳过，避免重复打 embedding API。
+     */
+    public void reindexAfterSchemaChange(Long datasetId, String columnsFingerprintBefore) {
+        if (datasetId == null) {
+            return;
+        }
+        if (columnsFingerprintBefore != null) {
+            DatasetSchemaSnapshot after = captureDatasetSchemaSnapshot(datasetId);
+            if (after != null && columnsFingerprintBefore.equals(after.columnsFingerprint())) {
+                log.debug("schema reindex skipped unchanged datasetId={}", datasetId);
+                return;
+            }
+        }
+        try {
+            reindexDataset(datasetId);
+        } catch (Exception e) {
+            if (EmbeddingApiThrottle.isRateLimited(e)) {
+                log.warn("schema reindex rate-limited datasetId={}, will not retry in this worker: {}",
+                        datasetId, e.getMessage());
+                return;
+            }
+            throw e;
+        }
     }
 
     private static String fingerprintColumns(List<DsDatasetColumn> columns) {

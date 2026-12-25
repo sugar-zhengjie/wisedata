@@ -16,4 +16,6 @@ public class RagProperties {
     private int rrfK = 60;
     /** 使用 LLM 作为 Rerank（需配置 RERANK 或 CHAT 默认模型） */
     private boolean llmRerankEnabled = true;
+    /** 单次检索最多用 LLM 评分的文档条数（每条一次 Chat 调用） */
+    private int llmRerankMaxCandidates = 8;
 }

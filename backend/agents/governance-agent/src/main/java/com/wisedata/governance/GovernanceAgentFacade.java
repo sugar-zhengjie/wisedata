@@ -19,6 +19,7 @@ public class GovernanceAgentFacade implements AgentFacade {
 
     private final GovernanceService governanceService;
     private final AgentLlmSupport agentLlmSupport;
+    private final GovernanceCommandHandler governanceCommandHandler;
 
     @Override
     public AgentType agentType() {
@@ -27,6 +28,10 @@ public class GovernanceAgentFacade implements AgentFacade {
 
     @Override
     public AgentResponse handle(AgentRequest request) {
+        var commandHandled = governanceCommandHandler.tryHandle(request);
+        if (commandHandled.isPresent()) {
+            return commandHandled.get();
+        }
         var validation = governanceService.validateMetrics();
         int pending = governanceService.pending().size();
         String rule = "治理：待审批 " + pending + " 条；草案校验冲突 " + validation.get("conflictCount") + " 项。";

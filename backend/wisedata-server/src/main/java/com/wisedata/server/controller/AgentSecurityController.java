@@ -1,6 +1,9 @@
 package com.wisedata.server.controller;
 
+import com.wisedata.common.web.PageQuery;
+import com.wisedata.common.web.PageResult;
 import com.wisedata.common.web.R;
+import com.wisedata.core.persistence.MapperPage;
 import com.wisedata.harness.persistence.HarnessHumanConfirm;
 import com.wisedata.harness.persistence.HarnessHumanConfirmMapper;
 import com.wisedata.harness.security.OwaspLlmComplianceService;
@@ -26,10 +29,11 @@ public class AgentSecurityController {
     }
 
     @GetMapping("/confirmations/pending")
-    public R<List<HarnessHumanConfirm>> pending() {
-        return R.ok(confirmMapper.selectList(new LambdaQueryWrapper<HarnessHumanConfirm>()
+    public R<PageResult<HarnessHumanConfirm>> pending(@RequestParam(defaultValue = "1") Long page,
+                                                      @RequestParam(defaultValue = "20") Long size) {
+        return R.ok(MapperPage.select(confirmMapper, new LambdaQueryWrapper<HarnessHumanConfirm>()
                 .eq(HarnessHumanConfirm::getStatus, "PENDING")
-                .orderByDesc(HarnessHumanConfirm::getId)));
+                .orderByDesc(HarnessHumanConfirm::getId), PageQuery.of(page, size)));
     }
 
     @PostMapping("/confirmations/{id}/decide")

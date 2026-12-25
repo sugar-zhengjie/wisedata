@@ -5,10 +5,16 @@ function EtlGraphLegacyRedirect() {
   return <Navigate to={`/etl/flows/${id}`} replace />
 }
 import AppLayout from './components/AppLayout'
+import WorkbenchRouteStub from './components/WorkbenchRouteStub'
 import RequireAuth from './components/RequireAuth'
+import RequireProject from './components/RequireProject'
 import LoginPage from './pages/LoginPage'
+import SelectProjectPage from './pages/SelectProjectPage'
 import AdminUsersPage from './pages/AdminUsersPage'
 import AdminProjectsPage from './pages/AdminProjectsPage'
+import AdminRolesPage from './pages/AdminRolesPage'
+import AdminMenusPage from './pages/AdminMenusPage'
+import AdminAssignmentsPage from './pages/AdminAssignmentsPage'
 import ProjectGraphPage from './pages/ProjectGraphPage'
 import ProjectMembersPage from './pages/ProjectMembersPage'
 import EtlFlowGraphPage from './pages/EtlFlowGraphPage'
@@ -21,7 +27,6 @@ import EtlJobsPage from './pages/EtlJobsPage'
 import KnowledgeTermsPage from './pages/KnowledgeTermsPage'
 import KnowledgeDocsPage from './pages/KnowledgeDocsPage'
 import ModelsPage from './pages/ModelsPage'
-import BuddyPage from './pages/BuddyPage'
 import BiChartsPage from './pages/BiChartsPage'
 import BiDashboardsPage from './pages/BiDashboardsPage'
 import CatalogVolumesPage from './pages/CatalogVolumesPage'
@@ -33,6 +38,7 @@ import SemanticDiscoverPage from './pages/SemanticDiscoverPage'
 import GovernanceApprovalsPage from './pages/GovernanceApprovalsPage'
 import PlatformJobsPage from './pages/PlatformJobsPage'
 import HarnessEvalPage from './pages/HarnessEvalPage'
+import AnalyticsFlywheelPage from './pages/AnalyticsFlywheelPage'
 import PlatformCapabilitiesPage from './pages/PlatformCapabilitiesPage'
 import DataQualityPage from './pages/DataQualityPage'
 import UnitySemanticsPage from './pages/UnitySemanticsPage'
@@ -40,6 +46,7 @@ import TcCatalogPage from './pages/TcCatalogPage'
 import DataMapPage from './pages/DataMapPage'
 import SecurityGuardPage from './pages/SecurityGuardPage'
 import WarehousePlanningPage from './pages/WarehousePlanningPage'
+import WarehouseOdsToDwdPage from './pages/WarehouseOdsToDwdPage'
 import DataStandardsPage from './pages/DataStandardsPage'
 
 export default function App() {
@@ -48,9 +55,19 @@ export default function App() {
       <Routes>
         <Route path="login" element={<LoginPage />} />
         <Route
+          path="select-project"
           element={(
             <RequireAuth>
-              <AppLayout />
+              <SelectProjectPage />
+            </RequireAuth>
+          )}
+        />
+        <Route
+          element={(
+            <RequireAuth>
+              <RequireProject>
+                <AppLayout />
+              </RequireProject>
             </RequireAuth>
           )}
         >
@@ -66,9 +83,10 @@ export default function App() {
           <Route path="knowledge/terms" element={<KnowledgeTermsPage />} />
           <Route path="knowledge/docs" element={<KnowledgeDocsPage />} />
           <Route path="models" element={<ModelsPage />} />
-          <Route path="workbench" element={<BuddyPage />} />
+          <Route path="workbench" element={<WorkbenchRouteStub />} />
           <Route path="bi/charts" element={<BiChartsPage />} />
           <Route path="bi/dashboards" element={<BiDashboardsPage />} />
+          <Route path="bi/dashboards/:dashboardId" element={<BiDashboardsPage />} />
           <Route path="buddy" element={<Navigate to="/workbench" replace />} />
           <Route path="catalog/volumes" element={<CatalogVolumesPage />} />
           <Route path="semantic/metrics" element={<SemanticMetricsPage />} />
@@ -77,10 +95,12 @@ export default function App() {
           <Route path="semantic/bindings" element={<SemanticBindingsPage />} />
           <Route path="semantic/discover" element={<SemanticDiscoverPage />} />
           <Route path="warehouse/planning" element={<WarehousePlanningPage />} />
+          <Route path="warehouse/ods-to-dwd" element={<WarehouseOdsToDwdPage />} />
           <Route path="standards" element={<DataStandardsPage />} />
           <Route path="governance/approvals" element={<GovernanceApprovalsPage />} />
           <Route path="platform/jobs" element={<PlatformJobsPage />} />
           <Route path="harness/eval" element={<HarnessEvalPage />} />
+          <Route path="analytics/flywheel" element={<AnalyticsFlywheelPage />} />
           <Route path="capabilities" element={<PlatformCapabilitiesPage />} />
           <Route path="quality/rules" element={<DataQualityPage />} />
           <Route path="unity/semantics" element={<UnitySemanticsPage />} />
@@ -90,6 +110,9 @@ export default function App() {
           <Route path="admin/users" element={<AdminUsersPage />} />
           <Route path="admin/projects" element={<AdminProjectsPage />} />
           <Route path="admin/project-members" element={<ProjectMembersPage />} />
+          <Route path="admin/roles" element={<AdminRolesPage />} />
+          <Route path="admin/menus" element={<AdminMenusPage />} />
+          <Route path="admin/assignments" element={<AdminAssignmentsPage />} />
           <Route path="project/graphs" element={<ProjectGraphPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>

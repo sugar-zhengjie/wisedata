@@ -1,5 +1,7 @@
 package com.wisedata.server.controller;
 
+import com.wisedata.common.web.PageQuery;
+import com.wisedata.common.web.PageResult;
 import com.wisedata.common.web.R;
 import com.wisedata.core.entity.StdCodeSet;
 import com.wisedata.core.entity.StdCodeValue;
@@ -13,9 +15,8 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
-
-import java.util.List;
 
 @RestController
 @RequestMapping("/api/standards")
@@ -25,8 +26,10 @@ public class DataStandardController {
     private final DataStandardService dataStandardService;
 
     @GetMapping("/units")
-    public R<List<StdUnit>> units() {
-        return R.ok(dataStandardService.listUnits());
+    public R<PageResult<StdUnit>> units(@RequestParam(defaultValue = "1") Long page,
+                                        @RequestParam(defaultValue = "20") Long size,
+                                        @RequestParam(required = false) String keyword) {
+        return R.ok(dataStandardService.pageUnits(PageQuery.of(page, size), keyword));
     }
 
     @PostMapping("/units")
@@ -35,8 +38,10 @@ public class DataStandardController {
     }
 
     @GetMapping("/code-sets")
-    public R<List<StdCodeSet>> codeSets() {
-        return R.ok(dataStandardService.listCodeSets());
+    public R<PageResult<StdCodeSet>> codeSets(@RequestParam(defaultValue = "1") Long page,
+                                              @RequestParam(defaultValue = "20") Long size,
+                                              @RequestParam(required = false) String keyword) {
+        return R.ok(dataStandardService.pageCodeSets(PageQuery.of(page, size), keyword));
     }
 
     @PostMapping("/code-sets")
@@ -45,8 +50,10 @@ public class DataStandardController {
     }
 
     @GetMapping("/code-sets/{setId}/values")
-    public R<List<StdCodeValue>> codeValues(@PathVariable Long setId) {
-        return R.ok(dataStandardService.listCodeValues(setId));
+    public R<PageResult<StdCodeValue>> codeValues(@PathVariable Long setId,
+                                                  @RequestParam(defaultValue = "1") Long page,
+                                                  @RequestParam(defaultValue = "20") Long size) {
+        return R.ok(dataStandardService.pageCodeValues(setId, PageQuery.of(page, size)));
     }
 
     @PostMapping("/code-values")
@@ -61,8 +68,10 @@ public class DataStandardController {
     }
 
     @GetMapping("/fields")
-    public R<List<StdField>> fields() {
-        return R.ok(dataStandardService.listFields());
+    public R<PageResult<StdField>> fields(@RequestParam(defaultValue = "1") Long page,
+                                          @RequestParam(defaultValue = "20") Long size,
+                                          @RequestParam(required = false) String keyword) {
+        return R.ok(dataStandardService.pageFields(PageQuery.of(page, size), keyword));
     }
 
     @PostMapping("/fields")

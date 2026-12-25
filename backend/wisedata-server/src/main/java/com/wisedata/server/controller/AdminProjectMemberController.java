@@ -1,6 +1,8 @@
 package com.wisedata.server.controller;
 
 import com.wisedata.common.auth.ProjectRole;
+import com.wisedata.common.web.PageQuery;
+import com.wisedata.common.web.PageResult;
 import com.wisedata.common.web.R;
 import com.wisedata.core.auth.ProjectAuthorizationService;
 import com.wisedata.core.auth.ProjectMemberService;
@@ -25,10 +27,13 @@ public class AdminProjectMemberController {
     private final ProjectAuthorizationService projectAuthorizationService;
 
     @GetMapping
-    public R<List<Map<String, Object>>> list(@PathVariable Long projectId) {
+    public R<PageResult<Map<String, Object>>> list(@PathVariable Long projectId,
+                                                   @RequestParam(defaultValue = "1") Long page,
+                                                   @RequestParam(defaultValue = "20") Long size) {
         projectAuthorizationService.assertPlatformAdmin();
+        PageResult<PlatformProjectMember> members = projectMemberService.pageByProject(projectId, PageQuery.of(page, size));
         List<Map<String, Object>> rows = new ArrayList<>();
-        for (PlatformProjectMember m : projectMemberService.listByProject(projectId)) {
+        for (PlatformProjectMember m : members.getRecords()) {
             PlatformUser u = platformUserService.requireById(m.getUserId());
             Map<String, Object> row = new LinkedHashMap<>();
             row.put("memberId", m.getId());
@@ -39,15 +44,15 @@ public class AdminProjectMemberController {
             row.put("enabled", m.getEnabled());
             rows.add(row);
         }
-        return R.ok(rows);
+        return R.ok(PageResult.of(members.getTotal(), members.getPage(), members.getSize(), rows));
     }
 
     @PostMapping
     public R<PlatformProjectMember> add(@PathVariable Long projectId, @RequestBody Map<String, Object> body) {
         projectAuthorizationService.assertPlatformAdmin();
         long userId = Long.parseLong(String.valueOf(body.get("userId")));
-        ProjectRole role = ProjectRole.from(String.valueOf(body.get("roleCode")));
-        return R.ok(projectMemberService.addOrUpdate(projectId, userId, role));
+        String roleCode = String.valueOf(body.get("roleCode"));
+        return R.ok(projectMemberService.addOrUpdateRoleCode(projectId, userId, roleCode));
     }
 
     @DeleteMapping("/{userId}")

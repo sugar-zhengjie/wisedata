@@ -19,6 +19,8 @@ public class GovApproval {
     private String submittedBy;
     private String decidedBy;
     private String comment;
+    /** 提交审批时冻结的 DSL / SQL 预览 JSON */
+    private String payloadJson;
     private LocalDateTime createdAt;
     private LocalDateTime decidedAt;
 }

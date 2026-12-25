@@ -1,5 +1,6 @@
 package com.wisedata.core.analytics;
 
+import com.wisedata.core.analytics.dto.AdHocMeasure;
 import com.wisedata.core.analytics.dto.AnalyticsQuery;
 import com.wisedata.core.analytics.dto.ChartSpec;
 import com.wisedata.core.datasource.model.QueryResult;
@@ -24,6 +25,9 @@ public final class AnalyticsCharts {
         boolean compared = merged != null && !merged.isEmpty()
                 && ("mom".equals(comparison) || "yoy".equals(comparison) || "contribution".equals(comparison));
         String chartType = query.getChartType() == null ? "bar" : query.getChartType();
+        if (query.isExploreQuery() && query.getAdHocMeasures() != null && !query.getAdHocMeasures().isEmpty()) {
+            chartType = "table";
+        }
 
         if ("kpi".equals(chartType) || dims.isEmpty()) {
             double value = 0d;
@@ -94,7 +98,13 @@ public final class AnalyticsCharts {
         }
         String x = dims.getFirst();
         List<String> yFields = new ArrayList<>();
-        yFields.add(metric);
+        if (query.isExploreQuery() && query.getAdHocMeasures() != null && !query.getAdHocMeasures().isEmpty()) {
+            for (AdHocMeasure m : query.getAdHocMeasures()) {
+                yFields.add(m.getAlias());
+            }
+        } else {
+            yFields.add(metric);
+        }
         String series = null;
         if ("stacked_bar".equals(chartType) && dims.size() >= 2) {
             series = dims.get(1);

@@ -15,6 +15,10 @@ public class KnowledgeTermRequest {
     private String definition;
 
     private String synonyms;
+    private String metricCode;
+    /** METRIC | COLUMN */
+    private String targetType = "COLUMN";
+    private Integer priority = 0;
     private Long datasetId;
     private String columnName;
     private String tableName;

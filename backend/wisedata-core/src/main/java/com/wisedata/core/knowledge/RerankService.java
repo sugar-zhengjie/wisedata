@@ -44,7 +44,7 @@ public class RerankService {
             rerankSpan = trace.openSpan(sessionId, "rag_rerank", "重排序 Rerank", parentSpanId, Map.of());
         }
         try {
-            if (ragProperties.isLlmRerankEnabled()) {
+            if (ragProperties.isLlmRerankEnabled() && !RagRequestContext.skipLlmRerank()) {
                 Optional<ChatModel> rerankModel = aiModelRegistry.getRerankChatModelOptional();
                 if (rerankModel.isPresent()) {
                     mode = "llm";
@@ -76,7 +76,8 @@ public class RerankService {
     }
 
     private void llmRerank(String query, List<HybridKnowledgeRetriever.RankedChunk> candidates, ChatModel model) {
-        int limit = Math.min(candidates.size(), ragProperties.getRerankTopK() * 2);
+        int cap = Math.max(1, ragProperties.getLlmRerankMaxCandidates());
+        int limit = Math.min(candidates.size(), Math.min(ragProperties.getRerankTopK() * 2, cap));
         for (int i = 0; i < limit; i++) {
             HybridKnowledgeRetriever.RankedChunk c = candidates.get(i);
             String summary = c.getSummary() != null ? c.getSummary() : "";

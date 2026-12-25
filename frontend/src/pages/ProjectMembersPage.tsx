@@ -1,28 +1,31 @@
 import { Button, Form, Modal, Select, Space, Table, message } from 'antd'
 import { useEffect, useState } from 'react'
-import { adminApi } from '../api'
-import type { PlatformProject } from '../api/types'
-
-const ROLES = ['OWNER', 'DEVELOPER', 'APPROVER', 'ANALYST', 'VIEWER'].map((r) => ({ value: r, label: r }))
+import { adminApi, iamApi } from '../api'
+import type { PlatformProject, SysRole } from '../api/types'
+import { usePagedList } from '../hooks/usePagedList'
 
 export default function ProjectMembersPage() {
   const [projects, setProjects] = useState<PlatformProject[]>([])
   const [projectId, setProjectId] = useState<number>()
-  const [members, setMembers] = useState<Record<string, unknown>[]>([])
+  const { records: members, loading, pagination, reload } = usePagedList(
+    (page, size) =>
+      projectId == null
+        ? Promise.resolve({ total: 0, page: 1, size, records: [] as Record<string, unknown>[] })
+        : adminApi.pageProjectMembers(projectId, { page, size }),
+    [projectId],
+  )
   const [users, setUsers] = useState<Record<string, unknown>[]>([])
   const [open, setOpen] = useState(false)
   const [form] = Form.useForm()
-
-  const loadMembers = (pid: number) => adminApi.listProjectMembers(pid).then(setMembers)
+  const [roles, setRoles] = useState<SysRole[]>([])
 
   useEffect(() => {
     adminApi.listProjects().then(setProjects)
     adminApi.listUsers().then((u) => setUsers(u as unknown as Record<string, unknown>[]))
+    iamApi.listRoles('PROJECT').then(setRoles).catch(() => setRoles([]))
   }, [])
 
-  useEffect(() => {
-    if (projectId) loadMembers(projectId).catch(() => message.error('加载成员失败'))
-  }, [projectId])
+  const roleOptions = roles.map((r) => ({ value: r.code, label: `${r.name} (${r.code})` }))
 
   return (
     <div>
@@ -47,7 +50,9 @@ export default function ProjectMembersPage() {
       </Space>
       <Table
         rowKey="memberId"
-        dataSource={members}
+        loading={loading}
+        dataSource={projectId ? members : []}
+        pagination={projectId ? pagination : false}
         columns={[
           { title: '用户', dataIndex: 'username' },
           { title: '显示名', dataIndex: 'displayName' },
@@ -60,7 +65,7 @@ export default function ProjectMembersPage() {
         await adminApi.addProjectMember(projectId, v.userId, v.roleCode)
         setOpen(false)
         form.resetFields()
-        await loadMembers(projectId)
+        reload()
         message.success('已添加')
       }}>
         <Form form={form} layout="vertical">
@@ -68,7 +73,7 @@ export default function ProjectMembersPage() {
             <Select options={users.map((u) => ({ value: u.id as number, label: String(u.username) }))} />
           </Form.Item>
           <Form.Item name="roleCode" label="角色" rules={[{ required: true }]} initialValue="VIEWER">
-            <Select options={ROLES} />
+            <Select options={roleOptions.length ? roleOptions : [{ value: 'VIEWER', label: 'VIEWER' }]} />
           </Form.Item>
         </Form>
       </Modal>

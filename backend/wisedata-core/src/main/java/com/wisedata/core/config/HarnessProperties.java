@@ -13,6 +13,11 @@ public class HarnessProperties {
     private int analyticsRowLimit = 500;
     private Security security = new Security();
     private Eval eval = new Eval();
+    /** 问数响应后按 AgentCommand 链式调用 ETL 等 Agent */
+    private boolean agentChainEnabled = true;
+    /** Harness 多 Agent 循环（handoff / 命令 / 事件续跑） */
+    private boolean loopEnabled = true;
+    private int loopMaxDepth = 8;
 
     @Data
     public static class Security {

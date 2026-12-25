@@ -1,72 +1,140 @@
 import {
-  Alert,
   Button,
-  Collapse,
+  Drawer,
   Form,
   Input,
   Modal,
+  Spin,
   Popconfirm,
   Select,
   Space,
   Table,
   Tabs,
   Tag,
+  Tooltip,
+  Typography,
   message,
 } from 'antd'
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { datasetApi, etlApi } from '../api'
+import EtlPreviewRunChain from '../components/EtlPreviewRunChain'
 import type { DsDataset, EtlFlow, PreviewResult } from '../api/types'
-import { resolveEtlFlowOrigin } from '../api/types'
+import {
+  etlFlowCanSubmit,
+  etlFlowStatusLabel,
+  etlFlowStatusTagColor,
+  resolveEtlFlowOrigin,
+} from '../api/types'
 import { useAsyncAction } from '../hooks/useAsyncAction'
 import { useCapabilities } from '../hooks/useCapabilities'
+import { useLatestFullJobs } from '../hooks/useLatestFullJobs'
+import { etlJobProgressHint, etlJobProgressInline } from '../components/etl/etlJobProgress'
+import ListKeywordSearch from '../components/ListKeywordSearch'
+import { useDebouncedValue } from '../hooks/useDebouncedValue'
+import { useListBatchDelete } from '../hooks/useListBatchDelete'
+import { usePagedList } from '../hooks/usePagedList'
+import { formatDateTime } from '../utils/formatDateTime'
 
 type OriginTab = 'all' | 'cleaning' | 'workflow_spawn'
 
 export default function EtlFlowsPage() {
-  const [list, setList] = useState<EtlFlow[]>([])
-  const [datasets, setDatasets] = useState<DsDataset[]>([])
-  const [loading, setLoading] = useState(false)
-  const [preview, setPreview] = useState<PreviewResult | null>(null)
   const [originTab, setOriginTab] = useState<OriginTab>('cleaning')
+  const [keyword, setKeyword] = useState('')
+  const debouncedKeyword = useDebouncedValue(keyword)
+  const { records, loading, pagination, reload } = usePagedList(
+    (page, size) =>
+      etlApi.pageFlows({
+        page,
+        size,
+        origin: originTab === 'all' ? undefined : originTab,
+        keyword: debouncedKeyword || undefined,
+      }),
+    [originTab, debouncedKeyword],
+  )
+  const [datasets, setDatasets] = useState<DsDataset[]>([])
+  const [previewDrawer, setPreviewDrawer] = useState<{
+    open: boolean
+    flowId?: number
+    flowName?: string
+    preview: PreviewResult | null
+  }>({ open: false, preview: null })
   const [aiOpen, setAiOpen] = useState(false)
   const [aiForm] = Form.useForm<{ name?: string; message: string; datasetIds?: number[] }>()
   const navigate = useNavigate()
   const { withLoading, isLoading } = useAsyncAction()
   const { can } = useCapabilities()
-
-  const load = async () => {
-    setLoading(true)
-    try {
-      const [flows, ds] = await Promise.all([etlApi.listFlows(), datasetApi.listWarehouse()])
-      setList(flows)
-      setDatasets(ds)
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  useEffect(() => {
-    load()
-  }, [])
-
-  const filteredList = useMemo(() => {
-    if (originTab === 'all') return list
-    return list.filter((f) => resolveEtlFlowOrigin(f) === originTab)
-  }, [list, originTab])
-
-  const onRun = (id: number) => withLoading(`run-${id}`, async () => {
-    const job = await etlApi.runFlow(id)
-    message.success(`作业 #${job.id} 已启动: ${job.status}`)
+  const { rowSelection, batchDeleteToolbar } = useListBatchDelete<EtlFlow>({
+    onDeleteOne: (id) => etlApi.deleteFlow(id),
+    onDeleteBatch: (ids) => etlApi.deleteFlowsBatch(ids),
+    onAfter: reload,
+    resetDeps: [originTab, debouncedKeyword],
+    title: '批量删除所选流程？',
+    description: (count) => `将删除 ${count} 个 ETL 流程及其节点与连线，且不可恢复。`,
   })
 
-  const onPreview = (id: number) => withLoading(`preview-${id}`, async () => {
-    setPreview(await etlApi.previewFlow(id))
-  }, { successMessage: '预览完成' })
+  useEffect(() => {
+    datasetApi.listWarehouse().then(setDatasets)
+  }, [])
+
+  const flowIds = useMemo(
+    () => records.map((f) => f.id).filter((id): id is number => id != null),
+    [records],
+  )
+  const { latestFullByFlowId, refreshLatestFullJobs } = useLatestFullJobs(flowIds)
+
+  useEffect(() => {
+    const running = Object.values(latestFullByFlowId).some(
+      (j) => j.status === 'RUNNING' || j.status === 'PENDING',
+    )
+    if (!running) return
+    const timer = window.setInterval(() => void refreshLatestFullJobs(), 4000)
+    return () => window.clearInterval(timer)
+  }, [latestFullByFlowId, refreshLatestFullJobs])
+
+  const jobStatusColor: Record<string, string> = {
+    SUCCESS: 'green',
+    RUNNING: 'blue',
+    FAILED: 'red',
+    CANCELLED: 'orange',
+    PENDING: 'processing',
+  }
+
+  const onRun = (id: number) =>
+    withLoading(`run-${id}`, async () => {
+      const job = await etlApi.runFlow(id)
+      const runId = job.id
+      if (!runId) {
+        message.error('未返回作业 ID')
+        return
+      }
+      await refreshLatestFullJobs()
+      message.success(`已启动全量作业 #${runId}，列表显示运行中；完成后请点「刷新全量状态」或打开 ETL 作业查看`)
+    })
+
+  const onRefreshFullRuns = () =>
+    withLoading('refresh-runs', async () => {
+      await refreshLatestFullJobs()
+      message.success('已刷新最近全量状态')
+    })
+
+  const onPreview = (record: EtlFlow) => {
+    const id = record.id
+    if (id == null) return
+    setPreviewDrawer({ open: true, flowId: id, flowName: record.name, preview: null })
+    void withLoading(`preview-${id}`, async () => {
+      const preview = await etlApi.previewFlow(id)
+      setPreviewDrawer((prev) => (prev.flowId === id ? { ...prev, preview } : prev))
+    }, { successMessage: '预览完成' })
+  }
+
+  const closePreviewDrawer = () => {
+    setPreviewDrawer({ open: false, preview: null })
+  }
 
   const onDelete = (id: number) => withLoading(`delete-${id}`, async () => {
     await etlApi.deleteFlow(id)
-    await load()
+    reload()
   }, { successMessage: '删除成功' })
 
   const onAiGenerate = () =>
@@ -98,36 +166,9 @@ export default function EtlFlowsPage() {
         <Button type="primary" onClick={() => setAiOpen(true)}>AI 规划生成</Button>
         <Button onClick={() => navigate('/etl/flows/new', { state: { openAi: true } })}>空白画布 + AI</Button>
         <Button onClick={() => navigate('/etl/flows/new')}>空白画布</Button>
-        <Link to="/workbench"><Button type="link">问数 Workflow → 慧数助手</Button></Link>
+        <Link to="/etl/jobs"><Button type="link">ETL 作业（进度 / 失败详情）</Button></Link>
+        <Link to="/workbench"><Button type="link">慧数助手</Button></Link>
       </Space>
-
-      <Collapse
-        bordered={false}
-        size="small"
-        style={{ marginBottom: 16 }}
-        items={[
-          {
-            key: 'scope',
-            label: 'ETL 清洗 vs 问数 Workflow（区别说明）',
-            children: (
-              <Alert
-                type="info"
-                showIcon
-                message="不要混用两种编排"
-                description={
-                  <>
-                    <strong>本页（ETL / 数据清洗）</strong>：面向数仓分层的清洗 DAG。你输入提示词 + 可选多个数据集，
-                    规划器生成 <strong>ETL 流程图</strong>，节点可配置 Prompt、输出层（DWD/DWS…）与输出 code，跑通后写入数仓并注册数据集。
-                    <br />
-                    <strong>慧数助手（问数 Workflow）</strong>：智能问数全过程（规划 → 澄清 → 可能触发建仓 → 审批 → 跑 ETL → 自动续跑问数）。
-                    其中的 ETL 只是 Workflow 里的一个环节，会在列表里标记为「问数衍生」。
-                  </>
-                }
-              />
-            ),
-          },
-        ]}
-      />
 
       <Tabs
         activeKey={originTab}
@@ -140,10 +181,23 @@ export default function EtlFlowsPage() {
         ]}
       />
 
+      <Space wrap style={{ marginBottom: 12 }}>
+        <ListKeywordSearch value={keyword} onChange={setKeyword} placeholder="搜索流程名称、描述…" />
+        <Button
+          loading={isLoading('refresh-runs')}
+          onClick={() => void onRefreshFullRuns()}
+        >
+          刷新全量状态
+        </Button>
+        {batchDeleteToolbar}
+      </Space>
+
       <Table
         rowKey="id"
         loading={loading}
-        dataSource={filteredList}
+        dataSource={records}
+        pagination={pagination}
+        rowSelection={rowSelection}
         columns={[
           { title: 'ID', dataIndex: 'id', width: 70 },
           { title: '名称', dataIndex: 'name', ellipsis: true },
@@ -157,7 +211,69 @@ export default function EtlFlowsPage() {
                 <Tag color="blue">数据清洗</Tag>
               ),
           },
-          { title: '状态', dataIndex: 'status', render: (s) => (s ? <Tag>{s}</Tag> : <Tag>DRAFT</Tag>) },
+          {
+            title: '状态',
+            dataIndex: 'status',
+            width: 100,
+            render: (s) => (
+              <Tag color={etlFlowStatusTagColor(s)}>{etlFlowStatusLabel(s)}</Tag>
+            ),
+          },
+          {
+            title: '最近全量',
+            width: 200,
+            render: (_, record) => {
+              const fid = record.id
+              if (fid == null) return '—'
+              const job = latestFullByFlowId[fid]
+              if (!job?.id) {
+                return <Typography.Text type="secondary">未运行</Typography.Text>
+              }
+              const hint = etlJobProgressHint(job)
+              const inline = etlJobProgressInline(job)
+              const tag = (
+                <Link to="/etl/jobs">
+                  <Tag color={jobStatusColor[job.status ?? ''] || 'default'} style={{ margin: 0 }}>
+                    #{job.id} {job.status ?? '?'}
+                  </Tag>
+                </Link>
+              )
+              const body = (
+                <Space direction="vertical" size={0}>
+                  {tag}
+                  {inline ? (
+                    <Typography.Text
+                      type={job.status === 'FAILED' ? 'danger' : 'secondary'}
+                      style={{ fontSize: 12, maxWidth: 180 }}
+                      ellipsis={{ tooltip: hint }}
+                    >
+                      {inline}
+                    </Typography.Text>
+                  ) : null}
+                </Space>
+              )
+              if (hint) {
+                return (
+                  <Tooltip title={<span style={{ whiteSpace: 'pre-wrap' }}>{hint}</span>}>
+                    {body}
+                  </Tooltip>
+                )
+              }
+              return body
+            },
+          },
+          {
+            title: '创建时间',
+            dataIndex: 'createdAt',
+            width: 168,
+            render: (v: string | undefined) => formatDateTime(v),
+          },
+          {
+            title: '更新时间',
+            dataIndex: 'updatedAt',
+            width: 168,
+            render: (v: string | undefined) => formatDateTime(v),
+          },
           { title: '版本', dataIndex: 'version', width: 70 },
           { title: '输出数据集', dataIndex: 'outputDatasetId', width: 110 },
           { title: '描述', dataIndex: 'description', ellipsis: true },
@@ -176,18 +292,29 @@ export default function EtlFlowsPage() {
                 <Link to={record.id != null ? `/etl/flows/${record.id}` : '/etl/flows/new'}>
                   <Button size="small" type="primary" disabled={record.id == null}>设计</Button>
                 </Link>
-                <Button
-                  size="small"
-                  disabled={!can('etl:submit')}
-                  loading={isLoading(`submit-${record.id}`)}
-                  onClick={() => record.id && void withLoading(`submit-${record.id}`, async () => {
-                    await etlApi.submitFlow(record.id!)
-                    await load()
-                    message.success('已提交审批')
-                  })}
-                >
-                  提交审批
-                </Button>
+                {etlFlowCanSubmit(record.status) ? (
+                  <Button
+                    size="small"
+                    disabled={!can('etl:submit')}
+                    loading={isLoading(`submit-${record.id}`)}
+                    onClick={() =>
+                      record.id &&
+                      void withLoading(`submit-${record.id}`, async () => {
+                        await etlApi.submitFlow(record.id!)
+                        reload()
+                        message.success('已提交审批')
+                      })
+                    }
+                  >
+                    提交审批
+                  </Button>
+                ) : record.status === 'PENDING_APPROVAL' ? (
+                  <Link to="/governance/approvals">
+                    <Button size="small" type="link">
+                      审批中…
+                    </Button>
+                  </Link>
+                ) : null}
                 <Button
                   size="small"
                   loading={isLoading(`run-${record.id}`)}
@@ -199,7 +326,7 @@ export default function EtlFlowsPage() {
                 <Button
                   size="small"
                   loading={isLoading(`preview-${record.id}`)}
-                  onClick={() => record.id && onPreview(record.id)}
+                  onClick={() => onPreview(record)}
                 >
                   预览
                 </Button>
@@ -222,13 +349,6 @@ export default function EtlFlowsPage() {
         width={560}
         destroyOnClose
       >
-        <Alert
-          type="warning"
-          showIcon
-          style={{ marginBottom: 16 }}
-          message="仅生成 ETL 清洗图"
-          description="此处不会启动问数 Workflow。完整问数请使用「慧数助手」。"
-        />
         <Form form={aiForm} layout="vertical">
           <Form.Item name="name" label="流程名称"><Input placeholder="可选" /></Form.Item>
           <Form.Item
@@ -244,35 +364,37 @@ export default function EtlFlowsPage() {
         </Form>
       </Modal>
 
-      {preview && (
-        <div style={{ marginTop: 24 }}>
-          <h3>预览结果 (Job #{preview.jobRunId})</h3>
-          {preview.chain.map((node) => (
-            <div key={node.nodeKey} style={{ marginBottom: 16, padding: 12, border: '1px solid #eee', borderRadius: 8 }}>
-              <Space wrap>
-                <strong>{node.nodeName || node.nodeKey}</strong>
-                <Tag color={node.status === 'FAILED' ? 'red' : node.status === 'REUSED' ? 'cyan' : 'default'}>
-                  {node.status}
-                </Tag>
-                <span>行数: {node.rowCount}</span>
-              </Space>
-              {node.runLog ? <div style={{ fontSize: 12, color: '#666' }}>{node.runLog}</div> : null}
-              {node.errorLog ? (
-                <pre style={{ fontSize: 12, color: '#cf1322', maxHeight: 120, overflow: 'auto' }}>{node.errorLog}</pre>
-              ) : null}
-              <div style={{ marginTop: 8, fontSize: 12, color: '#666' }}>
-                列:{' '}
-                {node.columns
-                  ?.map((c) => (c.comment?.trim() ? c.comment.trim() : c.name))
-                  .join(', ')}
-              </div>
-              <pre style={{ marginTop: 8, maxHeight: 120, overflow: 'auto', background: '#fafafa', padding: 8 }}>
-                {JSON.stringify(node.sample?.slice(0, 3), null, 2)}
-              </pre>
-            </div>
-          ))}
-        </div>
-      )}
+      <Drawer
+        title={
+          previewDrawer.flowName
+            ? `预览 · ${previewDrawer.flowName}`
+            : `预览 · 流程 #${previewDrawer.flowId ?? ''}`
+        }
+        placement="right"
+        width={480}
+        open={previewDrawer.open}
+        onClose={closePreviewDrawer}
+        destroyOnClose
+        extra={
+          previewDrawer.flowId != null ? (
+            <Link to={`/etl/flows/${previewDrawer.flowId}`}>
+              <Button type="link" size="small" style={{ padding: 0 }}>
+                打开画布
+              </Button>
+            </Link>
+          ) : null
+        }
+      >
+        {isLoading(`preview-${previewDrawer.flowId ?? ''}`) && !previewDrawer.preview ? (
+          <div style={{ textAlign: 'center', padding: 48 }}>
+            <Spin tip="正在执行预览链路…" />
+          </div>
+        ) : previewDrawer.preview ? (
+          <EtlPreviewRunChain preview={previewDrawer.preview} />
+        ) : (
+          <Typography.Text type="secondary">暂无预览数据</Typography.Text>
+        )}
+      </Drawer>
     </div>
   )
 }

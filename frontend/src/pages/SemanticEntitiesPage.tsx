@@ -1,28 +1,37 @@
-import { Button, Form, Input, Modal, Popconfirm, Table, Tag } from 'antd'
-import { useEffect, useState } from 'react'
+import { Button, Form, Input, Modal, Popconfirm, Space, Table, Tag } from 'antd'
+import { useState } from 'react'
 import { semanticApi } from '../api'
 import type { SemEntity } from '../api/types'
+import { useListBatchDelete } from '../hooks/useListBatchDelete'
+import { usePagedList } from '../hooks/usePagedList'
 
 export default function SemanticEntitiesPage() {
-  const [data, setData] = useState<SemEntity[]>([])
+  const { records, loading, pagination, reload, page, size } = usePagedList((page, size) =>
+    semanticApi.pageEntities({ page, size }),
+  )
   const [open, setOpen] = useState(false)
   const [editing, setEditing] = useState<SemEntity | null>(null)
   const [form] = Form.useForm()
-
-  const load = () => semanticApi.listEntities().then(setData)
-
-  useEffect(() => {
-    load()
-  }, [])
+  const { rowSelection, batchDeleteToolbar } = useListBatchDelete<SemEntity>({
+    onDeleteOne: (id) => semanticApi.deleteEntity(id),
+    onAfter: reload,
+    resetDeps: [page, size],
+  })
 
   return (
     <>
-      <Button type="primary" style={{ marginBottom: 16 }} onClick={() => { setEditing(null); form.resetFields(); setOpen(true) }}>
-        新建实体（人工）
-      </Button>
+      <Space style={{ marginBottom: 16 }}>
+        <Button type="primary" onClick={() => { setEditing(null); form.resetFields(); setOpen(true) }}>
+          新建实体（人工）
+        </Button>
+        {batchDeleteToolbar}
+      </Space>
       <Table
         rowKey="id"
-        dataSource={data}
+        loading={loading}
+        dataSource={records}
+        pagination={pagination}
+        rowSelection={rowSelection}
         columns={[
           { title: 'Code', dataIndex: 'code' },
           { title: '名称', dataIndex: 'name' },
@@ -49,7 +58,7 @@ export default function SemanticEntitiesPage() {
                 >
                   编辑
                 </Button>
-                <Popconfirm title="删除？" onConfirm={() => semanticApi.deleteEntity(row.id!).then(load)}>
+                <Popconfirm title="删除？" onConfirm={() => semanticApi.deleteEntity(row.id!).then(reload)}>
                   <Button size="small" danger style={{ marginLeft: 8 }}>
                     删除
                   </Button>
@@ -66,7 +75,7 @@ export default function SemanticEntitiesPage() {
         onOk={async () => {
           await semanticApi.saveEntity({ ...editing, ...(await form.validateFields()), origin: 'MANUAL' })
           setOpen(false)
-          load()
+          reload()
         }}
       >
         <Form form={form} layout="vertical">

@@ -1,6 +1,9 @@
 package com.wisedata.core.catalog;
 
 import com.wisedata.common.context.ProjectContextHolder;
+import com.wisedata.common.web.PageQuery;
+import com.wisedata.common.web.PageResult;
+import com.wisedata.core.persistence.MapperPage;
 import com.wisedata.core.entity.CatLineageEdge;
 import com.wisedata.core.mapper.CatLineageEdgeMapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -20,6 +23,12 @@ public class LineageService {
         return mapper.selectList(new LambdaQueryWrapper<CatLineageEdge>()
                 .eq(CatLineageEdge::getProjectId, ProjectContextHolder.requireProjectId())
                 .orderByDesc(CatLineageEdge::getId));
+    }
+
+    public PageResult<CatLineageEdge> page(PageQuery query) {
+        return MapperPage.select(mapper, new LambdaQueryWrapper<CatLineageEdge>()
+                .eq(CatLineageEdge::getProjectId, ProjectContextHolder.requireProjectId())
+                .orderByDesc(CatLineageEdge::getId), query);
     }
 
     public CatLineageEdge addEdge(String fromRef, String toRef, String edgeType) {

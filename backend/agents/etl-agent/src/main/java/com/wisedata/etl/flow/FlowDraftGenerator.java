@@ -11,9 +11,14 @@ import org.springframework.stereotype.Component;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
 @Component
 public class FlowDraftGenerator {
+
+    /** 会登记成数仓表的分层。ODS 作为输入，不单独再做一个输出节点。 */
+    private static final List<String> LAYER_ORDER = List.of("ODS", "DWD", "DIM", "DWS", "ADS");
+    private static final Set<String> SINK_LAYERS = Set.of("DWD", "DIM", "DWS", "ADS");
 
     public FlowSaveRequest fromPlan(String flowName, WarehouseBuildPlan plan, String userPrompt) {
         FlowSaveRequest req = new FlowSaveRequest();
@@ -34,26 +39,78 @@ public class FlowDraftGenerator {
         } else if ("FULL".equals(plan.getAction()) || "PARTIAL".equals(plan.getAction())) {
             nodes.add(node("input", "数据输入", EtlNodeType.INPUT.name(), startRefs,
                     null, null, null, 0, 0));
-            String last = "input";
-            int x = 200;
-            List<String> toBuild = plan.getBuildLayers() != null && !plan.getBuildLayers().isEmpty()
-                    ? plan.getBuildLayers()
-                    : (plan.getMissingLayers() != null ? plan.getMissingLayers() : List.of("DWD", "DWS", "ADS"));
-            for (String layer : toBuild) {
+            String previous = "input";
+            int x = 240;
+            for (String layer : sinkLayers(plan)) {
                 EtlNodeType transform = transformForLayer(layer);
-                String key = layer.toLowerCase(Locale.ROOT) + "_" + transform.name().toLowerCase(Locale.ROOT);
-                nodes.add(node(key, layerLabel(layer), transform.name(), "[]", userPrompt, null, null, x, 0));
-                edges.add(edge(last, key));
-                last = key;
-                x += 200;
+                String transformKey = layer.toLowerCase(Locale.ROOT) + "_" + transform.name().toLowerCase(Locale.ROOT);
+                nodes.add(node(transformKey, layerLabel(layer), transform.name(), "[]", userPrompt, null, null, x, 0));
+                edges.add(edge(previous, transformKey));
+                String outputKey = "out_" + layer.toLowerCase(Locale.ROOT);
+                nodes.add(node(outputKey, "输出 " + layer, EtlNodeType.OUTPUT.name(), "[]",
+                        null, layer, defaultCodeForLayer(layer), x, 160));
+                edges.add(edge(transformKey, outputKey));
+                previous = transformKey;
+                x += 240;
             }
-            nodes.add(node("output", "输出登记", EtlNodeType.OUTPUT.name(), "[]",
-                    null, sinkLayer, sinkCode, x + 200, 0));
-            edges.add(edge(last, "output"));
         }
         req.setNodes(nodes);
         req.setEdges(edges);
         return req;
+    }
+
+    /**
+     * 问数链路要落地的分层。ODS 是输入，DWD/DIM/DWS/ADS 各有自己的输出节点。
+     * 输出节点只登记该层，下一层从加工节点继续往下走。
+     */
+    public List<String> sinkLayers(WarehouseBuildPlan plan) {
+        if (plan == null || "REUSE".equals(plan.getAction())) {
+            return List.of();
+        }
+        List<String> candidates = plan.getBuildLayers() != null && !plan.getBuildLayers().isEmpty()
+                ? plan.getBuildLayers()
+                : plan.getTargetLayers();
+        List<String> sinks = new ArrayList<>();
+        if (candidates != null) {
+            for (String layer : candidates) {
+                if (layer == null) {
+                    continue;
+                }
+                String normalized = layer.trim().toUpperCase(Locale.ROOT);
+                if (SINK_LAYERS.contains(normalized) && !sinks.contains(normalized)) {
+                    sinks.add(normalized);
+                }
+            }
+        }
+        sinks.sort((a, b) -> Integer.compare(LAYER_ORDER.indexOf(a), LAYER_ORDER.indexOf(b)));
+        if (sinks.isEmpty()) {
+            return List.of("DWD", "DWS");
+        }
+        return sinks;
+    }
+
+    public boolean satisfiesLayerOutputs(FlowSaveRequest graph, WarehouseBuildPlan plan) {
+        List<String> required = sinkLayers(plan);
+        if (required.isEmpty()) {
+            return true;
+        }
+        if (graph == null || graph.getNodes() == null) {
+            return false;
+        }
+        List<String> present = new ArrayList<>();
+        for (FlowNodeRequest node : graph.getNodes()) {
+            if (node.getNodeType() == null || node.getTargetLayer() == null) {
+                continue;
+            }
+            if (!EtlNodeType.OUTPUT.name().equalsIgnoreCase(node.getNodeType())) {
+                continue;
+            }
+            String layer = node.getTargetLayer().trim().toUpperCase(Locale.ROOT);
+            if (!present.contains(layer)) {
+                present.add(layer);
+            }
+        }
+        return present.containsAll(required);
     }
 
     private static EtlNodeType transformForLayer(String layer) {
@@ -72,7 +129,7 @@ public class FlowDraftGenerator {
         if (plan.getBuildLayers() != null && !plan.getBuildLayers().isEmpty()) {
             return plan.getBuildLayers().get(plan.getBuildLayers().size() - 1);
         }
-        return DatasetLayer.ADS.name();
+        return DatasetLayer.DWS.name();
     }
 
     private static String defaultCodeForLayer(String layer) {

@@ -13,10 +13,11 @@ import java.util.Map;
 public class GoldenEvalRunner {
 
     private final SemanticFidelityService semanticFidelityService;
+    private final AnalyticsDslGoldenRunner analyticsDslGoldenRunner;
     private final HarnessDispatchPipeline dispatchPipeline;
 
     public Map<String, Object> run() {
-        return semanticFidelityService.runAllGolden((agentType, prompt) -> {
+        Map<String, Object> reply = semanticFidelityService.runAllGolden((agentType, prompt) -> {
             AgentResponse r = dispatchPipeline.dispatch(AgentRequest.builder()
                     .sessionId("golden-eval")
                     .userMessage(prompt)
@@ -26,5 +27,15 @@ public class GoldenEvalRunner {
                     .build());
             return r.getReplyText();
         });
+        Map<String, Object> dsl = analyticsDslGoldenRunner.run();
+        int total = ((Number) reply.getOrDefault("total", 0)).intValue()
+                + ((Number) dsl.getOrDefault("total", 0)).intValue();
+        int passed = ((Number) reply.getOrDefault("passed", 0)).intValue()
+                + ((Number) dsl.getOrDefault("passed", 0)).intValue();
+        reply.put("dslEval", dsl);
+        reply.put("total", total);
+        reply.put("passed", passed);
+        reply.put("passRate", total == 0 ? 1.0 : (double) passed / total);
+        return reply;
     }
 }

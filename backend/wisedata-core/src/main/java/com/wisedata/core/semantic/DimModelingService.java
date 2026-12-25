@@ -3,6 +3,9 @@ package com.wisedata.core.semantic;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.wisedata.common.context.ProjectContextHolder;
 import com.wisedata.common.exception.BizException;
+import com.wisedata.common.web.PageQuery;
+import com.wisedata.common.web.PageResult;
+import com.wisedata.core.persistence.MapperPage;
 import com.wisedata.core.dataset.DatasetService;
 import com.wisedata.core.entity.DsDataset;
 import com.wisedata.core.entity.DsDatasetColumn;
@@ -35,6 +38,12 @@ public class DimModelingService {
     public List<SemFact> listFacts() {
         return factMapper.selectList(new LambdaQueryWrapper<SemFact>()
                 .eq(SemFact::getProjectId, ProjectContextHolder.requireProjectId()));
+    }
+
+    public PageResult<SemFact> pageFacts(PageQuery query) {
+        return MapperPage.select(factMapper, new LambdaQueryWrapper<SemFact>()
+                .eq(SemFact::getProjectId, ProjectContextHolder.requireProjectId())
+                .orderByDesc(SemFact::getId), query);
     }
 
     public SemFact saveFact(SemFact fact) {

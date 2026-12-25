@@ -8,6 +8,7 @@ import org.springframework.ai.vectorstore.VectorStore;
 import org.springframework.ai.vectorstore.filter.Filter;
 import org.springframework.ai.vectorstore.filter.FilterExpressionBuilder;
 import org.springframework.stereotype.Service;
+import org.springframework.util.CollectionUtils;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -42,38 +43,36 @@ public class AgentVectorStoreService {
             "layer");
 
     private final AiModelRegistry modelRegistry;
+    private final EmbeddingApiThrottle embeddingApiThrottle;
 
-    /**
-     * 获取底层向量存储实例。
-     *
-     * @return 向量存储
-     */
     private VectorStore vectorStore() {
         return modelRegistry.getVectorStore();
     }
 
-    /**
-     * 向向量库添加文档。
-     *
-     * @param document 待添加文档
-     */
     public void add(Document document) {
-        vectorStore().add(List.of(document));
+        embeddingApiThrottle.runWithRetry(() -> vectorStore().add(List.of(document)));
     }
 
-    /**
-     * 按元数据删除后重新插入文档（ upsert ）。
-     *
-     * @param document 待 upsert 的文档
-     */
+    public void addAll(List<Document> documents) {
+        if (CollectionUtils.isEmpty(documents)) {
+            return;
+        }
+        embeddingApiThrottle.runBatches(documents, batch -> {
+            @SuppressWarnings("unchecked")
+            List<Document> docs = (List<Document>) batch;
+            vectorStore().add(docs);
+        });
+    }
+
     public void upsert(Document document) {
         deleteByMetadata(deleteKeysForUpsert(document.getMetadata()));
         add(document);
     }
 
-    /**
-     * upsert 前删除旧向量时只用稳定标识字段，避免对 summary 等长文本做 filter 导致 PG 删除失败。
-     */
+    public void insertAllAfterPurge(List<Document> documents) {
+        addAll(documents);
+    }
+
     private Map<String, Object> deleteKeysForUpsert(Map<String, Object> metadata) {
         if (metadata == null || metadata.isEmpty()) {
             return Map.of();
@@ -97,11 +96,6 @@ public class AgentVectorStoreService {
         return keys;
     }
 
-    /**
-     * 按元数据条件删除向量文档。
-     *
-     * @param metadata 元数据过滤条件
-     */
     public void deleteByMetadata(Map<String, Object> metadata) {
         Filter.Expression expression = buildFilter(metadata);
         if (expression != null) {
@@ -109,14 +103,6 @@ public class AgentVectorStoreService {
         }
     }
 
-    /**
-     * 相似度检索，支持元数据过滤。
-     *
-     * @param query          查询文本
-     * @param topK           返回条数上限
-     * @param metadataFilter 元数据过滤条件，可为 null
-     * @return 匹配的文档列表
-     */
     public List<Document> similaritySearch(String query, int topK, Map<String, Object> metadataFilter) {
         int fetchSize = metadataFilter == null || metadataFilter.isEmpty() ? topK : topK * 4;
         SearchRequest.Builder builder = SearchRequest.builder().query(query).topK(fetchSize);
@@ -134,13 +120,6 @@ public class AgentVectorStoreService {
                 .collect(Collectors.toList());
     }
 
-    /**
-     * 判断文档元数据是否满足全部过滤条件。
-     *
-     * @param docMeta 文档元数据
-     * @param filter  过滤条件
-     * @return 全部匹配返回 true
-     */
     private boolean matchesMetadata(Map<String, Object> docMeta, Map<String, Object> filter) {
         for (Map.Entry<String, Object> entry : filter.entrySet()) {
             Object docVal = docMeta.get(entry.getKey());
@@ -151,13 +130,6 @@ public class AgentVectorStoreService {
         return true;
     }
 
-    /**
-     * 比较元数据字段值是否相等，数值类型按 long 比较。
-     *
-     * @param docVal    文档侧值
-     * @param filterVal 过滤侧值
-     * @return 相等返回 true
-     */
     private boolean metadataValueEquals(Object docVal, Object filterVal) {
         if (docVal instanceof Number docNum && filterVal instanceof Number filterNum) {
             return docNum.longValue() == filterNum.longValue();
@@ -165,12 +137,6 @@ public class AgentVectorStoreService {
         return String.valueOf(docVal).equals(String.valueOf(filterVal));
     }
 
-    /**
-     * 将元数据 Map 构建为向量库过滤表达式。
-     *
-     * @param metadata 元数据条件
-     * @return 过滤表达式，无条件时返回 null
-     */
     private Filter.Expression buildFilter(Map<String, Object> metadata) {
         if (metadata == null || metadata.isEmpty()) {
             return null;

@@ -1,25 +1,21 @@
 import { Button, Form, Input, Modal, Table, message } from 'antd'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { catalogApi } from '../api'
-import type { CatVolume } from '../api/types'
+import { usePagedList } from '../hooks/usePagedList'
 
 export default function CatalogVolumesPage() {
-  const [data, setData] = useState<CatVolume[]>([])
+  const { records: data, loading, pagination, reload } = usePagedList((page, size) =>
+    catalogApi.pageVolumes({ page, size }),
+  )
   const [open, setOpen] = useState(false)
   const [form] = Form.useForm()
-
-  const load = () => catalogApi.listVolumes().then(setData).catch((e) => message.error(String(e)))
-
-  useEffect(() => {
-    load()
-  }, [])
 
   const save = async () => {
     const values = await form.validateFields()
     await catalogApi.saveVolume(values)
     message.success('已保存')
     setOpen(false)
-    load()
+    reload()
   }
 
   return (
@@ -41,7 +37,9 @@ export default function CatalogVolumesPage() {
       </Button>
       <Table
         rowKey="id"
+        loading={loading}
         dataSource={data}
+        pagination={pagination}
         columns={[
           { title: '编码', dataIndex: 'code' },
           { title: '名称', dataIndex: 'name' },

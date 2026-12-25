@@ -46,10 +46,7 @@ public class EtlNodeDatasetRegistrar {
         }
         String layer = DatasetLayer.ETL.name().toLowerCase(Locale.ROOT);
         String code = WarehouseTableNaming.etlNodeDatasetCode(flowId, nodeKey);
-        DsDataset existing = datasetService.list().stream()
-                .filter(d -> code.equals(d.getCode()))
-                .findFirst()
-                .orElse(null);
+        DsDataset existing = datasetService.findByCode(code);
 
         DatasetRequest req = new DatasetRequest();
         if (existing != null) {

@@ -3,6 +3,9 @@ package com.wisedata.core.quality;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.wisedata.common.context.ProjectContextHolder;
 import com.wisedata.common.exception.BizException;
+import com.wisedata.common.web.PageQuery;
+import com.wisedata.common.web.PageResult;
+import com.wisedata.core.persistence.MapperPage;
 import com.wisedata.core.dataset.DatasetService;
 import com.wisedata.core.datasource.model.QueryResult;
 import com.wisedata.core.entity.DqAlertSubscription;
@@ -47,6 +50,16 @@ public class QualityMonitorService {
             q.eq(DqMonitor::getDatasetId, datasetId);
         }
         return monitorMapper.selectList(q);
+    }
+
+    public PageResult<DqMonitor> pageMonitors(Long datasetId, PageQuery query) {
+        var q = new LambdaQueryWrapper<DqMonitor>()
+                .eq(DqMonitor::getProjectId, ProjectContextHolder.requireProjectId())
+                .orderByDesc(DqMonitor::getId);
+        if (datasetId != null) {
+            q.eq(DqMonitor::getDatasetId, datasetId);
+        }
+        return MapperPage.select(monitorMapper, q, query);
     }
 
     public DqMonitor saveMonitor(DqMonitor monitor) {
@@ -98,6 +111,19 @@ public class QualityMonitorService {
         List<DqCheck> checks = checkMapper.selectList(new LambdaQueryWrapper<DqCheck>()
                 .eq(DqCheck::getMonitorId, monitorId)
                 .orderByDesc(DqCheck::getId));
+        return toCheckViews(monitorId, checks);
+    }
+
+    public PageResult<DqCheckView> pageChecks(Long monitorId, PageQuery query) {
+        requireMonitor(monitorId);
+        PageResult<DqCheck> page = MapperPage.select(checkMapper, new LambdaQueryWrapper<DqCheck>()
+                .eq(DqCheck::getMonitorId, monitorId)
+                .orderByDesc(DqCheck::getId), query);
+        List<DqCheckView> views = toCheckViews(monitorId, page.getRecords());
+        return PageResult.of(page.getTotal(), page.getPage(), page.getSize(), views);
+    }
+
+    private List<DqCheckView> toCheckViews(Long monitorId, List<DqCheck> checks) {
         Map<Long, DqCheckRun> latest = latestRuns(monitorId);
         List<DqCheckView> views = new ArrayList<>();
         for (DqCheck check : checks) {
@@ -152,6 +178,13 @@ public class QualityMonitorService {
         return subscriptionMapper.selectList(new LambdaQueryWrapper<DqAlertSubscription>()
                 .eq(DqAlertSubscription::getMonitorId, monitorId)
                 .orderByDesc(DqAlertSubscription::getId));
+    }
+
+    public PageResult<DqAlertSubscription> pageSubscriptions(Long monitorId, PageQuery query) {
+        requireMonitor(monitorId);
+        return MapperPage.select(subscriptionMapper, new LambdaQueryWrapper<DqAlertSubscription>()
+                .eq(DqAlertSubscription::getMonitorId, monitorId)
+                .orderByDesc(DqAlertSubscription::getId), query);
     }
 
     public DqAlertSubscription saveSubscription(Long monitorId, DqAlertSubscription sub) {

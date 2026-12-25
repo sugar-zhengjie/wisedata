@@ -8,6 +8,7 @@ import java.time.LocalDateTime;
 public class ConversationSessionItem {
     private String sessionKey;
     private String title;
+    private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
     private int messageCount;
 }

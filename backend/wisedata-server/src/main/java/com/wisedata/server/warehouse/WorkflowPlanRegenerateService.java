@@ -2,10 +2,11 @@ package com.wisedata.server.warehouse;
 
 import com.wisedata.common.exception.BizException;
 import com.wisedata.core.warehouse.dto.WarehouseBuildPlan;
-import com.wisedata.etl.flow.FlowDraftGenerator;
+import com.wisedata.etl.flow.EtlFlowGraphMaterializer;
 import com.wisedata.etl.flow.FlowService;
-import com.wisedata.etl.flow.dto.FlowSaveRequest;
+import com.wisedata.harness.session.FlowAnalyticsQuerySlots;
 import com.wisedata.harness.session.HarnessSessionService;
+import com.wisedata.harness.session.SessionFlowSlots;
 import com.wisedata.harness.workflow.WorkflowTimelineService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -19,7 +20,7 @@ public class WorkflowPlanRegenerateService {
 
     private final WorkflowTimelineService workflowTimelineService;
     private final HarnessSessionService harnessSessionService;
-    private final FlowDraftGenerator flowDraftGenerator;
+    private final EtlFlowGraphMaterializer etlFlowGraphMaterializer;
     private final FlowService flowService;
 
     public Map<String, Object> patchPlan(String sessionKey, Map<String, Object> patch) {
@@ -38,13 +39,12 @@ public class WorkflowPlanRegenerateService {
         }
         Object pending = harnessSessionService.getSlots(sessionKey).get("plannerPendingQuestion");
         String userMessage = pending != null ? pending.toString() : "问数建仓";
-        FlowSaveRequest req = flowDraftGenerator.fromPlan("问数建仓-" + sessionKey, plan, userMessage);
-        req.setSourceSessionKey(sessionKey);
         Object flowSlot = harnessSessionService.getSlots(sessionKey).get("plannerFlowId");
-        if (flowSlot instanceof Number n) {
-            req.setId(n.longValue());
-        }
-        var flow = flowService.saveFlow(req);
+        Long flowId = flowSlot instanceof Number n ? n.longValue() : null;
+        var flow = etlFlowGraphMaterializer.saveWarehouseDraft(
+                plan, userMessage, "问数建仓-" + sessionKey, sessionKey, flowId, plan.getStartDatasetId());
+        SessionFlowSlots.track(harnessSessionService, sessionKey, flow.getId());
+        FlowAnalyticsQuerySlots.bindQuestion(harnessSessionService, sessionKey, flow.getId(), userMessage);
         harnessSessionService.mergeSlots(sessionKey, Map.of(
                 "plannerFlowId", flow.getId(),
                 "activeFlowId", flow.getId()));

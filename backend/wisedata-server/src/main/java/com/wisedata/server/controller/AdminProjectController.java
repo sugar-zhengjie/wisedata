@@ -1,5 +1,7 @@
 package com.wisedata.server.controller;
 
+import com.wisedata.common.web.PageQuery;
+import com.wisedata.common.web.PageResult;
 import com.wisedata.common.web.R;
 import com.wisedata.core.auth.ProjectAuthorizationService;
 import com.wisedata.core.entity.PlatformProject;
@@ -24,9 +26,10 @@ public class AdminProjectController {
     private final PlatformProjectMapper projectMapper;
 
     @GetMapping
-    public R<List<PlatformProject>> listAll() {
+    public R<PageResult<PlatformProject>> listAll(@RequestParam(defaultValue = "1") Long page,
+                                                  @RequestParam(defaultValue = "20") Long size) {
         projectAuthorizationService.assertPlatformAdmin();
-        return R.ok(projectMapper.selectList(new LambdaQueryWrapper<PlatformProject>().orderByAsc(PlatformProject::getId)));
+        return R.ok(platformProjectService.pageAll(PageQuery.of(page, size)));
     }
 
     @PostMapping
@@ -47,6 +50,9 @@ public class AdminProjectController {
         }
         if (body.containsKey("enabled")) {
             p.setEnabled(Boolean.TRUE.equals(body.get("enabled")));
+        }
+        if (body.containsKey("etlAutoApprove")) {
+            p.setEtlAutoApprove(Boolean.TRUE.equals(body.get("etlAutoApprove")));
         }
         p.setUpdatedAt(LocalDateTime.now());
         projectMapper.updateById(p);

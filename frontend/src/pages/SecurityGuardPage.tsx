@@ -1,19 +1,22 @@
 import { Button, Table, Tag } from 'antd'
 import { useEffect, useState } from 'react'
 import { pillarsApi } from '../api'
+import { usePagedList } from '../hooks/usePagedList'
 
 export default function SecurityGuardPage() {
   const [matrix, setMatrix] = useState<Record<string, unknown>[]>([])
-  const [pending, setPending] = useState<Record<string, unknown>[]>([])
+  const { records: pending, loading, pagination, reload } = usePagedList((page, size) =>
+    pillarsApi.pagePendingConfirmations({ page, size }),
+  )
+
+  useEffect(() => {
+    pillarsApi.owaspMatrix().then(setMatrix)
+  }, [])
 
   const refresh = () => {
     pillarsApi.owaspMatrix().then(setMatrix)
-    pillarsApi.pendingConfirmations().then(setPending)
+    reload()
   }
-
-  useEffect(() => {
-    refresh()
-  }, [])
 
   return (
     <div>
@@ -35,7 +38,9 @@ export default function SecurityGuardPage() {
       <h3 style={{ marginTop: 32 }}>待人工确认（三要素）</h3>
       <Table
         rowKey="id"
+        loading={loading}
         dataSource={pending}
+        pagination={pagination}
         columns={[
           { title: 'ID', dataIndex: 'id' },
           { title: 'Session', dataIndex: 'sessionId' },

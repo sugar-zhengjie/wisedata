@@ -1,5 +1,7 @@
 package com.wisedata.server.controller;
 
+import com.wisedata.common.web.PageQuery;
+import com.wisedata.common.web.PageResult;
 import com.wisedata.common.web.R;
 import com.wisedata.core.analytics.dto.DashboardFilter;
 import com.wisedata.server.bi.BiDashboardService;
@@ -12,6 +14,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
@@ -24,8 +27,9 @@ public class BiDashboardController {
     private final BiDashboardService biDashboardService;
 
     @GetMapping
-    public R<List<com.wisedata.core.entity.BiDashboard>> list() {
-        return R.ok(biDashboardService.list());
+    public R<PageResult<com.wisedata.core.entity.BiDashboard>> list(@RequestParam(defaultValue = "1") Long page,
+                                                                   @RequestParam(defaultValue = "20") Long size) {
+        return R.ok(biDashboardService.page(PageQuery.of(page, size)));
     }
 
     @GetMapping("/{id}")
@@ -53,6 +57,12 @@ public class BiDashboardController {
         return R.ok(biDashboardService.run(id, filters, false));
     }
 
+    @PostMapping("/batch-delete")
+    public R<Void> batchDelete(@RequestBody BatchDeleteRequest body) {
+        biDashboardService.deleteBatch(body != null ? body.getIds() : null);
+        return R.ok();
+    }
+
     @DeleteMapping("/{id}")
     public R<Void> delete(@PathVariable Long id) {
         biDashboardService.delete(id);
@@ -63,6 +73,11 @@ public class BiDashboardController {
     public static class AiDashboard {
         private Long dashboardId;
         private String prompt;
+    }
+
+    @Data
+    public static class BatchDeleteRequest {
+        private List<Long> ids;
     }
 
     @Data

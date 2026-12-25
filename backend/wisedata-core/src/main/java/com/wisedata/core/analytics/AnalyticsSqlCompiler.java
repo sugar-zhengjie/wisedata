@@ -2,6 +2,7 @@ package com.wisedata.core.analytics;
 
 import com.wisedata.common.exception.BizException;
 import com.wisedata.common.util.SqlIdentifierValidator;
+import com.wisedata.core.analytics.dto.AdHocMeasure;
 import com.wisedata.core.analytics.dto.AnalyticsFilter;
 import com.wisedata.core.analytics.dto.AnalyticsQuery;
 import com.wisedata.core.datasource.JdbcDataSourceConnector;
@@ -22,6 +23,64 @@ public final class AnalyticsSqlCompiler {
     }
 
     public record CompiledSql(String sql, String compareSql) {
+    }
+
+    public static CompiledSql compileExplore(String dialect, String quotedTable, AnalyticsQuery query) {
+        return new CompiledSql(selectExplore(dialect, quotedTable, query), null);
+    }
+
+    /** 多表探索问数：仅允许只读 SELECT，拒绝 DML/注入片段。 */
+    public static String assertExploreOverrideSql(String sql) {
+        if (sql == null || sql.isBlank()) {
+            throw new BizException("探索 SQL 为空");
+        }
+        String trimmed = sql.trim();
+        if (!trimmed.regionMatches(true, 0, "SELECT", 0, 6)) {
+            throw new BizException("探索 SQL 必须为 SELECT");
+        }
+        if (UNSAFE_FORMULA.matcher(trimmed).find()) {
+            throw new BizException("探索 SQL 不允许");
+        }
+        return trimmed;
+    }
+
+    static String selectExplore(String dialect, String quotedTable, AnalyticsQuery query) {
+        List<String> dims = query.getDimensions() == null ? List.of() : query.getDimensions();
+        List<String> select = new ArrayList<>();
+        List<String> group = new ArrayList<>();
+        for (String dim : dims) {
+            String quoted = quote(dialect, dim);
+            String expr = quoted;
+            if (query.getDimensionGroupExprs() != null && query.getDimensionGroupExprs().containsKey(dim)) {
+                expr = query.getDimensionGroupExprs().get(dim);
+            }
+            select.add(expr + " AS " + quoted);
+            group.add(expr);
+        }
+        if (query.getAdHocMeasures() != null) {
+            for (AdHocMeasure measure : query.getAdHocMeasures()) {
+                if (measure.getSqlExpr() == null || measure.getSqlExpr().isBlank()
+                        || UNSAFE_FORMULA.matcher(measure.getSqlExpr()).find()) {
+                    throw new BizException("探索度量表达式不允许");
+                }
+                String alias = quote(dialect, measure.getAlias());
+                select.add(measure.getSqlExpr() + " AS " + alias);
+            }
+        }
+        StringBuilder sql = new StringBuilder("SELECT ");
+        sql.append(String.join(", ", select));
+        sql.append(" FROM ").append(quotedTable);
+        List<String> where = whereClauses(dialect, query);
+        if (!where.isEmpty()) {
+            sql.append(" WHERE ").append(String.join(" AND ", where));
+        }
+        if (!group.isEmpty()) {
+            sql.append(" GROUP BY ").append(String.join(", ", group));
+        }
+        if (!group.isEmpty()) {
+            sql.append(" ORDER BY ").append(String.join(", ", group));
+        }
+        return sql.toString();
     }
 
     public static CompiledSql compile(String dialect, String quotedTable, String formula, String metricCode,
@@ -120,6 +179,7 @@ public final class AnalyticsSqlCompiler {
             case "lte" -> col + " <= " + literal(value);
             case "like" -> col + " LIKE " + literal("%" + value + "%");
             case "in" -> col + " IN (" + inList(value) + ")";
+            case "isnotnull", "not_null", "is_not_null" -> col + " IS NOT NULL";
             default -> throw new BizException("unsupported filter op: " + op);
         };
     }
@@ -127,6 +187,14 @@ public final class AnalyticsSqlCompiler {
     public static String quote(String dialect, String identifier) {
         SqlIdentifierValidator.validate(identifier, "identifier");
         return JdbcDataSourceConnector.quoteStatic(identifier, dialect);
+    }
+
+    /** 将列转为整数比较用（MySQL 无 INTEGER 类型名，使用 SIGNED）。{@code quotedColumn} 为已拼好的列引用，如 ae.`ae_grade`。 */
+    public static String castAsInteger(String dialect, String quotedColumn) {
+        if ("PGSQL".equalsIgnoreCase(dialect)) {
+            return "CAST(" + quotedColumn + " AS INTEGER)";
+        }
+        return "CAST(" + quotedColumn + " AS SIGNED)";
     }
 
     public static String grainExpr(String dialect, String quotedColumn, String grain) {

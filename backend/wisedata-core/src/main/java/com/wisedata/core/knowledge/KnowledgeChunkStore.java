@@ -24,6 +24,16 @@ public class KnowledgeChunkStore {
 
     public KnowledgeChunk upsertChunk(String vectorType, String sourceType, Long sourceId, int chunkNo,
                                       String content, Map<String, Object> extraMeta) {
+        KnowledgeChunk chunk = persistChunk(vectorType, sourceType, sourceId, chunkNo, content);
+        vectorStoreService.upsert(toEmbeddingDocument(chunk, extraMeta));
+        return chunk;
+    }
+
+    /**
+     * 仅持久化分片正文，不触发 embedding（由调用方批量写入向量）。
+     */
+    public KnowledgeChunk persistChunk(String vectorType, String sourceType, Long sourceId, int chunkNo,
+                                       String content) {
         long projectId = ProjectContextHolder.requireProjectId();
         String summary = summaryExtractor.summarize(vectorType, content);
         String hash = DigestUtils.md5DigestAsHex(content.getBytes(StandardCharsets.UTF_8));
@@ -49,17 +59,22 @@ public class KnowledgeChunkStore {
         } else {
             chunkMapper.updateById(chunk);
         }
+        return chunk;
+    }
+
+    public Document toEmbeddingDocument(KnowledgeChunk chunk, Map<String, Object> extraMeta) {
+        String summary = chunk.getSummary() != null ? chunk.getSummary() : "";
+        String content = chunk.getContent() != null ? chunk.getContent() : "";
         Map<String, Object> metadata = new HashMap<>();
         if (extraMeta != null) {
             metadata.putAll(extraMeta);
         }
-        metadata.put("projectId", projectId);
-        metadata.put("vectorType", vectorType);
+        metadata.put("projectId", chunk.getProjectId());
+        metadata.put("vectorType", chunk.getVectorType());
         metadata.put("chunkId", chunk.getId());
         metadata.put("summary", summary);
-        metadata.put("sourceType", sourceType);
-        metadata.put("sourceId", sourceId);
-        vectorStoreService.upsert(new Document(summary + "\n" + content, metadata));
-        return chunk;
+        metadata.put("sourceType", chunk.getSourceType());
+        metadata.put("sourceId", chunk.getSourceId());
+        return new Document(summary + "\n" + content, metadata);
     }
 }

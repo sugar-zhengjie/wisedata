@@ -1,7 +1,8 @@
 import { Table, Tag } from 'antd'
-import { useEffect, useState } from 'react'
+import { useEffect } from 'react'
 import { platformJobApi } from '../api'
 import type { PlatformJob } from '../api/types'
+import { usePagedList } from '../hooks/usePagedList'
 
 const JOB_TYPE_LABEL: Record<string, string> = {
   ETL_FLOW: 'ETL 流程运行',
@@ -32,22 +33,23 @@ function statusColor(status?: string) {
 }
 
 export default function PlatformJobsPage() {
-  const [data, setData] = useState<PlatformJob[]>([])
+  const { records, loading, pagination, reload } = usePagedList((page, size) => platformJobApi.page({ page, size }))
 
   useEffect(() => {
-    platformJobApi.list().then(setData)
     const timer = window.setInterval(() => {
-      platformJobApi.list().then(setData)
+      void reload()
     }, 5000)
     return () => window.clearInterval(timer)
-  }, [])
+  }, [reload])
 
   return (
     <>
     <h2 style={{ marginBottom: 16 }}>平台作业</h2>
     <Table
       rowKey="id"
-      dataSource={data}
+      loading={loading}
+      dataSource={records}
+      pagination={pagination}
       columns={[
         { title: 'ID', dataIndex: 'id', width: 70 },
         {
@@ -70,7 +72,7 @@ export default function PlatformJobsPage() {
           ellipsis: true,
           render: (msg: string | undefined) => msg || '—',
         },
-        { title: '关联', width: 120, render: (_, r) => `${r.refType ?? ''}:${r.refId ?? ''}` },
+        { title: '关联', width: 120, render: (_, r: PlatformJob) => `${r.refType ?? ''}:${r.refId ?? ''}` },
         { title: '创建时间', dataIndex: 'createdAt', width: 180 },
         { title: '完成时间', dataIndex: 'finishedAt', width: 180 },
       ]}

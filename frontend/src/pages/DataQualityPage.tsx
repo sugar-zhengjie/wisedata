@@ -18,6 +18,8 @@ import {
 import { useEffect, useMemo, useState } from 'react'
 import { datasetApi, etlApi, qualityApi } from '../api'
 import QualityOverview from './QualityOverview'
+import { useListBatchDelete } from '../hooks/useListBatchDelete'
+import { usePagedList } from '../hooks/usePagedList'
 import type {
   DqAlertSubscription,
   DqCheck,
@@ -58,8 +60,30 @@ export default function DataQualityPage() {
   const [datasetId, setDatasetId] = useState<number>()
   const [monitors, setMonitors] = useState<DqMonitor[]>([])
   const [monitorId, setMonitorId] = useState<number>()
-  const [checks, setChecks] = useState<DqCheckView[]>([])
-  const [subs, setSubs] = useState<DqAlertSubscription[]>([])
+  const {
+    records: checks,
+    loading: checksLoading,
+    pagination: checksPagination,
+    reload: reloadChecks,
+  } = usePagedList(
+    (page, size) =>
+      monitorId == null
+        ? Promise.resolve({ total: 0, page: 1, size, records: [] as DqCheckView[] })
+        : qualityApi.pageChecks(monitorId, { page, size }),
+    [monitorId],
+  )
+  const {
+    records: subs,
+    loading: subsLoading,
+    pagination: subsPagination,
+    reload: reloadSubs,
+  } = usePagedList(
+    (page, size) =>
+      monitorId == null
+        ? Promise.resolve({ total: 0, page: 1, size, records: [] as DqAlertSubscription[] })
+        : qualityApi.pageSubscriptions(monitorId, { page, size }),
+    [monitorId],
+  )
   const [ruleOpen, setRuleOpen] = useState(false)
   const [aiOpen, setAiOpen] = useState(false)
   const [aiText, setAiText] = useState('')
@@ -68,6 +92,19 @@ export default function DataQualityPage() {
   const [monitorForm] = Form.useForm()
   const [ruleForm] = Form.useForm()
   const [subForm] = Form.useForm()
+
+  const { rowSelection: checksRowSelection, batchDeleteToolbar: checksBatchDelete } =
+    useListBatchDelete<DqCheckView>({
+      onDeleteOne: (id) => qualityApi.deleteCheck(id),
+      onAfter: reloadChecks,
+      resetDeps: [monitorId],
+    })
+  const { rowSelection: subsRowSelection, batchDeleteToolbar: subsBatchDelete } =
+    useListBatchDelete<DqAlertSubscription>({
+      onDeleteOne: (id) => qualityApi.deleteSubscription(id),
+      onAfter: reloadSubs,
+      resetDeps: [monitorId],
+    })
 
   const monitor = monitors.find((m) => m.id === monitorId)
   const template = templates.find((t) => t.type === ruleType)
@@ -95,16 +132,6 @@ export default function DataQualityPage() {
     datasetApi.columns(datasetId).then(setColumns).catch((e) => message.error(String(e)))
     loadMonitors(datasetId).catch((e) => message.error(String(e)))
   }, [datasetId])
-
-  useEffect(() => {
-    if (!monitorId) {
-      setChecks([])
-      setSubs([])
-      return
-    }
-    qualityApi.checks(monitorId).then(setChecks).catch((e) => message.error(String(e)))
-    qualityApi.subscriptions(monitorId).then(setSubs).catch((e) => message.error(String(e)))
-  }, [monitorId])
 
   const columnOptions = useMemo(
     () =>
@@ -167,7 +194,7 @@ export default function DataQualityPage() {
     await qualityApi.saveCheck(monitorId!, body)
     message.success('规则已添加')
     setRuleOpen(false)
-    setChecks(await qualityApi.checks(monitorId!))
+    reloadChecks()
   }
 
   const applyAi = async () => {
@@ -179,7 +206,7 @@ export default function DataQualityPage() {
         return
       }
       message.success(result.message || '已应用')
-      setChecks(result.checks ?? (await qualityApi.checks(monitorId!)))
+      reloadChecks()
       setAiOpen(false)
       setAiText('')
     } finally {
@@ -191,7 +218,7 @@ export default function DataQualityPage() {
     const runs = await qualityApi.run(monitorId!)
     const failed = runs.filter((r) => r.status !== 'PASS').length
     message.info(failed ? `执行完成，${failed} 条未通过` : '执行完成，全部通过')
-    setChecks(await qualityApi.checks(monitorId!))
+    reloadChecks()
   }
 
   const fields = template?.fields ?? []
@@ -310,13 +337,14 @@ export default function DataQualityPage() {
         title="3. 添加规则"
         style={{ marginBottom: 16 }}
         extra={
-          <Space>
+          <Space wrap>
             <Button disabled={!monitorId} onClick={() => setAiOpen(true)}>
               AI 新增
             </Button>
             <Button type="primary" disabled={!monitorId} onClick={openRule}>
               从模板添加
             </Button>
+            {checksBatchDelete}
           </Space>
         }
       >
@@ -325,8 +353,10 @@ export default function DataQualityPage() {
         </div>
         <Table
           rowKey={(row) => String(row.check.id)}
+          loading={checksLoading}
           dataSource={checks}
-          pagination={false}
+          pagination={checksPagination}
+          rowSelection={monitorId ? checksRowSelection : undefined}
           locale={{ emptyText: monitorId ? '还没有规则' : '请先选择监控任务' }}
           columns={[
             { title: '规则', dataIndex: ['check', 'name'] },
@@ -361,7 +391,7 @@ export default function DataQualityPage() {
                   danger
                   onClick={async () => {
                     await qualityApi.deleteCheck(row.check.id!)
-                    setChecks(await qualityApi.checks(monitorId!))
+                    reloadChecks()
                   }}
                 >
                   删除
@@ -372,7 +402,10 @@ export default function DataQualityPage() {
         />
       </Card>
 
-      <Card title="4. 设置告警订阅方">
+      <Card
+        title="4. 设置告警订阅方"
+        extra={subsBatchDelete}
+      >
         <div style={{ marginBottom: 12, color: '#666' }}>
           规则未通过时通知订阅对象，通常是表负责人或产出任务负责人。强规则还会在关联 ETL 开始前阻断作业。
         </div>
@@ -386,7 +419,7 @@ export default function DataQualityPage() {
             message.success('已添加订阅')
             subForm.resetFields()
             subForm.setFieldsValue({ subscriberRole: 'TABLE_OWNER', channel: 'IN_APP' })
-            setSubs(await qualityApi.subscriptions(monitorId!))
+            reloadSubs()
           }}
           style={{ marginBottom: 16 }}
         >
@@ -411,8 +444,10 @@ export default function DataQualityPage() {
         </Form>
         <Table
           rowKey="id"
+          loading={subsLoading}
           dataSource={subs}
-          pagination={false}
+          pagination={subsPagination}
+          rowSelection={monitorId ? subsRowSelection : undefined}
           columns={[
             { title: '对象角色', dataIndex: 'subscriberRole', render: (v: string) => ROLE_LABEL[v] || v },
             { title: '渠道', dataIndex: 'channel', render: (v: string) => CHANNEL_LABEL[v] || v },
@@ -425,7 +460,7 @@ export default function DataQualityPage() {
                   danger
                   onClick={async () => {
                     await qualityApi.deleteSubscription(row.id!)
-                    setSubs(await qualityApi.subscriptions(monitorId!))
+                    reloadSubs()
                   }}
                 >
                   删除

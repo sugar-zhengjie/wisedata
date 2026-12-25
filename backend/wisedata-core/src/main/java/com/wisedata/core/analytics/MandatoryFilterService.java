@@ -3,6 +3,9 @@ package com.wisedata.core.analytics;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.wisedata.common.context.ProjectContextHolder;
 import com.wisedata.common.exception.BizException;
+import com.wisedata.common.web.PageQuery;
+import com.wisedata.common.web.PageResult;
+import com.wisedata.core.persistence.MapperPage;
 import com.wisedata.core.analytics.dto.AnalyticsFilter;
 import com.wisedata.core.dataset.DatasetService;
 import com.wisedata.core.entity.BiMandatoryFilter;
@@ -33,6 +36,16 @@ public class MandatoryFilterService {
             query.and(w -> w.isNull(BiMandatoryFilter::getDatasetId).or().eq(BiMandatoryFilter::getDatasetId, datasetId));
         }
         return mapper.selectList(query);
+    }
+
+    public PageResult<BiMandatoryFilter> page(Long datasetId, PageQuery pageQuery) {
+        LambdaQueryWrapper<BiMandatoryFilter> query = new LambdaQueryWrapper<BiMandatoryFilter>()
+                .eq(BiMandatoryFilter::getProjectId, ProjectContextHolder.requireProjectId())
+                .orderByDesc(BiMandatoryFilter::getId);
+        if (datasetId != null) {
+            query.and(w -> w.isNull(BiMandatoryFilter::getDatasetId).or().eq(BiMandatoryFilter::getDatasetId, datasetId));
+        }
+        return MapperPage.select(mapper, query, pageQuery);
     }
 
     public BiMandatoryFilter save(BiMandatoryFilter row) {

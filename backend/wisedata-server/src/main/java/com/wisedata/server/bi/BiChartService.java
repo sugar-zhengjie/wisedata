@@ -3,8 +3,12 @@ package com.wisedata.server.bi;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.wisedata.common.bi.BiChartAutoSaveGate;
 import com.wisedata.common.context.ProjectContextHolder;
 import com.wisedata.common.context.UserContextHolder;
+import com.wisedata.common.web.MemoryPages;
+import com.wisedata.common.web.PageQuery;
+import com.wisedata.common.web.PageResult;
 import com.wisedata.core.analytics.AnalyticsExecutionService;
 import com.wisedata.core.analytics.BiReportStore;
 import com.wisedata.core.analytics.RowPolicyService;
@@ -22,8 +26,10 @@ import com.wisedata.core.mapper.ConversationMessageMapper;
 import com.wisedata.core.mapper.ConversationSessionMapper;
 import com.wisedata.core.mapper.DsDatasetMapper;
 import com.wisedata.harness.session.HarnessSessionService;
+import com.wisedata.harness.workflow.WorkflowRunCoordinator;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
@@ -50,10 +56,24 @@ public class BiChartService {
     private final AnalyticsExecutionService analyticsExecutionService;
     private final RowPolicyService rowPolicyService;
     private final ObjectMapper objectMapper;
+    private final ObjectProvider<BiChartAutoSaveGate> autoSaveGate;
+
+    public PageResult<BiChartCard> pageRecent(PageQuery query) {
+        return MemoryPages.slice(listRecent(), query);
+    }
+
+    /** 删除已保存报表，并标记对应问数会话不再自动回填 BI 列表。 */
+    public void deleteReport(Long reportId) {
+        BiReport report = biReportStore.require(reportId);
+        String sessionKey = report.getSessionKey();
+        biReportStore.delete(reportId);
+        if (StringUtils.hasText(sessionKey)) {
+            harnessSessionService.dismissBiChart(sessionKey);
+        }
+    }
 
     public List<BiChartCard> listRecent() {
         Long projectId = ProjectContextHolder.requireProjectId();
-        backfillSavedReports(projectId);
         List<BiReport> reports = biReportMapper.selectList(new LambdaQueryWrapper<BiReport>()
                 .eq(BiReport::getProjectId, projectId)
                 .orderByDesc(BiReport::getId)
@@ -83,7 +103,7 @@ public class BiChartService {
                 .map(ConversationMessage::getSessionId).distinct().toList());
         for (ConversationMessage message : chartMessages) {
             ConversationSession session = sessions.get(message.getSessionId());
-            if (session == null) {
+            if (session == null || !sessionInProject(session, projectId) || chartDismissed(session.getSessionKey())) {
                 continue;
             }
             ChartSpec chart = extractChart(message.getEventsJson());
@@ -92,7 +112,6 @@ public class BiChartService {
             }
             trim(chart);
             BiChartCard card = new BiChartCard();
-            card.setId("msg-" + message.getId());
             card.setSessionKey(session.getSessionKey());
             card.setQuestion(firstUserQuestion(session.getId()));
             card.setTitle(chart.getTitle() != null ? chart.getTitle() : "查询结果");
@@ -100,15 +119,20 @@ public class BiChartService {
             card.setSource("chart_spec");
             card.setCreatedAt(message.getCreatedAt());
             card.setChart(chart);
+            linkSavedReport(projectId, card, session.getSessionKey(), card.getQuestion(), chart);
             cards.add(card);
             sessionsWithChart.add(session.getSessionKey());
         }
 
         List<ConversationSession> recent = sessionMapper.selectList(new LambdaQueryWrapper<ConversationSession>()
+                .eq(ConversationSession::getProjectId, projectId)
                 .orderByDesc(ConversationSession::getUpdatedAt)
                 .last("LIMIT 20"));
         for (ConversationSession session : recent) {
-            if (sessionsWithChart.contains(session.getSessionKey())) {
+            if (sessionsWithChart.contains(session.getSessionKey()) || chartDismissed(session.getSessionKey())) {
+                continue;
+            }
+            if (!sessionInProject(session, projectId)) {
                 continue;
             }
             Long datasetId = activeDatasetId(session.getSlotsJson());
@@ -136,7 +160,6 @@ public class BiChartService {
                 }
                 trim(chart);
                 BiChartCard card = new BiChartCard();
-                card.setId("ds-" + datasetId + "-" + session.getSessionKey());
                 card.setSessionKey(session.getSessionKey());
                 card.setQuestion(question);
                 card.setTitle(StringUtils.hasText(question) ? question : chart.getTitle());
@@ -144,6 +167,7 @@ public class BiChartService {
                 card.setSource(source);
                 card.setCreatedAt(session.getUpdatedAt());
                 card.setChart(chart);
+                linkSavedReport(projectId, card, session.getSessionKey(), question, chart);
                 cards.add(card);
             } catch (RuntimeException ex) {
                 log.warn("skip bi preview dataset {}: {}", datasetId, ex.getMessage());
@@ -156,7 +180,7 @@ public class BiChartService {
      * 问数不用写「画柱状图」。按问题自动匹配图形，并写入会话，BI 报表可以直接打开。
      */
     public ChartSpec ensureChartSaved(String sessionKey) {
-        if (!StringUtils.hasText(sessionKey)) {
+        if (!StringUtils.hasText(sessionKey) || chartDismissed(sessionKey)) {
             return null;
         }
         ConversationSession session = sessionMapper.selectOne(new LambdaQueryWrapper<ConversationSession>()
@@ -164,18 +188,18 @@ public class BiChartService {
         if (session == null) {
             return null;
         }
+        Long currentProjectId = ProjectContextHolder.requireProjectId();
+        if (!sessionInProject(session, currentProjectId)) {
+            return null;
+        }
+        ChartSpec fromReport = latestReportChart(sessionKey, currentProjectId);
+        if (fromReport != null && fromReport.getData() != null && !fromReport.getData().isEmpty()) {
+            return fromReport;
+        }
         Object raw = harnessSessionService.findSlotsOrEmpty(sessionKey).get("analyticsQuery");
         if (raw != null) {
-            try {
-                AnalyticsQuery query = objectMapper.convertValue(raw, AnalyticsQuery.class);
-                AnalyticsExecution execution = analyticsExecutionService.execute(query, true);
-                if (execution.isSuccess()) {
-                    biReportStore.upsert(sessionKey, execution);
-                    return execution.getChart();
-                }
-            } catch (RuntimeException ex) {
-                log.warn("replay analytics query failed session {}: {}", sessionKey, ex.getMessage());
-            }
+            log.warn("ensureChartSaved: analytics report missing but query slot present; "
+                    + "skipping replay execute session={}", sessionKey);
         }
         List<ConversationMessage> messages = messageMapper.selectList(new LambdaQueryWrapper<ConversationMessage>()
                 .eq(ConversationMessage::getSessionId, session.getId())
@@ -183,10 +207,7 @@ public class BiChartService {
         for (ConversationMessage message : messages) {
             ChartSpec existing = extractChart(message.getEventsJson());
             if (existing != null && existing.getData() != null && !existing.getData().isEmpty()) {
-                Long projectId = projectIdOf(session);
-                if (projectId != null) {
-                    saveReport(projectId, sessionKey, firstUserQuestion(session.getId()), existing);
-                }
+                saveReport(currentProjectId, sessionKey, firstUserQuestion(session.getId()), existing);
                 return existing;
             }
         }
@@ -234,28 +255,26 @@ public class BiChartService {
         return chart;
     }
 
-    private void backfillSavedReports(Long projectId) {
-        List<ConversationMessage> chartMessages = messageMapper.selectList(new LambdaQueryWrapper<ConversationMessage>()
-                .like(ConversationMessage::getEventsJson, "chart_spec")
-                .orderByDesc(ConversationMessage::getId)
-                .last("LIMIT 40"));
-        Map<Long, ConversationSession> sessions = loadSessions(chartMessages.stream()
-                .map(ConversationMessage::getSessionId).distinct().toList());
-        for (ConversationMessage message : chartMessages) {
-            ConversationSession session = sessions.get(message.getSessionId());
-            if (session == null || reportExists(session.getSessionKey())) {
-                continue;
-            }
-            ChartSpec chart = extractChart(message.getEventsJson());
-            if (chart == null || chart.getData() == null || chart.getData().isEmpty()) {
-                continue;
-            }
-            saveReport(projectId, session.getSessionKey(), firstUserQuestion(session.getId()), chart);
+    /** 仅关联已有 bi_report 行，列表打开时不再从会话消息自动 insert。 */
+    private void linkSavedReport(Long projectId, BiChartCard card, String sessionKey, String question, ChartSpec chart) {
+        if (projectId == null || card == null || !StringUtils.hasText(sessionKey) || chartDismissed(sessionKey)) {
+            return;
+        }
+        BiReport report = biReportMapper.selectOne(new LambdaQueryWrapper<BiReport>()
+                .eq(BiReport::getProjectId, projectId)
+                .eq(BiReport::getSessionKey, sessionKey)
+                .orderByDesc(BiReport::getId)
+                .last("LIMIT 1"));
+        if (report != null) {
+            card.setReportId(report.getId());
+            card.setId("report-" + report.getId());
+        } else if (card.getId() == null) {
+            card.setId("session-" + sessionKey);
         }
     }
 
     private void saveReport(Long projectId, String sessionKey, String question, ChartSpec chart) {
-        if (projectId == null || chart == null || reportExists(sessionKey)) {
+        if (projectId == null || chart == null || chartDismissed(sessionKey) || reportExists(sessionKey, projectId)) {
             return;
         }
         try {
@@ -298,9 +317,6 @@ public class BiChartService {
                 }
             }
         }
-        if (chart == null && error == null) {
-            return null;
-        }
         BiChartCard card = new BiChartCard();
         card.setId("report-" + report.getId());
         card.setReportId(report.getId());
@@ -309,7 +325,7 @@ public class BiChartService {
         card.setTitle(report.getTitle() != null ? report.getTitle() : (chart != null ? chart.getTitle() : "查询结果"));
         card.setChartType(report.getChartType() != null ? report.getChartType() : (chart != null ? chart.getChartType() : null));
         card.setSource("chart_spec");
-        card.setCreatedAt(report.getRefreshedAt() != null ? report.getRefreshedAt() : report.getCreatedAt());
+        card.setCreatedAt(report.getCreatedAt());
         card.setChart(chart);
         card.setNarrative(narrative);
         card.setQuery(query);
@@ -318,22 +334,61 @@ public class BiChartService {
         return card;
     }
 
-    private boolean reportExists(String sessionKey) {
-        if (!StringUtils.hasText(sessionKey)) {
+    private boolean reportExists(String sessionKey, Long projectId) {
+        if (!StringUtils.hasText(sessionKey) || projectId == null) {
             return false;
         }
         Long count = biReportMapper.selectCount(new LambdaQueryWrapper<BiReport>()
+                .eq(BiReport::getProjectId, projectId)
                 .eq(BiReport::getSessionKey, sessionKey));
         return count != null && count > 0;
     }
 
+    /** 问数会话归属当前项目（优先 session.project_id，旧数据回退数据集所在项目）。 */
+    private boolean sessionInProject(ConversationSession session, Long projectId) {
+        if (session == null || projectId == null) {
+            return false;
+        }
+        if (session.getProjectId() != null) {
+            return projectId.equals(session.getProjectId());
+        }
+        Long derived = projectIdOf(session);
+        return projectId.equals(derived);
+    }
+
+    private boolean chartDismissed(String sessionKey) {
+        if (!StringUtils.hasText(sessionKey)) {
+            return false;
+        }
+        BiChartAutoSaveGate gate = autoSaveGate.getIfAvailable();
+        return gate != null && !gate.allowPersist(sessionKey);
+    }
+
     private Long projectIdOf(ConversationSession session) {
+        if (session.getProjectId() != null) {
+            return session.getProjectId();
+        }
         Long datasetId = activeDatasetId(session.getSlotsJson());
         if (datasetId == null) {
             return null;
         }
         DsDataset dataset = datasetMapper.selectById(datasetId);
         return dataset != null ? dataset.getProjectId() : null;
+    }
+
+    private ChartSpec latestReportChart(String sessionKey, long projectId) {
+        if (!StringUtils.hasText(sessionKey)) {
+            return null;
+        }
+        BiReport report = biReportMapper.selectOne(new LambdaQueryWrapper<BiReport>()
+                .eq(BiReport::getProjectId, projectId)
+                .eq(BiReport::getSessionKey, sessionKey)
+                .orderByDesc(BiReport::getId)
+                .last("LIMIT 1"));
+        if (report == null || !StringUtils.hasText(report.getChartJson())) {
+            return null;
+        }
+        return readChart(report.getChartJson());
     }
 
     private ChartSpec readChart(String json) {

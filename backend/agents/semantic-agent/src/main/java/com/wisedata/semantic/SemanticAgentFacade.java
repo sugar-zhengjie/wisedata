@@ -1,5 +1,7 @@
 package com.wisedata.semantic;
 
+import com.wisedata.common.agent.AgentCommand;
+import com.wisedata.common.agent.AgentCommandTypes;
 import com.wisedata.common.enums.AgentType;
 import com.wisedata.core.semantic.SemanticService;
 import com.wisedata.harness.facade.AgentFacade;

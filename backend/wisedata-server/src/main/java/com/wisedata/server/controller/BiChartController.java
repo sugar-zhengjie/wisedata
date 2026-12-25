@@ -1,6 +1,8 @@
 package com.wisedata.server.controller;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.wisedata.common.web.PageQuery;
+import com.wisedata.common.web.PageResult;
 import com.wisedata.common.web.R;
 import com.wisedata.core.analytics.AnalyticsExecutionService;
 import com.wisedata.core.analytics.BiReportStore;
@@ -13,11 +15,13 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
@@ -35,8 +39,15 @@ public class BiChartController {
     private final ObjectMapper objectMapper;
 
     @GetMapping("/charts")
-    public R<List<BiChartCard>> charts() {
-        return R.ok(biChartService.listRecent());
+    public R<PageResult<BiChartCard>> charts(@RequestParam(defaultValue = "1") Long page,
+                                             @RequestParam(defaultValue = "20") Long size) {
+        return R.ok(biChartService.pageRecent(PageQuery.of(page, size)));
+    }
+
+    @DeleteMapping("/reports/{id}")
+    public R<Void> delete(@PathVariable Long id) {
+        biChartService.deleteReport(id);
+        return R.ok();
     }
 
     @PostMapping("/reports/{id}/refresh")
@@ -70,10 +81,9 @@ public class BiChartController {
     }
 
     @PostMapping("/verified")
-    public R<Void> verified(@RequestBody Map<String, Object> body) {
+    public R<com.wisedata.core.entity.BiVerifiedQuery> verified(@RequestBody Map<String, Object> body) {
         String question = body.get("question") == null ? null : String.valueOf(body.get("question"));
         AnalyticsQuery query = objectMapper.convertValue(body.get("query"), AnalyticsQuery.class);
-        verifiedQueryService.save(question, query);
-        return R.ok();
+        return R.ok(verifiedQueryService.save(question, query));
     }
 }

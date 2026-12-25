@@ -248,14 +248,12 @@ public class JdbcDataSourceConnector implements DataSourceConnector {
             finalSql = sql + " LIMIT " + limit;
         }
         try (Connection conn = getConnection()) {
-            List<Map<String, Object>> rows = fetchRows(conn, finalSql, limit, queryTimeoutSeconds);
-            List<ColumnSchema> columns = new ArrayList<>();
-            if (!rows.isEmpty()) {
-                for (String key : rows.getFirst().keySet()) {
-                    columns.add(ColumnSchema.builder().name(key).type("STRING").nullable(true).build());
-                }
-            }
-            return QueryResult.builder().columns(columns).rows(rows).totalRows(rows.size()).build();
+            QueryFetch fetched = fetchRowsWithColumns(conn, finalSql, limit, queryTimeoutSeconds);
+            return QueryResult.builder()
+                    .columns(fetched.columns())
+                    .rows(fetched.rows())
+                    .totalRows(fetched.rows().size())
+                    .build();
         } catch (SQLException e) {
             if (isQueryTimeout(e)) {
                 throw new BizException("QUERY_TIMEOUT: 查询超时");
@@ -295,7 +293,15 @@ public class JdbcDataSourceConnector implements DataSourceConnector {
         }
         String orderColumn = schema.getColumns().getFirst().getName();
         String sql = buildPagedSelect(tableName, orderColumn, limit, offset);
-        return executeQuery(sql, null);
+        QueryResult page = executeQuery(sql, null);
+        if (page.getColumns().isEmpty()) {
+            return QueryResult.builder()
+                    .columns(schema.getColumns())
+                    .rows(page.getRows())
+                    .totalRows(page.getTotalRows())
+                    .build();
+        }
+        return page;
     }
 
     /**
@@ -580,33 +586,38 @@ public class JdbcDataSourceConnector implements DataSourceConnector {
      * @return 行数据列表
      * @throws SQLException 查询失败时抛出
      */
-    private List<Map<String, Object>> fetchRows(Connection conn, String sql, Integer limit) throws SQLException {
-        return fetchRows(conn, sql, limit, 0);
+    private record QueryFetch(List<Map<String, Object>> rows, List<ColumnSchema> columns) {
     }
 
-    private List<Map<String, Object>> fetchRows(Connection conn, String sql, Integer limit, int queryTimeoutSeconds)
+    private List<Map<String, Object>> fetchRows(Connection conn, String sql, Integer limit) throws SQLException {
+        return fetchRowsWithColumns(conn, sql, limit, 0).rows();
+    }
+
+    private QueryFetch fetchRowsWithColumns(Connection conn, String sql, Integer limit, int queryTimeoutSeconds)
             throws SQLException {
         List<Map<String, Object>> rows = new ArrayList<>();
+        List<ColumnSchema> columns = List.of();
         try (PreparedStatement ps = conn.prepareStatement(sql)) {
             if (queryTimeoutSeconds > 0) {
                 ps.setQueryTimeout(queryTimeoutSeconds);
             }
             try (ResultSet rs = ps.executeQuery()) {
-            ResultSetMetaData meta = rs.getMetaData();
-            int colCount = meta.getColumnCount();
-            while (rs.next()) {
-                Map<String, Object> row = new LinkedHashMap<>();
-                for (int i = 1; i <= colCount; i++) {
-                    row.put(meta.getColumnLabel(i), rs.getObject(i));
+                ResultSetMetaData meta = rs.getMetaData();
+                columns = toColumnSchemas(meta);
+                int colCount = meta.getColumnCount();
+                while (rs.next()) {
+                    Map<String, Object> row = new LinkedHashMap<>();
+                    for (int i = 1; i <= colCount; i++) {
+                        row.put(meta.getColumnLabel(i), rs.getObject(i));
+                    }
+                    rows.add(row);
+                    if (limit != null && rows.size() >= limit) {
+                        break;
+                    }
                 }
-                rows.add(row);
-                if (limit != null && rows.size() >= limit) {
-                    break;
-                }
-            }
             }
         }
-        return rows;
+        return new QueryFetch(rows, columns);
     }
 
     /**

@@ -22,7 +22,7 @@ public class SecurityProperties {
 
     private String defaultAdminUsername = "admin";
 
-    private String defaultAdminPassword = "admin123";
+    private String defaultAdminPassword = "admin@123";
 
     private String defaultAdminDisplayName = "平台管理员";
 }

@@ -1,17 +1,22 @@
 import { Card, Col, Row, Statistic, Table, Tabs } from 'antd'
 import { useEffect, useState } from 'react'
-import { pillarsApi } from '../api'
+import { catalogApi, pillarsApi } from '../api'
+import { usePagedList } from '../hooks/usePagedList'
 
 export default function TcCatalogPage() {
   const [overview, setOverview] = useState<Record<string, number>>({})
   const [lineage, setLineage] = useState<Record<string, unknown> | null>(null)
+  const {
+    records: lineageRows,
+    loading: lineageLoading,
+    pagination: lineagePagination,
+  } = usePagedList((page, size) => catalogApi.pageLineage({ page, size }))
 
   useEffect(() => {
     pillarsApi.tcCatalogOverview().then(setOverview)
     pillarsApi.tcLineageGraph().then(setLineage)
   }, [])
 
-  const list = (lineage?.list as Record<string, unknown>[]) ?? []
   const edges = (lineage?.edges as Record<string, unknown>[]) ?? []
 
   return (
@@ -33,8 +38,10 @@ export default function TcCatalogPage() {
             label: '列表视图',
             children: (
               <Table
-                rowKey="id"
-                dataSource={list}
+                rowKey={(r) => String(r.id ?? `${r.fromRef}-${r.toRef}`)}
+                loading={lineageLoading}
+                dataSource={lineageRows}
+                pagination={lineagePagination}
                 columns={[
                   { title: 'ID', dataIndex: 'id' },
                   { title: '起点', dataIndex: 'fromRef', ellipsis: true },

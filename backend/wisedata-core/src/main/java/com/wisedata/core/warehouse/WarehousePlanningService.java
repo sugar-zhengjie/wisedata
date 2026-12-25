@@ -3,6 +3,9 @@ package com.wisedata.core.warehouse;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.wisedata.common.context.ProjectContextHolder;
 import com.wisedata.common.exception.BizException;
+import com.wisedata.common.web.PageQuery;
+import com.wisedata.common.web.PageResult;
+import com.wisedata.core.persistence.MapperPage;
 import com.wisedata.core.entity.DsDataset;
 import com.wisedata.core.entity.DwBusinessProcess;
 import com.wisedata.core.entity.DwDataDomain;
@@ -37,6 +40,12 @@ public class WarehousePlanningService {
                 .orderByAsc(DwDataDomain::getCode));
     }
 
+    public PageResult<DwDataDomain> pageDomains(PageQuery query) {
+        return MapperPage.select(domainMapper, new LambdaQueryWrapper<DwDataDomain>()
+                .eq(DwDataDomain::getProjectId, ProjectContextHolder.requireProjectId())
+                .orderByAsc(DwDataDomain::getCode), query);
+    }
+
     public DwDataDomain saveDomain(DwDataDomain row) {
         row.setProjectId(ProjectContextHolder.requireProjectId());
         if (row.getId() == null) {
@@ -59,6 +68,15 @@ public class WarehousePlanningService {
             q.eq(DwBusinessProcess::getDomainId, domainId);
         }
         return processMapper.selectList(q.orderByAsc(DwBusinessProcess::getCode));
+    }
+
+    public PageResult<DwBusinessProcess> pageProcesses(Long domainId, PageQuery query) {
+        var q = new LambdaQueryWrapper<DwBusinessProcess>()
+                .eq(DwBusinessProcess::getProjectId, ProjectContextHolder.requireProjectId());
+        if (domainId != null) {
+            q.eq(DwBusinessProcess::getDomainId, domainId);
+        }
+        return MapperPage.select(processMapper, q.orderByAsc(DwBusinessProcess::getCode), query);
     }
 
     public DwBusinessProcess saveProcess(DwBusinessProcess row) {

@@ -29,4 +29,6 @@ public class WarehouseBuildPlan {
     private String biChartDimension;
     private String biChartMeasure;
     private boolean biChartSpecified;
+    /** CLEANING_TO_DWD | ANALYTICS_DETAIL | ANALYTICS_AGGREGATE */
+    private String warehouseIntent;
 }

@@ -18,6 +18,8 @@ public class DatasetRequest {
 
     private String layer = "ODS";
 
+    private Long domainId;
+
     private Long datasourceId;
 
     private String sourceRef;

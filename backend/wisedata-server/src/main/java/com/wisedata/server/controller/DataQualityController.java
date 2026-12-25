@@ -1,5 +1,7 @@
 package com.wisedata.server.controller;
 
+import com.wisedata.common.web.PageQuery;
+import com.wisedata.common.web.PageResult;
 import com.wisedata.common.web.R;
 import com.wisedata.core.entity.DqAlertSubscription;
 import com.wisedata.core.entity.DqAnomalyProfile;
@@ -42,8 +44,10 @@ public class DataQualityController {
     }
 
     @GetMapping("/monitors")
-    public R<List<DqMonitor>> monitors(@RequestParam(required = false) Long datasetId) {
-        return R.ok(qualityMonitorService.listMonitors(datasetId));
+    public R<PageResult<DqMonitor>> monitors(@RequestParam(required = false) Long datasetId,
+                                             @RequestParam(defaultValue = "1") Long page,
+                                             @RequestParam(defaultValue = "20") Long size) {
+        return R.ok(qualityMonitorService.pageMonitors(datasetId, PageQuery.of(page, size)));
     }
 
     @PostMapping("/monitors")
@@ -58,8 +62,10 @@ public class DataQualityController {
     }
 
     @GetMapping("/monitors/{id}/checks")
-    public R<List<DqCheckView>> checks(@PathVariable Long id) {
-        return R.ok(qualityMonitorService.listChecks(id));
+    public R<PageResult<DqCheckView>> checks(@PathVariable Long id,
+                                             @RequestParam(defaultValue = "1") Long page,
+                                             @RequestParam(defaultValue = "20") Long size) {
+        return R.ok(qualityMonitorService.pageChecks(id, PageQuery.of(page, size)));
     }
 
     @PostMapping("/monitors/{id}/checks")
@@ -80,8 +86,10 @@ public class DataQualityController {
     }
 
     @GetMapping("/monitors/{id}/subscriptions")
-    public R<List<DqAlertSubscription>> subscriptions(@PathVariable Long id) {
-        return R.ok(qualityMonitorService.listSubscriptions(id));
+    public R<PageResult<DqAlertSubscription>> subscriptions(@PathVariable Long id,
+                                                            @RequestParam(defaultValue = "1") Long page,
+                                                            @RequestParam(defaultValue = "20") Long size) {
+        return R.ok(qualityMonitorService.pageSubscriptions(id, PageQuery.of(page, size)));
     }
 
     @PostMapping("/monitors/{id}/subscriptions")
@@ -101,8 +109,9 @@ public class DataQualityController {
     }
 
     @GetMapping("/rules")
-    public R<List<DqRule>> rules() {
-        return R.ok(dataQualityService.listRules());
+    public R<PageResult<DqRule>> rules(@RequestParam(defaultValue = "1") Long page,
+                                       @RequestParam(defaultValue = "20") Long size) {
+        return R.ok(dataQualityService.pageRules(PageQuery.of(page, size)));
     }
 
     @PostMapping("/rules")

@@ -4,6 +4,9 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.wisedata.common.context.ProjectContextHolder;
+import com.wisedata.common.web.PageQuery;
+import com.wisedata.common.web.PageResult;
+import com.wisedata.core.persistence.MapperPage;
 import com.wisedata.common.context.UserContextHolder;
 import com.wisedata.common.exception.BizException;
 import com.wisedata.core.analytics.AnalyticsExecutionService;
@@ -89,6 +92,18 @@ public class BiDashboardService {
         return rows;
     }
 
+    public PageResult<BiDashboard> page(PageQuery query) {
+        PageResult<BiDashboard> page = MapperPage.select(dashboardMapper, new LambdaQueryWrapper<BiDashboard>()
+                .eq(BiDashboard::getProjectId, ProjectContextHolder.requireProjectId())
+                .orderByDesc(BiDashboard::getId), query);
+        for (BiDashboard row : page.getRecords()) {
+            Long count = itemMapper.selectCount(new LambdaQueryWrapper<BiDashboardItem>()
+                    .eq(BiDashboardItem::getDashboardId, row.getId()));
+            row.setItemCount(count == null ? 0 : count.intValue());
+        }
+        return page;
+    }
+
     public DashboardView get(Long id) {
         return run(id, null, false);
     }
@@ -98,8 +113,17 @@ public class BiDashboardService {
     }
 
     public DashboardView save(String title, List<Long> reportIds, List<String> chartTypes, DashboardFilter filters, String cron, String timezone) {
+        return save(title, reportIds, chartTypes, filters, cron, timezone, null, null, null);
+    }
+
+    public DashboardView save(String title, List<Long> reportIds, List<String> chartTypes, DashboardFilter filters,
+                              String cron, String timezone,
+                              String sessionKey, Long workflowRunId, Integer userTurnIndex) {
         BiDashboard dashboard = new BiDashboard();
         dashboard.setProjectId(ProjectContextHolder.requireProjectId());
+        dashboard.setSessionKey(sessionKey);
+        dashboard.setWorkflowRunId(workflowRunId);
+        dashboard.setUserTurnIndex(userTurnIndex);
         dashboard.setTitle(title == null || title.isBlank() ? "看板" : title.trim());
         dashboard.setCreatedAt(LocalDateTime.now());
         writeSchedule(dashboard, cron, timezone);
@@ -178,6 +202,17 @@ public class BiDashboardService {
         dashboardMapper.deleteById(id);
     }
 
+    public void deleteBatch(List<Long> ids) {
+        if (ids == null || ids.isEmpty()) {
+            return;
+        }
+        for (Long id : ids) {
+            if (id != null) {
+                delete(id);
+            }
+        }
+    }
+
     public DashboardView run(Long id, DashboardFilter override, boolean persist) {
         BiDashboard dashboard = require(id);
         DashboardFilter shared = readFilters(dashboard.getFiltersJson());
@@ -191,6 +226,7 @@ public class BiDashboardService {
         DashboardView view = new DashboardView();
         view.setId(dashboard.getId());
         view.setTitle(dashboard.getTitle());
+        view.setCreatedAt(dashboard.getCreatedAt());
         view.setFilters(shared);
         view.setCronExpr(dashboard.getCronExpr());
         view.setTimezone(dashboard.getTimezone());
@@ -207,6 +243,9 @@ public class BiDashboardService {
         BiChartCard card = new BiChartCard();
         card.setId("dash-" + item.getId());
         card.setReportId(item.getReportId());
+        if (report != null) {
+            card.setCreatedAt(report.getCreatedAt());
+        }
         if (report == null) {
             card.setError("报表不存在");
             return card;
@@ -530,6 +569,7 @@ public class BiDashboardService {
     public static class DashboardView {
         private Long id;
         private String title;
+        private java.time.LocalDateTime createdAt;
         private DashboardFilter filters;
         private String cronExpr;
         private String timezone;
