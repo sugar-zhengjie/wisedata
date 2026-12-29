@@ -102,6 +102,7 @@ public class EtlFlowGraphMaterializer {
         if (spec.getFlowId() != null) {
             graph.setId(spec.getFlowId());
         }
+        EtlNodeConfigNormalizer.applyDefaults(graph);
         EtlFlowNodeFieldSanitizer.normalizeGraph(graph);
         EtlFlow saved = flowService.saveFlow(graph);
         if (StringUtils.hasText(spec.getUserMessage())) {

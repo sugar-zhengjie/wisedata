@@ -6,6 +6,9 @@ server:
 spring:
   application:
     name: wisedata-server
+  threads:
+    virtual:
+      enabled: ${WISEDATA_VIRTUAL_THREADS:false}
   servlet:
     multipart:
       # 知识文档 / 数据集 CSV 等上传（默认 10MB 不足）
@@ -82,6 +85,11 @@ wisedata:
     ask-plan-llm: true
     ask-plan-timeout-seconds: 45
     explore-llm-timeout-seconds: 45
+    ask-workflow-graph-enabled: true
+    ask-workflow-graph-shadow: false
+    ask-workflow-graph-stream: true
+    # 仅澄清多轮续答需要 true；开启后每个 Graph 节点落 MemorySaver，耗时可成倍增加
+    ask-workflow-graph-checkpoint: false
   governance:
     metric-publish-approval: true
   flywheel:
@@ -169,6 +177,36 @@ springdoc:
     path: /v3/api-docs
   swagger-ui:
     path: /swagger-ui.html
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  endpoint:
+    health:
+      show-details: when_authorized
+  metrics:
+    tags:
+      application: ${spring.application.name}
+  # Boot 4 + starter-opentelemetry 默认会向 localhost:4318 推 OTLP 指标；本地无 Collector 时会 ConnectException
+  tracing:
+    enabled: ${WISEDATA_TRACING_ENABLED:false}
+    sampling:
+      probability: ${WISEDATA_TRACE_SAMPLE:0.1}
+    export:
+      otlp:
+        enabled: ${WISEDATA_OTLP_ENABLED:false}
+        endpoint: ${WISEDATA_OTLP_ENDPOINT:http://localhost:4318/v1/traces}
+  otlp:
+    metrics:
+      export:
+        enabled: ${WISEDATA_OTLP_ENABLED:false}
+        url: ${WISEDATA_OTLP_METRICS_URL:http://localhost:4318/v1/metrics}
+  logging:
+    export:
+      otlp:
+        enabled: ${WISEDATA_OTLP_ENABLED:false}
 
 logging:
   pattern:

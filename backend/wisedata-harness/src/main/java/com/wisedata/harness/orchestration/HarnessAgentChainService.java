@@ -53,9 +53,9 @@ public class HarnessAgentChainService {
         if (commands.isEmpty()) {
             return primaryResponse;
         }
-        List<AgentCommand> etlCommands = commands.stream()
+        List<AgentCommand> etlCommands = dedupeEtlChainCommands(commands.stream()
                 .filter(c -> c.getTargetAgent() == null || c.getTargetAgent() == AgentType.ETL)
-                .toList();
+                .toList());
         List<AgentCommand> otherCommands = commands.stream()
                 .filter(c -> c.getTargetAgent() != null && c.getTargetAgent() != AgentType.ETL)
                 .toList();
@@ -113,7 +113,8 @@ public class HarnessAgentChainService {
                 flywheelEventRecorder.recordAgentChain(sessionId, effective.getCommandType(),
                         AgentType.ETL.name(), true, null);
                 workflowCoordinator.onEtlAgentResponse(sessionId, etlResp);
-                merged = mergeResponses(merged, etlResp);
+                merged = WarehouseEtlFailureEvents.dropFailureIfDraftSucceeded(
+                        mergeResponses(merged, etlResp));
                 flowId = extractFlowId(etlResp, flowId);
                 if (AgentCommandTypes.ETL_MATERIALIZE_DRAFT.equals(effective.getCommandType()) && flowId != null) {
                     boolean autoApprove = platformProjectService.isEtlAutoApprove(
@@ -153,9 +154,43 @@ public class HarnessAgentChainService {
                         AgentType.ETL.name(), false, ex.getMessage());
                 log.error("agent chain ETL command {} failed session={}: {}",
                         effective.getCommandType(), sessionId, ex.getMessage(), ex);
+                merged = WarehouseEtlFailureEvents.mergeFailure(merged, effective.getCommandType(), ex);
+                workflowCoordinator.onEtlAgentResponse(sessionId, merged);
             }
         }
-        return merged;
+        return WarehouseEtlFailureEvents.dropFailureIfDraftSucceeded(merged);
+    }
+
+    /** Graph 路径常同时带 {@code response.commands} 与 {@code warehouse_etl_command} 事件，避免 materialize 跑两次。 */
+    private static List<AgentCommand> dedupeEtlChainCommands(List<AgentCommand> commands) {
+        if (commands == null || commands.size() <= 1) {
+            return commands == null ? List.of() : commands;
+        }
+        List<AgentCommand> out = new ArrayList<>();
+        boolean materialize = false;
+        boolean submit = false;
+        boolean runFull = false;
+        for (AgentCommand c : commands) {
+            String type = c.getCommandType();
+            if (AgentCommandTypes.ETL_MATERIALIZE_DRAFT.equals(type)) {
+                if (materialize) {
+                    continue;
+                }
+                materialize = true;
+            } else if (AgentCommandTypes.ETL_SUBMIT_APPROVAL.equals(type)) {
+                if (submit) {
+                    continue;
+                }
+                submit = true;
+            } else if (AgentCommandTypes.ETL_RUN_FULL.equals(type)) {
+                if (runFull) {
+                    continue;
+                }
+                runFull = true;
+            }
+            out.add(c);
+        }
+        return out;
     }
 
     private AgentResponse dispatchOtherAgentCommands(AgentRequest originalRequest, String sessionId,

@@ -74,6 +74,24 @@ public class AnalyticsExecutionService {
             flywheelEventRecorder.recordAsk(question, planned, (System.nanoTime() - start) / 1_000_000L, false);
             return planned;
         }
+        AnalyticsExecution executed = executeAfterPlan(question, planned, previous, opts);
+        logAskDone(start, executed, true);
+        flywheelEventRecorder.recordAsk(question, executed, (System.nanoTime() - start) / 1_000_000L, true);
+        return executed;
+    }
+
+    /**
+     * Execute + semantic catalog + flywheel {@code recordAsk} for Graph execute node (plan already done).
+     */
+    public AnalyticsExecution executeAfterPlan(String question, AnalyticsExecution planned,
+                                               AnalyticsQuery previous, AskRunOptions options) {
+        AskRunOptions opts = options == null ? AskRunOptions.none() : options;
+        if (planned == null || planned.getQuery() == null) {
+            return planned;
+        }
+        if (planned.isMarkVerified() || planned.isClarify() || isDqBlocked(planned)) {
+            return planned;
+        }
         AnalyticsExecution executed = execute(planned.getQuery(), true);
         if (planned.getProvenance() != null && executed.getProvenance() == null) {
             executed.setProvenance(planned.getProvenance());
@@ -87,8 +105,6 @@ public class AnalyticsExecutionService {
         if (executed.isSuccess()) {
             ensureSemanticCatalogFromAsk(question, previous, executed, opts);
         }
-        logAskDone(start, executed, true);
-        flywheelEventRecorder.recordAsk(question, executed, (System.nanoTime() - start) / 1_000_000L, true);
         return executed;
     }
 

@@ -3,6 +3,7 @@ package com.wisedata.server.web;
 
 
 import com.wisedata.common.exception.BizException;
+import com.wisedata.common.i18n.UserFacingMessages;
 import com.wisedata.common.web.R;
 import org.slf4j.MDC;
 
@@ -41,10 +42,7 @@ public class GlobalExceptionHandler {
     @ResponseStatus(HttpStatus.PAYLOAD_TOO_LARGE)
     public R<Void> handleMaxUpload(MaxUploadSizeExceededException ex) {
         log.warn("Upload too large: {}", ex.getMessage());
-        return R.fail(
-                413,
-                "upload exceeds server multipart limit; refresh the UI and use chunked upload "
-                        + "(/api/knowledge/docs/uploads) for large knowledge documents");
+        return R.fail(413, UserFacingMessages.uploadTooLarge());
     }
 
     @ExceptionHandler(BizException.class)
@@ -85,12 +83,12 @@ public class GlobalExceptionHandler {
     public R<Void> handleOther(Exception ex) {
         if (isBenignClientDisconnect(ex)) {
             log.debug("Client disconnected requestId={}: {}", MDC.get("requestId"), ex.getMessage());
-            return R.fail(499, "client closed request");
+            return R.fail(499, UserFacingMessages.clientClosedRequest());
         }
 
         log.error("Unhandled exception requestId={}", MDC.get("requestId"), ex);
 
-        return R.fail(500, "internal server error");
+        return R.fail(500, UserFacingMessages.internalServerError());
 
     }
 

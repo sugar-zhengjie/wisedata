@@ -167,7 +167,9 @@ public class PlannerResumeService implements EtlCompletionResumeHandler {
                 }
             }
         }
-        for (ConversationMessage m : harnessSessionService.listMessages(sessionKey)) {
+        List<ConversationMessage> messages = harnessSessionService.listMessages(sessionKey);
+        for (int i = messages.size() - 1; i >= 0; i--) {
+            ConversationMessage m = messages.get(i);
             if (!"user".equalsIgnoreCase(m.getRole()) || !StringUtils.hasText(m.getContent())) {
                 continue;
             }

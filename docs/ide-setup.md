@@ -15,6 +15,19 @@
 
 若仍提示「没有为模块指定 JDK」：关闭工程 → 删除本目录下 `.idea`（若未纳入 Git）→ 用 **Open** 打开仓库根 `pom.xml` 重新导入。
 
+### 运行 WiseDataApplication 报「命令行过长」
+
+Spring Boot 依赖多，Windows 下默认把完整 classpath 拼进命令行会超限。
+
+1. **推荐**：用仓库内共享配置 **Run → WiseDataApplication**（`.run/WiseDataApplication.run.xml`，已启用 **Shorten command line → @argfile** / `ARGS_FILE`，适用于 JDK 9+）。
+2. **不要**在 IDEA 2025+ 上使用 **classpath file**（会经 `CommandLineWrapper` 启动，调试时报 *ill-suited for Java 9+*）。
+3. 若你本地已有同名运行配置： **Run → Edit Configurations…** → `WiseDataApplication` → **Modify options** → **Shorten command line** → 选 **@argfile**（或 **JAR manifest**）→ Apply。
+3. 或命令行启动（不经过 IDE 命令行长度限制）：
+   ```powershell
+   cd c:\workspace-github\wisedata
+   mvn -pl backend/wisedata-server -am spring-boot:run
+   ```
+
 ## Cursor / VS Code（Java 扩展）
 
 1. 安装 **Extension Pack for Java**

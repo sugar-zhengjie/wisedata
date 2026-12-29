@@ -272,7 +272,13 @@ public class HarnessSessionService {
 
     public void mergeSlots(String sessionKey, Map<String, Object> patch) {
         Map<String, Object> slots = getSlots(sessionKey);
-        slots.putAll(patch);
+        for (Map.Entry<String, Object> entry : patch.entrySet()) {
+            if (entry.getValue() == null) {
+                slots.remove(entry.getKey());
+            } else {
+                slots.put(entry.getKey(), entry.getValue());
+            }
+        }
         ConversationSession session = requireByKey(sessionKey);
         try {
             session.setSlotsJson(objectMapper.writeValueAsString(slots));

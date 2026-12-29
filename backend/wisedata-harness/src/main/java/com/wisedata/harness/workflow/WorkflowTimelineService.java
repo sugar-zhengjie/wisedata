@@ -1,5 +1,6 @@
 package com.wisedata.harness.workflow;
 
+import com.wisedata.core.warehouse.WarehouseBuildPlanMaps;
 import com.wisedata.core.warehouse.dto.WarehouseBuildPlan;
 import com.wisedata.harness.session.FlowAnalyticsQuerySlots;
 import com.wisedata.harness.session.HarnessSessionService;
@@ -78,7 +79,7 @@ public class WorkflowTimelineService {
         slots.put(SLOT_TIMELINE, steps);
         slots.put(SLOT_PLAN_DRAFT, null);
         slots.put("plannerFlowId", null);
-        slots.put("plannerPendingQuestion", null);
+        slots.put("plannerPendingQuestion", StringUtils.hasText(userMessage) ? userMessage.trim() : null);
         slots.put("plannerAwaitingEtl", false);
         slots.put("activeFlowId", null);
         harnessSessionService.mergeSlots(sessionId, slots);
@@ -466,7 +467,7 @@ public class WorkflowTimelineService {
         m.put("missingLayers", plan.getMissingLayers());
         m.put("targetLayers", plan.getTargetLayers());
         m.put("buildLayers", plan.getBuildLayers());
-        m.put("reuseDatasetByLayer", plan.getReuseDatasetByLayer());
+        m.put("reuseDatasetByLayer", WarehouseBuildPlanMaps.longKeyDatasetIds(plan.getReuseDatasetByLayer()));
         m.put("confidence", plan.getConfidence());
         m.put("needClarify", plan.isNeedClarify());
         m.put("clarifyHint", plan.getClarifyHint());
@@ -569,12 +570,6 @@ public class WorkflowTimelineService {
         if (!(o instanceof Map<?, ?> raw)) {
             return null;
         }
-        Map<String, Long> out = new LinkedHashMap<>();
-        raw.forEach((k, v) -> {
-            if (k != null && v instanceof Number n) {
-                out.put(k.toString(), n.longValue());
-            }
-        });
-        return out.isEmpty() ? null : out;
+        return WarehouseBuildPlanMaps.longKeyDatasetIds(raw);
     }
 }

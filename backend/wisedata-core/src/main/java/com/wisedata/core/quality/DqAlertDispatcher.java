@@ -1,20 +1,28 @@
 package com.wisedata.core.quality;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.wisedata.core.entity.DqRuleRun;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
+import org.springframework.web.client.RestClient;
 
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
-import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 @Slf4j
 @Service
 public class DqAlertDispatcher {
+
+    private final RestClient restClient;
+    private final ObjectMapper objectMapper;
+
+    public DqAlertDispatcher(RestClient outboundRestClient, ObjectMapper objectMapper) {
+        this.restClient = outboundRestClient;
+        this.objectMapper = objectMapper;
+    }
 
     public void dispatch(String channelsCsv, DqRuleRun run, String ruleName) {
         String body = "质量规则「" + ruleName + "」状态=" + run.getStatus()
@@ -41,17 +49,17 @@ public class DqAlertDispatcher {
 
     private void postWebhook(String url, String body) {
         try {
-            HttpRequest req = HttpRequest.newBuilder(URI.create(url))
-                    .header("Content-Type", "application/json")
-                    .POST(HttpRequest.BodyPublishers.ofString("{\"text\":\"" + escape(body) + "\"}", StandardCharsets.UTF_8))
-                    .build();
-            HttpClient.newHttpClient().send(req, HttpResponse.BodyHandlers.discarding());
+            Map<String, String> payload = new LinkedHashMap<>();
+            payload.put("text", body);
+            restClient
+                    .post()
+                    .uri(url)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(objectMapper.writeValueAsString(payload))
+                    .retrieve()
+                    .toBodilessEntity();
         } catch (Exception e) {
             log.warn("webhook alert failed: {}", e.getMessage());
         }
-    }
-
-    private String escape(String s) {
-        return s.replace("\\", "\\\\").replace("\"", "\\\"");
     }
 }

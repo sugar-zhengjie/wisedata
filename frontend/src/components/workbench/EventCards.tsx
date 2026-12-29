@@ -478,6 +478,54 @@ export function RenderConversationEvents({
             />
           )
         }
+        if (ev.type === 'warehouse_etl_failed') {
+          const hint = typeof ev.payload?.message === 'string' ? ev.payload.message : '建仓 ETL 草案生成失败。'
+          return (
+            <div key={i}>
+              <Alert
+                type="warning"
+                showIcon
+                style={{ marginTop: 8 }}
+                message="后台建仓未成功"
+                description={hint}
+              />
+              <Typography.Text type="secondary" style={{ fontSize: 11, display: 'block', marginTop: 4 }}>
+                问数图表若已生成仍可使用；建仓需到 ETL 流程页手动调整或重新提问。
+              </Typography.Text>
+            </div>
+          )
+        }
+        if (ev.type === 'ask_workflow_error') {
+          const hint = typeof ev.payload?.message === 'string' ? ev.payload.message : '问数编排失败，请稍后重试。'
+          const requestId = typeof ev.payload?.requestId === 'string' ? ev.payload.requestId : undefined
+          return (
+            <div key={i}>
+              <Alert
+                type="error"
+                showIcon
+                style={{ marginTop: 8 }}
+                message="问数未能完成"
+                description={
+                  <>
+                    {hint}
+                    {requestId ? (
+                      <Typography.Text type="secondary" style={{ display: 'block', fontSize: 11, marginTop: 6 }}>
+                        请求编号：{requestId}
+                      </Typography.Text>
+                    ) : null}
+                  </>
+                }
+              />
+              <AskFollowUpActions
+                onRecheckAsk={onRecheckAsk}
+                onDirectAsk={onDirectAsk}
+                recheckLoading={recheckAskLoading}
+                directLoading={directAskLoading}
+                {...askRoundProp}
+              />
+            </div>
+          )
+        }
         if (ev.type === 'prerequisites_required') {
           const hint = typeof ev.payload?.message === 'string' ? ev.payload.message : '问数前置条件未满足。'
           return (

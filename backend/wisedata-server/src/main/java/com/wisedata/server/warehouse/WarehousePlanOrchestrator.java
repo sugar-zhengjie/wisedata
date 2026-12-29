@@ -6,6 +6,7 @@ import com.wisedata.core.analytics.BiReportIntent;
 import com.wisedata.common.context.ProjectContextHolder;
 import com.wisedata.core.config.AskReadyProperties;
 import com.wisedata.core.project.PlatformProjectService;
+import com.wisedata.core.warehouse.WarehouseBuildPlanMaps;
 import com.wisedata.core.warehouse.dto.AnalyticsReadinessDecision;
 import com.wisedata.core.warehouse.dto.WarehouseBuildPlan;
 import com.wisedata.etl.flow.EtlFlowGraphMaterializer;
@@ -332,7 +333,7 @@ public class WarehousePlanOrchestrator {
         m.put("startLayer", plan.getStartLayer());
         m.put("targetLayers", plan.getTargetLayers());
         m.put("buildLayers", plan.getBuildLayers());
-        m.put("reuseDatasetByLayer", plan.getReuseDatasetByLayer());
+        m.put("reuseDatasetByLayer", WarehouseBuildPlanMaps.longKeyDatasetIds(plan.getReuseDatasetByLayer()));
         m.put("confidence", plan.getConfidence());
         m.put("missingLayers", plan.getMissingLayers());
         m.put("skipLayers", plan.getSkipLayers());

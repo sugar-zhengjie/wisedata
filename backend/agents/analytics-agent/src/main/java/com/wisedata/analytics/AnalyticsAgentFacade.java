@@ -4,16 +4,22 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.wisedata.common.agent.AgentCommand;
 import com.wisedata.common.enums.AgentType;
 import com.wisedata.core.config.AskReadyProperties;
+import com.wisedata.core.dataset.DatasetService;
+import com.wisedata.core.entity.DsDataset;
+import com.wisedata.core.warehouse.PostAskWarehousePlanSupport;
 import com.wisedata.core.warehouse.WarehouseBuildPlanService;
 import com.wisedata.core.warehouse.dto.WarehouseBuildPlan;
 import com.wisedata.harness.conversation.ConversationContextService;
 import com.wisedata.harness.orchestration.WarehouseEtlCommandFactory;
 import com.wisedata.core.analytics.AnalyticsExecutionService;
+import com.wisedata.analytics.graph.AskWorkflowGraphFailureResponse;
+import com.wisedata.analytics.graph.AskWorkflowGraphOrchestrator;
+import com.wisedata.core.analytics.graph.AskWorkflowGraphProgressHolder;
+import com.wisedata.core.config.AnalyticsProperties;
 import com.wisedata.core.analytics.BiReportStore;
 import com.wisedata.core.entity.BiReport;
 import com.wisedata.core.analytics.VerifiedQueryService;
 import com.wisedata.common.enums.AnalyticsDegradeCode;
-import com.wisedata.common.enums.DatasetLayer;
 import com.wisedata.core.analytics.dto.AnalyticsExecution;
 import com.wisedata.core.analytics.dto.AnalyticsQuery;
 import com.wisedata.core.analytics.dto.AskRunOptions;
@@ -55,6 +61,9 @@ public class AnalyticsAgentFacade implements AgentFacade {
     private final WarehouseBuildPlanService warehouseBuildPlanService;
     private final AskReadyProperties askReadyProperties;
     private final ConversationContextService conversationContextService;
+    private final AnalyticsProperties analyticsProperties;
+    private final AskWorkflowGraphOrchestrator askWorkflowGraphOrchestrator;
+    private final DatasetService datasetService;
 
     @Override
     public AgentType agentType() {
@@ -67,14 +76,25 @@ public class AnalyticsAgentFacade implements AgentFacade {
         String sessionId = request.getSessionId();
         log.info("analytics agent handle session={} msgLen={}",
                 sessionId, userMessage == null ? 0 : userMessage.length());
-        AnalyticsQuery previous = readQuery(sessionId);
-        String nlSpan = workflowTraceService.openSpan(sessionId, "semantic_nl2sql", "Unity 语义 NL2SQL",
-                WorkflowTraceContext.currentParentId(), Map.of("agent", "ANALYTICS"));
+        AnalyticsQuery previous = readPreviousForAsk(sessionId, userMessage);
         Map<String, Object> slots = sessionId != null ? sessionService.getSlots(sessionId) : Map.of();
         boolean ephemeral = sessionId != null
                 && !AskWarehousePreferences.autoCreateWarehouse(slots);
         AskRunOptions runOpts = (ephemeral ? AskRunOptions.ephemeral() : AskRunOptions.none())
                 .withSession(sessionId, slots);
+        if (analyticsProperties.isAskWorkflowGraphEnabled()) {
+            log.info("analytics agent path=graph session={}", sessionId);
+            try {
+                return askWorkflowGraphOrchestrator.invoke(
+                        request, previous, runOpts, AskWorkflowGraphProgressHolder.current());
+            } catch (Exception ex) {
+                log.error("ask workflow graph failed session={}", sessionId, ex);
+                return AskWorkflowGraphFailureResponse.from(ex);
+            }
+        }
+        log.info("analytics agent path=legacy-ask session={}", sessionId);
+        String nlSpan = workflowTraceService.openSpan(sessionId, "semantic_nl2sql", "Unity 语义 NL2SQL",
+                WorkflowTraceContext.currentParentId(), Map.of("agent", "ANALYTICS"));
         AnalyticsExecution execution = analyticsExecutionService.ask(userMessage, previous, runOpts);
         log.info("analytics agent done session={} success={} clarify={} markVerified={} rows={}",
                 sessionId, execution.isSuccess(), execution.isClarify(), execution.isMarkVerified(),
@@ -209,40 +229,22 @@ public class AnalyticsAgentFacade implements AgentFacade {
             return List.of();
         }
         Long datasetId = execution.getQuery() != null ? execution.getQuery().getDatasetId() : null;
-        if ("REUSE".equalsIgnoreCase(plan.getAction())) {
-            if (!promoteReusePlanForPostAskWarehouse(plan, execution)) {
-                return List.of();
-            }
+        DsDataset queryDs = loadQueryDataset(datasetId);
+        if (!PostAskWarehousePlanSupport.prepareForHarnessMaterialize(plan, execution, queryDs)) {
+            return List.of();
         }
         return WarehouseEtlCommandFactory.materializeDraft(plan, userMessage, datasetId);
     }
 
-    /**
-     * ODS 探索问数后用户已开自动入仓时，规划器常返回 REUSE(仅 ODS)；仍须下发 ETL 草案。
-     */
-    private static boolean promoteReusePlanForPostAskWarehouse(WarehouseBuildPlan plan, AnalyticsExecution execution) {
-        if (plan.getBuildLayers() != null && !plan.getBuildLayers().isEmpty()) {
-            plan.setAction("PARTIAL");
-            plan.setNeedClarify(false);
-            return true;
+    private DsDataset loadQueryDataset(Long datasetId) {
+        if (datasetId == null) {
+            return null;
         }
-        if (plan.getMissingLayers() != null && !plan.getMissingLayers().isEmpty()) {
-            plan.setBuildLayers(new ArrayList<>(plan.getMissingLayers()));
-            plan.setAction("PARTIAL");
-            plan.setNeedClarify(false);
-            return true;
+        try {
+            return datasetService.getById(datasetId);
+        } catch (RuntimeException ignored) {
+            return null;
         }
-        boolean explore = execution.getQuery() != null && execution.getQuery().isExploreQuery();
-        boolean odsStart = DatasetLayer.ODS.name().equalsIgnoreCase(plan.getStartLayer());
-        if (!explore && !odsStart) {
-            return false;
-        }
-        List<String> layers = List.of("DWD", "DWS", "ADS");
-        plan.setAction("PARTIAL");
-        plan.setNeedClarify(false);
-        plan.setBuildLayers(new ArrayList<>(layers));
-        plan.setMissingLayers(new ArrayList<>(layers));
-        return true;
     }
 
     private static String chartRowsForLlm(AnalyticsExecution execution) {
@@ -305,6 +307,22 @@ public class AnalyticsAgentFacade implements AgentFacade {
             } catch (NumberFormatException ignored) {
                 return null;
             }
+        }
+        return null;
+    }
+
+    /** 澄清续答可沿用槽位 query；新发完整一问时不链上一轮 DSL，避免口径串台。 */
+    private AnalyticsQuery readPreviousForAsk(String sessionId, String userMessage) {
+        AnalyticsQuery previous = readQuery(sessionId);
+        if (previous == null || userMessage == null) {
+            return previous;
+        }
+        String priorQ = previous.getQuestion();
+        if (priorQ == null || priorQ.isBlank()) {
+            return previous;
+        }
+        if (priorQ.trim().equals(userMessage.trim())) {
+            return previous;
         }
         return null;
     }

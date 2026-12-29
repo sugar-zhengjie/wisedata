@@ -26,6 +26,7 @@ import com.wisedata.core.mapper.ConversationMessageMapper;
 import com.wisedata.core.mapper.ConversationSessionMapper;
 import com.wisedata.core.mapper.DsDatasetMapper;
 import com.wisedata.harness.session.HarnessSessionService;
+import com.wisedata.harness.workflow.ConversationChartProbe;
 import com.wisedata.harness.workflow.WorkflowRunCoordinator;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -184,6 +185,10 @@ public class BiChartService {
         if (!StringUtils.hasText(sessionKey) || chartDismissed(sessionKey)) {
             return null;
         }
+        List<ConversationMessage> sessionMessages = harnessSessionService.listMessages(sessionKey);
+        if (ConversationChartProbe.clarifySinceLastUserWithoutChart(sessionMessages)) {
+            return null;
+        }
         ConversationSession session = sessionMapper.selectOne(new LambdaQueryWrapper<ConversationSession>()
                 .eq(ConversationSession::getSessionKey, sessionKey));
         if (session == null) {
@@ -205,10 +210,11 @@ public class BiChartService {
         List<ConversationMessage> messages = messageMapper.selectList(new LambdaQueryWrapper<ConversationMessage>()
                 .eq(ConversationMessage::getSessionId, session.getId())
                 .orderByAsc(ConversationMessage::getId));
-        for (ConversationMessage message : messages) {
+        for (int i = messages.size() - 1; i >= 0; i--) {
+            ConversationMessage message = messages.get(i);
             ChartSpec existing = extractChart(message.getEventsJson());
             if (existing != null && existing.getData() != null && !existing.getData().isEmpty()) {
-                saveReport(currentProjectId, sessionKey, firstUserQuestion(session.getId()), existing);
+                saveReport(currentProjectId, sessionKey, questionForAutoChart(sessionKey, session.getId()), existing);
                 return existing;
             }
         }
@@ -220,7 +226,7 @@ public class BiChartService {
         if (dataset == null || dataset.getProjectId() == null) {
             return null;
         }
-        String question = firstUserQuestion(session.getId());
+        String question = questionForAutoChart(sessionKey, session.getId());
         ChartSpec chart;
         try {
             var preview = analyticsQueryService.previewDataset(datasetId, 500);
@@ -537,6 +543,14 @@ public class BiChartService {
         return map;
     }
 
+    private String questionForAutoChart(String sessionKey, Long sessionId) {
+        Object pending = harnessSessionService.findSlotsOrEmpty(sessionKey).get("plannerPendingQuestion");
+        if (pending != null && StringUtils.hasText(pending.toString())) {
+            return trimQuestion(pending.toString());
+        }
+        return latestUserQuestion(sessionId);
+    }
+
     private String firstUserQuestion(Long sessionId) {
         ConversationMessage user = messageMapper.selectOne(new LambdaQueryWrapper<ConversationMessage>()
                 .eq(ConversationMessage::getSessionId, sessionId)
@@ -546,7 +560,23 @@ public class BiChartService {
         if (user == null || !StringUtils.hasText(user.getContent())) {
             return "";
         }
-        String text = user.getContent().trim().replaceAll("\\s+", " ");
+        return trimQuestion(user.getContent());
+    }
+
+    private String latestUserQuestion(Long sessionId) {
+        ConversationMessage user = messageMapper.selectOne(new LambdaQueryWrapper<ConversationMessage>()
+                .eq(ConversationMessage::getSessionId, sessionId)
+                .eq(ConversationMessage::getRole, "user")
+                .orderByDesc(ConversationMessage::getId)
+                .last("LIMIT 1"));
+        if (user == null || !StringUtils.hasText(user.getContent())) {
+            return "";
+        }
+        return trimQuestion(user.getContent());
+    }
+
+    private static String trimQuestion(String raw) {
+        String text = raw.trim().replaceAll("\\s+", " ");
         return text.length() > 80 ? text.substring(0, 80) + "…" : text;
     }
 

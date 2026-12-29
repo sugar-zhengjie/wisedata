@@ -10,6 +10,8 @@ import com.wisedata.core.entity.SemMetricDependency;
 import com.wisedata.core.mapper.SemMetricDependencyMapper;
 import com.wisedata.core.mapper.SemMetricMapper;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -21,6 +23,7 @@ import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class MetricDependencyService {
@@ -36,14 +39,33 @@ public class MetricDependencyService {
         if (metric == null || metric.getId() == null) {
             return;
         }
-        long projectId = ProjectContextHolder.requireProjectId();
-        dependencyMapper.delete(new LambdaQueryWrapper<SemMetricDependency>()
-                .eq(SemMetricDependency::getProjectId, projectId)
-                .eq(SemMetricDependency::getMetricId, metric.getId()));
-        List<SemMetricDependency> deps = extractDependencies(projectId, metric);
-        for (SemMetricDependency dep : deps) {
-            dependencyMapper.insert(dep);
+        try {
+            long projectId = ProjectContextHolder.requireProjectId();
+            dependencyMapper.delete(new LambdaQueryWrapper<SemMetricDependency>()
+                    .eq(SemMetricDependency::getProjectId, projectId)
+                    .eq(SemMetricDependency::getMetricId, metric.getId()));
+            List<SemMetricDependency> deps = extractDependencies(projectId, metric);
+            for (SemMetricDependency dep : deps) {
+                dependencyMapper.insert(dep);
+            }
+        } catch (DataAccessException ex) {
+            if (missingMetricDependencyTable(ex)) {
+                log.warn("sem_metric_dependency table missing; skip dependency sync metricId={}. "
+                        + "Apply db/schema-migration-sem-metric-dependency.sql", metric.getId());
+                return;
+            }
+            throw ex;
         }
+    }
+
+    private static boolean missingMetricDependencyTable(Throwable ex) {
+        for (Throwable t = ex; t != null; t = t.getCause()) {
+            String msg = t.getMessage();
+            if (msg != null && msg.contains("sem_metric_dependency")) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public List<SemMetricDependency> listForMetric(Long metricId) {

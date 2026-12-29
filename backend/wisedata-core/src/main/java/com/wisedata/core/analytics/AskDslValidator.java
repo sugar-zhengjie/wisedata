@@ -45,6 +45,7 @@ public class AskDslValidator {
         }
         if (query.getDatasetId() != null) {
             Set<String> allowed = columnWhitelist(query.getDatasetId());
+            normalizeColumnAliases(query, allowed);
             for (String dim : query.getDimensions()) {
                 if (dim != null && !allowed.contains(dim.toLowerCase(Locale.ROOT))) {
                     return ValidationResult.fail("维度列不在白名单: " + dim);
@@ -88,6 +89,45 @@ public class AskDslValidator {
             }
         }
         return allowed;
+    }
+
+    /**
+     * 治疗臂等业务常用别名：catalog 仅有 {@code arm} 时接受规划器写的 {@code treatment_arm}，并改写成实际列名。
+     */
+    private static void normalizeColumnAliases(AnalyticsQuery query, Set<String> allowed) {
+        if (query.getDimensions() != null) {
+            List<String> dims = query.getDimensions();
+            for (int i = 0; i < dims.size(); i++) {
+                dims.set(i, canonicalColumn(dims.get(i), allowed));
+            }
+        }
+        if (query.getFilters() != null) {
+            for (var f : query.getFilters()) {
+                if (f.getColumn() != null) {
+                    f.setColumn(canonicalColumn(f.getColumn(), allowed));
+                }
+            }
+        }
+        if (query.getSeriesField() != null) {
+            query.setSeriesField(canonicalColumn(query.getSeriesField(), allowed));
+        }
+    }
+
+    private static String canonicalColumn(String name, Set<String> allowed) {
+        if (name == null) {
+            return null;
+        }
+        String lower = name.toLowerCase(Locale.ROOT);
+        if (allowed.contains(lower)) {
+            return name;
+        }
+        if ("treatment_arm".equals(lower) && allowed.contains("arm")) {
+            return "arm";
+        }
+        if ("arm".equals(lower) && allowed.contains("treatment_arm")) {
+            return "treatment_arm";
+        }
+        return name;
     }
 
     @Value

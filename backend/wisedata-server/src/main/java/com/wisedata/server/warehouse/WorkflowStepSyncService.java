@@ -15,6 +15,7 @@ import com.wisedata.core.mapper.EtlFlowMapper;
 import com.wisedata.core.mapper.EtlJobRunMapper;
 import com.wisedata.harness.session.HarnessSessionService;
 import com.wisedata.server.bi.BiChartService;
+import com.wisedata.harness.workflow.ConversationChartProbe;
 import com.wisedata.harness.workflow.WorkflowTimelineService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -189,9 +190,9 @@ public class WorkflowStepSyncService {
     private void settleChartStepForFlow(String sessionKey, Long flowId) {
         boolean resumed = harnessSessionService.listMessages(sessionKey).stream()
                 .anyMatch(m -> containsEvent(m, "analytics_resumed"));
-        boolean chart = harnessSessionService.listMessages(sessionKey).stream()
-                .anyMatch(m -> containsEvent(m, "chart_spec"));
-        if (!chart) {
+        List<ConversationMessage> flowMsgs = harnessSessionService.listMessages(sessionKey);
+        boolean chart = ConversationChartProbe.hasChartSinceLastUserMessage(flowMsgs);
+        if (!chart && !ConversationChartProbe.clarifySinceLastUserWithoutChart(flowMsgs)) {
             ChartSpec saved = biChartService.ensureChartSaved(sessionKey);
             chart = saved != null;
         }
@@ -307,10 +308,14 @@ public class WorkflowStepSyncService {
         }
         List<ConversationMessage> messages = harnessSessionService.listMessages(sessionKey);
         boolean resumed = messages.stream().anyMatch(m -> containsEvent(m, "analytics_resumed"));
-        boolean chart = messages.stream().anyMatch(m -> containsEvent(m, "chart_spec"));
+        boolean chart = ConversationChartProbe.hasChartSinceLastUserMessage(messages);
+        boolean clarifyBlocked = ConversationChartProbe.clarifySinceLastUserWithoutChart(messages);
         String etl = stepStatus(steps, "etl_run");
         boolean etlDone = "success".equals(etl) || "skipped".equals(etl);
         if ("running".equals(status) && !etlDone && !resumed && !chart) {
+            return;
+        }
+        if (clarifyBlocked) {
             return;
         }
         if (!chart) {

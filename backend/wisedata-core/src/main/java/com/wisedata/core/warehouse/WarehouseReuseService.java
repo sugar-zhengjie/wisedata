@@ -227,6 +227,7 @@ public class WarehouseReuseService {
         plan.setBiChartDimension(intent.dimension());
         plan.setBiChartMeasure(intent.measure());
         plan.setBiChartSpecified(intent.specified());
+        WarehouseBuildPlanMaps.normalizeDatasetIds(plan);
         return plan;
     }
 

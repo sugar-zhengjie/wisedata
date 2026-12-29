@@ -11,6 +11,7 @@ import com.wisedata.core.analytics.NaturalLanguageAskParser;
 import com.wisedata.core.analytics.FlywheelEventRecorder;
 import com.wisedata.core.analytics.dto.AnalyticsExecution;
 import com.wisedata.core.analytics.dto.AnalyticsQuery;
+import com.wisedata.core.config.AnalyticsProperties;
 import com.wisedata.core.config.AskReadyProperties;
 import com.wisedata.core.warehouse.AnalyticsReadinessService;
 import com.wisedata.core.warehouse.HarnessWorkflowUserIntent;
@@ -57,6 +58,7 @@ public class AnalyticsDispatchPlannerImpl implements AnalyticsDispatchPlanner {
     private final FlywheelEventRecorder flywheelEventRecorder;
     private final MetricAskClarifyService metricAskClarifyService;
     private final ObjectMapper objectMapper;
+    private final AnalyticsProperties analyticsProperties;
 
     @Override
     public boolean appliesTo(RoutedIntent routed) {
@@ -135,6 +137,12 @@ public class AnalyticsDispatchPlannerImpl implements AnalyticsDispatchPlanner {
 
         if (!HarnessWorkflowUserIntent.userExplicitlyBuildWarehouse(userMessage)) {
             if (isFreshUserAsk(request) && !AskWarehousePreferences.autoCreateWarehouse(slots)) {
+                if (delegatePlanToGraph()) {
+                    markSkippedWarehouseSteps(sessionId);
+                    prepareAnalyticsAgentRun(sessionId, userMessage, "问数：Graph 编排…", null);
+                    AskExploreTraceLog.harnessWorkflow(sessionId, "graphPrimary", "lightAsk", "skip harness plan()");
+                    return Optional.empty();
+                }
                 AnalyticsExecution lightPeek = analyticsExecutionService.plan(
                         userMessage, readPreviousQuery(sessionId));
                 if (metricResolved(lightPeek)) {
@@ -174,6 +182,18 @@ public class AnalyticsDispatchPlannerImpl implements AnalyticsDispatchPlanner {
                 prepareAnalyticsAgentRun(sessionId, userMessage, "探索问数：正在查询…", pipelinePeek);
                 return Optional.empty();
             }
+            if (isFreshUserAsk(request) && delegatePlanToGraph()
+                    && metricResolved(pipelinePeek) && !pipelinePeek.isRequiresWarehouse()
+                    && askReadyProperties.isAutoWarehousePipelineAfterAsk()) {
+                prepareAnalyticsAgentRun(sessionId, userMessage, "问数：Graph 编排…", pipelinePeek);
+                AskExploreTraceLog.harnessWorkflow(sessionId, "graphPrimary", "askFirst",
+                        "autoWarehousePipelineAfterAsk; execute before ETL");
+                return Optional.empty();
+            }
+            if (isFreshUserAsk(request) && delegatePlanToGraph()) {
+                AskExploreTraceLog.harnessWorkflow(sessionId, "graphPrimary", "freshAsk",
+                        "warehouse path; plan+execute in graph only");
+            }
         }
 
         String readinessSpan = workflowTraceService.openSpan(sessionId, "planner_readiness", "数据就绪评估",
@@ -208,8 +228,12 @@ public class AnalyticsDispatchPlannerImpl implements AnalyticsDispatchPlanner {
             }
             if (isFreshUserAsk(request)) {
                 workflowTraceService.closeSpan(sessionId, readinessSpan, "success", "check and run", planMeta(decision));
-                AnalyticsExecution planned = analyticsExecutionService.plan(userMessage, readPreviousQuery(sessionId));
-                prepareAnalyticsAgentRun(sessionId, userMessage, "问数：检查通过，正在查询…", planned);
+                if (delegatePlanToGraph()) {
+                    prepareAnalyticsAgentRun(sessionId, userMessage, "问数：Graph 编排…", null);
+                } else {
+                    AnalyticsExecution planned = analyticsExecutionService.plan(userMessage, readPreviousQuery(sessionId));
+                    prepareAnalyticsAgentRun(sessionId, userMessage, "问数：检查通过，正在查询…", planned);
+                }
                 return Optional.empty();
             }
             harnessSessionService.mergeSlots(sessionId, Map.of(
@@ -242,6 +266,11 @@ public class AnalyticsDispatchPlannerImpl implements AnalyticsDispatchPlanner {
                         "轻量问数（已关闭自动建仓）", Map.of("ephemeral", true));
                 return Optional.empty();
             }
+        }
+        if (AskWarehousePreferences.autoCreateWarehouse(slots)) {
+            plannerWorkflowSink.updateStep(sessionId, "readiness", "success", "需建仓后再问数", Map.of());
+            return Optional.of(warehousePlanOrchestrator.respondForAnalyticsPlanner(
+                    decision, userMessage, sessionId));
         }
         plannerWorkflowSink.updateStep(sessionId, "readiness", "success", "前置条件未满足", Map.of());
         return Optional.of(buildPrerequisitesBlockedResponse(sessionId, userMessage, decision, false));
@@ -560,9 +589,32 @@ public class AnalyticsDispatchPlannerImpl implements AnalyticsDispatchPlanner {
     /**
      * 新问题：先 plan 检查维度/指标，能跑则立刻交给 Analytics 执行（含探索问数、无已发布指标）。
      */
+    private boolean delegatePlanToGraph() {
+        return analyticsProperties.isAskWorkflowGraphEnabled();
+    }
+
     private boolean tryCheckAndRunImmediately(AgentRequest request) {
         String sessionId = request.getSessionId();
         String userMessage = request.getUserMessage();
+        if (delegatePlanToGraph()) {
+            Map<String, Object> askSlots = harnessSessionService.getSlots(sessionId);
+            if (!AskWarehousePreferences.autoCreateWarehouse(askSlots)) {
+                harnessSessionService.mergeSlots(sessionId, Map.of("plannerPendingQuestion", userMessage));
+                prepareAnalyticsAgentRun(sessionId, userMessage, "问数：Graph 编排…", null);
+                return true;
+            }
+            if (askReadyProperties.isAutoWarehousePipelineAfterAsk()) {
+                AnalyticsExecution execution = analyticsExecutionService.plan(
+                        userMessage, readPreviousQuery(sessionId));
+                logPlanSnapshot(sessionId, "immediateRun-graph", execution);
+                if (metricResolved(execution) && !execution.isRequiresWarehouse()) {
+                    harnessSessionService.mergeSlots(sessionId, Map.of("plannerPendingQuestion", userMessage));
+                    prepareAnalyticsAgentRun(sessionId, userMessage, "问数：Graph 编排…", execution);
+                    return true;
+                }
+            }
+            return false;
+        }
         AnalyticsExecution execution = analyticsExecutionService.plan(userMessage, readPreviousQuery(sessionId));
         logPlanSnapshot(sessionId, "immediateRun", execution);
         if (!metricResolved(execution)) {

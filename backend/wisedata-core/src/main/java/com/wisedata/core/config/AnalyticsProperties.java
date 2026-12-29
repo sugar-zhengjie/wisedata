@@ -60,6 +60,16 @@ public class AnalyticsProperties {
     /** Plan 之后优先绑定已发布 metricCode（对标 DataBuddy 指标优先） */
     private boolean askMetricFirstEnabled = true;
 
+    /** 问数主路径使用 Alibaba StateGraph（plan + execute）；默认关便于回滚 */
+    private boolean askWorkflowGraphEnabled = true;
+    /** Graph 与 legacy {@code ask()} 双跑对比日志，仅 Graph 结果返回给用户 */
+    private boolean askWorkflowGraphShadow = false;
+    /** 会话 SSE 推送 graph_node 进度（需 askWorkflowGraphEnabled） */
+    private boolean askWorkflowGraphStream = true;
+    /** Graph 澄清 interrupt + 会话槽 checkpoint 恢复 */
+    /** 澄清续答才需要；每节点写 checkpoint 会显著拉长问数耗时。 */
+    private boolean askWorkflowGraphCheckpoint = false;
+
     public int getAskEvidenceMaxTables() {
         return askEvidenceMaxTables > 0 ? askEvidenceMaxTables : exploreLlmMaxTables;
     }

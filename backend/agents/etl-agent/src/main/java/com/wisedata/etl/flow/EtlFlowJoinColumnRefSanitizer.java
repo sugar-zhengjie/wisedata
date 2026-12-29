@@ -164,9 +164,13 @@ public class EtlFlowJoinColumnRefSanitizer {
         if (!(arr instanceof ArrayNode array)) {
             return;
         }
-        for (int i = 0; i < array.size(); i++) {
+        for (int i = array.size() - 1; i >= 0; i--) {
             String fixed = fixColumn(array.get(i).asText(""), available);
-            array.set(i, TextNode.valueOf(fixed));
+            if (!StringUtils.hasText(fixed) || !available.contains(fixed)) {
+                array.remove(i);
+            } else {
+                array.set(i, TextNode.valueOf(fixed));
+            }
         }
     }
 
@@ -182,9 +186,17 @@ public class EtlFlowJoinColumnRefSanitizer {
         if (!(rules instanceof ArrayNode array)) {
             return;
         }
-        for (JsonNode r : array) {
-            if (r instanceof ObjectNode o) {
-                rewriteTextField(o, "column", available);
+        for (int i = array.size() - 1; i >= 0; i--) {
+            JsonNode r = array.get(i);
+            if (!(r instanceof ObjectNode o)) {
+                continue;
+            }
+            String col = o.path("column").asText("");
+            String fixed = fixColumn(col, available);
+            if (!StringUtils.hasText(fixed) || !available.contains(fixed)) {
+                array.remove(i);
+            } else {
+                o.put("column", fixed);
             }
         }
     }
@@ -193,9 +205,17 @@ public class EtlFlowJoinColumnRefSanitizer {
         if (!(conditions instanceof ArrayNode array)) {
             return;
         }
-        for (JsonNode c : array) {
-            if (c instanceof ObjectNode o) {
-                rewriteTextField(o, "column", available);
+        for (int i = array.size() - 1; i >= 0; i--) {
+            JsonNode c = array.get(i);
+            if (!(c instanceof ObjectNode o)) {
+                continue;
+            }
+            String col = o.path("column").asText("");
+            String fixed = fixColumn(col, available);
+            if (!StringUtils.hasText(fixed) || !available.contains(fixed)) {
+                array.remove(i);
+            } else {
+                o.put("column", fixed);
             }
         }
     }
@@ -204,9 +224,16 @@ public class EtlFlowJoinColumnRefSanitizer {
         if (!(orders instanceof ArrayNode array)) {
             return;
         }
-        for (JsonNode o : array) {
-            if (o instanceof ObjectNode obj) {
-                rewriteTextField(obj, "column", available);
+        for (int i = array.size() - 1; i >= 0; i--) {
+            JsonNode o = array.get(i);
+            if (!(o instanceof ObjectNode obj)) {
+                continue;
+            }
+            String fixed = fixColumn(obj.path("column").asText(""), available);
+            if (!StringUtils.hasText(fixed) || !available.contains(fixed)) {
+                array.remove(i);
+            } else {
+                obj.put("column", fixed);
             }
         }
     }
@@ -215,12 +242,20 @@ public class EtlFlowJoinColumnRefSanitizer {
         if (!(aggs instanceof ArrayNode array)) {
             return;
         }
-        for (JsonNode a : aggs) {
-            if (a instanceof ObjectNode o) {
-                String col = o.path("column").asText("");
-                if (!"*".equals(col)) {
-                    rewriteTextField(o, "column", available);
-                }
+        for (int i = array.size() - 1; i >= 0; i--) {
+            JsonNode a = array.get(i);
+            if (!(a instanceof ObjectNode o)) {
+                continue;
+            }
+            String col = o.path("column").asText("");
+            if ("*".equals(col)) {
+                continue;
+            }
+            String fixed = fixColumn(col, available);
+            if (!StringUtils.hasText(fixed) || !available.contains(fixed)) {
+                array.remove(i);
+            } else {
+                o.put("column", fixed);
             }
         }
     }

@@ -24,6 +24,7 @@ export function bubbleMainText(turn: ChatTurn): string {
       || ev.type === 'prerequisites_required'
       || ev.type === 'ask_confirmation_required'
       || ev.type === 'ask_recheck_ok'
+      || ev.type === 'ask_workflow_error'
     ) {
       const detail = eventDetailMessage(ev)
       if (detail && norm(detail) === norm(text)) {
@@ -42,9 +43,13 @@ export function eventsForDisplay(events?: ConversationEvent[]): ConversationEven
   if (!events?.length) {
     return events
   }
+  const draftSucceeded = events.some((e) => e.type === 'etl_draft_created')
   const out: ConversationEvent[] = []
   const seenMsg = new Set<string>()
   for (const ev of events) {
+    if (draftSucceeded && ev.type === 'warehouse_etl_failed') {
+      continue
+    }
     if (ev.type === 'clarification_required' && ev.payload?.reason === 'prerequisites') {
       const dup = events.some(
         (e) => e.type === 'prerequisites_required' && eventDetailMessage(e) === eventDetailMessage(ev),

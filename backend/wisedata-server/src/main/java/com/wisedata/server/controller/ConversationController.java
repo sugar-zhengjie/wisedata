@@ -13,6 +13,9 @@ import com.wisedata.harness.session.ConversationSessionItem;
 import com.wisedata.harness.session.HarnessSessionService;
 import com.wisedata.harness.workflow.WorkflowTimelineService;
 import com.wisedata.harness.workflow.WorkflowTraceService;
+import com.wisedata.core.analytics.graph.AskGraphStreamEvent;
+import com.wisedata.core.analytics.graph.AskWorkflowGraphProgressHolder;
+import com.wisedata.core.config.AnalyticsProperties;
 import com.wisedata.server.warehouse.PlannerResumeService;
 import com.wisedata.server.warehouse.WorkflowPlanRegenerateService;
 import com.wisedata.server.warehouse.WorkflowRoundFocusService;
@@ -26,6 +29,7 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
@@ -47,6 +51,7 @@ public class ConversationController {
     private final WorkflowStepSyncService workflowStepSyncService;
     private final PlannerResumeService plannerResumeService;
     private final WorkflowRoundFocusService workflowRoundFocusService;
+    private final AnalyticsProperties analyticsProperties;
 
     @PostMapping("/sessions")
     public R<ConversationSession> createSession(@RequestParam(defaultValue = "ui") String triggerBy) {
@@ -238,18 +243,47 @@ public class ConversationController {
                         .userMessage(message)
                         .triggerBy(triggerBy)
                         .build();
-                AgentResponse response = orchestratorService.dispatch(request);
+                boolean graphStream = analyticsProperties.isAskWorkflowGraphEnabled()
+                        && analyticsProperties.isAskWorkflowGraphStream();
+                AgentResponse response;
+                if (graphStream) {
+                    response = AskWorkflowGraphProgressHolder.run(
+                            node -> {
+                                try {
+                                    sendGraphNode(emitter, node);
+                                } catch (IOException e) {
+                                    throw new UncheckedIOException(e);
+                                }
+                            },
+                            () -> orchestratorService.dispatch(request));
+                } else {
+                    response = orchestratorService.dispatch(request);
+                }
                 emitter.send(SseEmitter.event().name("message").data(response.getReplyText()));
                 if (response.getEvents() != null) {
                     for (var ev : response.getEvents()) {
+                        if (graphStream && "graph_node".equals(ev.getType())) {
+                            continue;
+                        }
                         emitter.send(SseEmitter.event().name(ev.getType()).data(objectMapper.writeValueAsString(ev.getPayload())));
                     }
                 }
                 emitter.complete();
             } catch (IOException e) {
                 emitter.completeWithError(e);
+            } catch (UncheckedIOException e) {
+                emitter.completeWithError(e.getCause() != null ? e.getCause() : e);
             }
         });
         return emitter;
+    }
+
+    private void sendGraphNode(SseEmitter emitter, AskGraphStreamEvent node) throws IOException {
+        emitter.send(SseEmitter.event().name("graph_node").data(objectMapper.writeValueAsString(Map.of(
+                "nodeId", node.nodeId(),
+                "phase", node.phase(),
+                "clarify", node.clarify(),
+                "durationMs", node.durationMs()
+        ))));
     }
 }

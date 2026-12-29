@@ -8,6 +8,7 @@
 |-------------|------|
 | `ASK` / `PLAN_ONLY` / `READINESS` / `RESUME` | 问数与 Planner |
 | `PLAN_STAGE` | Ask v2 `AskCompilePipeline`、legacy `AnalyticsExecutionService` |
+| `ASK` / `PLAN_ONLY`（Graph） | `AskWorkflowGraph` plan/execute 节点仍经 `AnalyticsExecutionService` + `FlywheelEventRecorder`（与 legacy 同调用点） |
 | `AGENT_CHAIN` | `HarnessAgentChainService` |
 | `ETL_LIFECYCLE` | `EtlCommandHandler` |
 | `INGEST_LIFECYCLE` | `CatalogCommandHandler`、摄取完成 |

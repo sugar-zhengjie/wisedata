@@ -125,6 +125,8 @@ public class HarnessWorkflowCoordinator implements PlannerWorkflowSink {
                         "FULL 运行中", payload);
                 case "etl_run_failed" -> workflowTimelineService.updateStep(sessionId, "etl_run", "failed",
                         String.valueOf(payload.getOrDefault("message", "运行失败")), payload);
+                case "warehouse_etl_failed" -> workflowTimelineService.updateStep(sessionId, "etl_draft", "failed",
+                        String.valueOf(payload.getOrDefault("message", "建仓草案生成失败")), payload);
                 default -> {
                 }
             }

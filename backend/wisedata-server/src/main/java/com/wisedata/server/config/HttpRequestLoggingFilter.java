@@ -2,6 +2,7 @@ package com.wisedata.server.config;
 
 import com.wisedata.common.context.ProjectContextHolder;
 import com.wisedata.common.context.UserContextHolder;
+import com.wisedata.common.i18n.RequestLocaleHolder;
 import com.wisedata.common.observability.RequestMdc;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -49,6 +50,7 @@ public class HttpRequestLoggingFilter extends OncePerRequestFilter {
         String requestId = UUID.randomUUID().toString().replace("-", "").substring(0, 16);
         RequestMdc.putRequestId(requestId);
         response.setHeader("X-Request-Id", requestId);
+        RequestLocaleHolder.set(RequestLocaleHolder.parseAcceptLanguage(request.getHeader("Accept-Language")));
 
         long start = System.nanoTime();
         int status = HttpServletResponse.SC_OK;
@@ -72,6 +74,7 @@ public class HttpRequestLoggingFilter extends OncePerRequestFilter {
                 log.info("HTTP {}", line);
             }
             RequestMdc.clear();
+            RequestLocaleHolder.clear();
         }
     }
 

@@ -22,7 +22,7 @@ Harness 是 **工程 / 问数 / 治理** 三条业务线共享的控制面，支
 4. **意图路由** + **意图校验**
 5. **知识注入** `knowledgePack`
 5b. **建仓桥**（显式关键词：`WarehouseAskBridge`）或 **问数前规划器**（`AnalyticsDispatchPlanner`，见下）
-6. Agent Facade 执行
+6. Agent Facade 执行（问数可选 **Alibaba StateGraph** 子图，见下）
 7. **输出护栏**（凭据样式打码）
 8. **记忆回写** + **Eval 记录** + **`harness_token_usage` 落库**
 
@@ -37,6 +37,19 @@ Harness 是 **工程 / 问数 / 治理** 三条业务线共享的控制面，支
 | **PARTIAL / FULL** | 事件 `warehouse_plan` + `data_not_ready_plan`，置信度达标时自动生成 ETL 草案（`flow_draft_ready`） |
 
 显式「建仓/分层」类问句仍走 `WarehouseAskBridge`，与规划器共用 `WarehousePlanOrchestrator`。
+
+## 问数 StateGraph（`AskWorkflowGraph`，可选）
+
+Harness **控制面不变**（上表 1–5、7–8）；开关打开时 `AskWorkflowGraphOrchestrator` 运行完整 StateGraph（`analytics-agent` 装配）：`boundary` → v2：`intent` → `evidence` → `plan` → `join` → `legacy` → `feasibility` → `execute` → `catalog` → `map_slots` → `events` → `report` → `narrative` → `warehouse` → `finalize`；非 v2：`legacy_plan` → `execute`；澄清/验证走 `map_terminal`。节点委托 `AskCompileGraphSteps` / `AnalyticsExecutionService` / `AskAnalyticsResponseBuilder` 分步方法，与 legacy `ask()` + Facade 等价。
+
+| 配置项 | 默认 | 说明 |
+|--------|------|------|
+| `wisedata.analytics.ask-workflow-graph-enabled` | `true` | 主路径走 Graph |
+| `wisedata.analytics.ask-workflow-graph-shadow` | `false` | Graph 返回 + 后台与 legacy `ask()` 对比日志 |
+| `wisedata.analytics.ask-workflow-graph-stream` | `true` | `/sessions/{key}/stream` 推送 SSE `graph_node` |
+| `wisedata.analytics.ask-workflow-graph-checkpoint` | `true` | 澄清前 `interruptBefore(map_terminal)` + 会话槽 `askGraphCheckpoint`；下轮在 `workflowAwaitingClarify` 时从 `resume_gate`→`evidence` 重跑（合并 `用户补充`），跳过 Intent |
+
+Golden DSL 仍调用 `AnalyticsExecutionService.plan`（与 Graph plan 节点同源）。
 
 配置：
 

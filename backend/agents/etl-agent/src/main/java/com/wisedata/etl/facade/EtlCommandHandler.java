@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.wisedata.common.agent.AgentCommand;
 import com.wisedata.common.agent.AgentCommandTypes;
 import com.wisedata.common.enums.AgentType;
+import com.wisedata.common.i18n.UserFacingMessages;
 import com.wisedata.common.context.ProjectContextHolder;
 import com.wisedata.core.analytics.FlywheelEventRecorder;
 import com.wisedata.core.entity.EtlFlow;
@@ -24,6 +25,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -78,24 +80,40 @@ public class EtlCommandHandler {
             return;
         }
         String flowName = "问数建仓-" + (sessionId != null ? sessionId : "standalone");
-        EtlFlow flow = etlFlowGraphMaterializer.saveWarehouseDraft(
-                plan, question, flowName, sessionId, null, plan.getStartDatasetId());
-        if (StringUtils.hasText(sessionId)) {
-            SessionFlowSlots.track(sessionService, sessionId, flow.getId());
-            FlowAnalyticsQuerySlots.bindQuestion(sessionService, sessionId, flow.getId(), question);
-            sessionService.mergeSlots(sessionId, Map.of(
-                    "plannerPendingQuestion", question,
-                    "plannerFlowId", flow.getId(),
-                    "activeFlowId", flow.getId(),
-                    WorkflowRunCoordinator.SLOT_AWAITING_BUILD_CONFIRM, false));
+        try {
+            EtlFlow flow = etlFlowGraphMaterializer.saveWarehouseDraft(
+                    plan, question, flowName, sessionId, null, plan.getStartDatasetId());
+            if (StringUtils.hasText(sessionId)) {
+                SessionFlowSlots.track(sessionService, sessionId, flow.getId());
+                FlowAnalyticsQuerySlots.bindQuestion(sessionService, sessionId, flow.getId(), question);
+                sessionService.mergeSlots(sessionId, Map.of(
+                        "plannerPendingQuestion", question,
+                        "plannerFlowId", flow.getId(),
+                        "activeFlowId", flow.getId(),
+                        WorkflowRunCoordinator.SLOT_AWAITING_BUILD_CONFIRM, false));
+            }
+            events.add(ConversationEvent.builder()
+                    .type("etl_draft_created")
+                    .payload(Map.of("flowId", flow.getId(), "status", flow.getStatus()))
+                    .build());
+            reply.append("已生成 ETL 草案 #").append(flow.getId()).append("。\n");
+            flywheelEventRecorder.recordEtlLifecycle(sessionId, "materialize_draft", true,
+                    Map.of("flowId", flow.getId()));
+        } catch (RuntimeException ex) {
+            String userMessage = UserFacingMessages.etlMaterializeFailed(ex);
+            log.warn("ETL materialize_draft failed session={}: {}", sessionId, ex.getMessage());
+            Map<String, Object> failPayload = new LinkedHashMap<>();
+            failPayload.put("message", userMessage);
+            failPayload.put("commandType", AgentCommandTypes.ETL_MATERIALIZE_DRAFT);
+            failPayload.put("retryable", true);
+            events.add(ConversationEvent.builder()
+                    .type("warehouse_etl_failed")
+                    .payload(failPayload)
+                    .build());
+            reply.append(userMessage).append("\n");
+            flywheelEventRecorder.recordEtlLifecycle(sessionId, "materialize_draft", false,
+                    Map.of("error", ex.getMessage() == null ? ex.getClass().getSimpleName() : ex.getMessage()));
         }
-        events.add(ConversationEvent.builder()
-                .type("etl_draft_created")
-                .payload(Map.of("flowId", flow.getId(), "status", flow.getStatus()))
-                .build());
-        reply.append("已生成 ETL 草案 #").append(flow.getId()).append("。\n");
-        flywheelEventRecorder.recordEtlLifecycle(sessionId, "materialize_draft", true,
-                Map.of("flowId", flow.getId()));
     }
 
     private void handleSubmit(AgentCommand command, String sessionId,

@@ -26,6 +26,7 @@ export function turnOffersAskActions(turn: ChatTurn): boolean {
     || types.has('clarification_required')
     || types.has('ask_confirmation_required')
     || types.has('ask_recheck_ok')
+    || types.has('ask_workflow_error')
   ) {
     return true
   }
@@ -42,6 +43,7 @@ export function eventOffersAskButtons(events?: ConversationEvent[]): boolean {
       e.type === 'ask_follow_up'
       || e.type === 'prerequisites_required'
       || (e.type === 'clarification_required' && e.payload?.reason === 'metric_not_matched')
-      || e.type === 'ask_confirmation_required',
+      || e.type === 'ask_confirmation_required'
+      || e.type === 'ask_workflow_error',
   )
 }
