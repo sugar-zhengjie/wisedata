@@ -89,9 +89,12 @@ SET @sql := IF(@col = 0,
 PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 
 -- --- schema-migration-etl-flow-last-planning-message.sql ---
--- ETL 鏈€杩戜竴娆?AI 鏋勫浘/娓呮礂鐩爣锛堜究浜庣敾甯冧笂淇敼鍚庨噸鏂扮敓鎴愶級
-ALTER TABLE etl_flow
-    ADD COLUMN last_planning_message TEXT NULL COMMENT '鏈€杩戜竴娆℃竻娲楄鍒掕緭鍏? AFTER chat_session_key;
+SET @col := (SELECT COUNT(*) FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'etl_flow' AND COLUMN_NAME = 'last_planning_message');
+SET @sql := IF(@col = 0,
+    'ALTER TABLE etl_flow ADD COLUMN last_planning_message TEXT NULL COMMENT ''最近一次清洗规划输入'' AFTER chat_session_key',
+    'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 
 -- --- schema-migration-bi-report.sql ---
 CREATE TABLE IF NOT EXISTS bi_report (
@@ -119,8 +122,12 @@ CREATE TABLE IF NOT EXISTS bi_report (
 
 
 -- --- schema-migration-bi-dashboard-item-chart-type.sql ---
-ALTER TABLE bi_dashboard_item
-    ADD COLUMN chart_type VARCHAR(32) NULL AFTER col_span;
+SET @col := (SELECT COUNT(*) FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'bi_dashboard_item' AND COLUMN_NAME = 'chart_type');
+SET @sql := IF(@col = 0,
+    'ALTER TABLE bi_dashboard_item ADD COLUMN chart_type VARCHAR(32) NULL AFTER col_span',
+    'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 
 
 -- --- schema-migration-bi-workflow-run.sql ---
@@ -814,21 +821,23 @@ SET @sql := IF(@t > 0 AND @i = 0, 'ALTER TABLE harness_eval_golden ADD UNIQUE KE
 PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 
 -- --- schema-migration-project-etl-auto-approve.sql ---
--- 椤圭洰绾?ETL 鑷姩瀹℃壒锛氬紑鍚悗 submit 鍗宠鍚屽鎵归€氳繃骞惰Е鍙?FULL 杩愯
-USE wise_data;
-
-ALTER TABLE platform_project
-    ADD COLUMN etl_auto_approve TINYINT(1) NOT NULL DEFAULT 0
-        COMMENT '1=ETL 鎻愪氦鍚庤嚜鍔ㄥ鎵瑰苟 FULL 杩愯' AFTER enabled;
+SET @col := (SELECT COUNT(*) FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'platform_project' AND COLUMN_NAME = 'etl_auto_approve');
+SET @sql := IF(@col = 0,
+    'ALTER TABLE platform_project ADD COLUMN etl_auto_approve TINYINT(1) NOT NULL DEFAULT 0 COMMENT ''1=ETL 提交后自动审批并 FULL 运行'' AFTER enabled',
+    'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 
 -- --- schema-migration-conversation-session-title.sql ---
--- 鎱ф暟鍔╂墜浼氳瘽鏄剧ず鍚嶇О锛堝彲缂栬緫锛涢鏉＄敤鎴锋秷鎭彲鑷姩濉厖锛?
-USE wise_data;
+SET @col := (SELECT COUNT(*) FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'conversation_session' AND COLUMN_NAME = 'title');
+SET @sql := IF(@col = 0,
+    'ALTER TABLE conversation_session ADD COLUMN title VARCHAR(256) NULL COMMENT ''会话名称'' AFTER trigger_by',
+    'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 
-ALTER TABLE conversation_session
-    ADD COLUMN title VARCHAR(256) NULL COMMENT '浼氳瘽鍚嶇О' AFTER trigger_by;
-
--- --- schema-migration-semantic-osi.sql --- (see schema-migration-semantic-osi.sql)
+-- --- schema-migration-semantic-osi.sql ---
+-- Semantic OSI: derived datasets, metric dependencies, model runs, metric expression extensions
 CREATE TABLE IF NOT EXISTS sem_derived_dataset (
     id BIGINT PRIMARY KEY AUTO_INCREMENT,
     project_id BIGINT NOT NULL DEFAULT 1,
@@ -838,7 +847,7 @@ CREATE TABLE IF NOT EXISTS sem_derived_dataset (
     definition_json JSON NULL,
     source_refs_json JSON NULL,
     materialized_dataset_id BIGINT NULL,
-    derived_dataset_id BIGINT NULL,
+    derived_dataset_id BIGINT NULL COMMENT 'parent derived dataset for layered models',
     origin VARCHAR(32) NOT NULL DEFAULT 'MANUAL',
     description TEXT NULL,
     confidence DOUBLE NULL,

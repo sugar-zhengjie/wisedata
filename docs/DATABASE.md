@@ -66,6 +66,9 @@ mysql -u root -p wise_data < schema-migrations-v1.0.sql
 | 飞轮 | `analytics_ask_event`、`flywheel_insight`、Golden 回归、`gov_approval.payload_json`、Insight 动作与审计 |
 | 治理 / 平台 | 指标建模与数仓规划、DQ 监控、IAM RBAC、**多项目 project_id**、`etl_auto_approve` |
 | 助手 | `conversation_session.title` |
+| 语义 OSI | `sem_derived_dataset`、`sem_metric_dependency`、`sem_model_run`、`sem_metric` 表达式扩展 |
+
+业务库增量**仅**维护 **`schema-migrations-v1.0.sql`**（不再保留独立的 `schema-migration-*.sql` 分段文件）。
 
 基础表结构在 **`schema-wise_data-base.sql`**；勿与增量重复手工建表。可选开发脚本见 `db/manual/`（如 `seed-copy-terms-project-1-to-2.sql`）。
 

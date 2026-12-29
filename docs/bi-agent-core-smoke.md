@@ -1,6 +1,6 @@
 # BI Agent-Core 冒烟（pharma demo）
 
-在执行 `schema-migration-bi-report-provenance.sql`（或 `schema-migrations-v1.0.sql`）后：
+在执行 `schema-migrations-v1.0.sql`（含 `bi_report.provenance_json` 等 analytics-suite 小节）后：
 
 1. 工作台问数：选 pharma 项目，问 [`deploy/fixtures/pharma-demo-ods/QUESTIONS.md`](../deploy/fixtures/pharma-demo-ods/QUESTIONS.md) 中一题（建议含「人数」或已发布指标）。
 2. 确认回复含 `ask_trust` / 图表；打开 BI **报表**，点 **溯源**，可见 SQL 与指标/数据集标签。

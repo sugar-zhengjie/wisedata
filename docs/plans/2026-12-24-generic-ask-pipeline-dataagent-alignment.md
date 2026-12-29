@@ -10,7 +10,7 @@
 
 ## Global Constraints
 
-- 生产问数 **禁止** Agent/LLM **直出可执行 SQL 字符串**；LLM 只产 **结构化 DSL**（`AnalyticsQuery` / `ExplorePlan`），SQL 仅经 `SemanticQueryCompiler` / `AnalyticsSqlCompiler` / 白名单 `exploreSqlOverride` 校验后编译（延续 [`2026-03-18-analytics-trust-nl2dsl-p0-p2.md`](./2026-03-18-analytics-trust-nl2dsl-p0-p2.md)）。
+- 生产问数 **禁止** Agent/LLM **直出可执行 SQL 字符串**；LLM 只产 **结构化 DSL**（`AnalyticsQuery` / `ExplorePlan`），SQL 仅经 `SemanticQueryCompiler` / `AnalyticsSqlCompiler` / 白名单 `exploreSqlOverride` 校验后编译（延续 Harness / `ask_trust` 可信面板约束，见 [`docs/architecture/harness.md`](../architecture/harness.md)）。
 - 所有检索结果必须 **∩ 项目白名单**（`projectId`、`DsDatasetColumn`、`SemMetric` 已 `PUBLISHED`）。
 - **不得**在 `AnalyticsExecutionService` 新增「一题一类」Planner；医药 demo 金标迁入 **Flywheel Golden / Harness DSL Golden**。
 - 主路径 HTTP **同步** 只到 `chart_spec` + `ask_trust`；**入仓、看板 compose** 保持 **@Async**，禁止 `workflow-steps` 轮询重复 `execute`。
@@ -212,6 +212,6 @@ flowchart TD
 
 ## 相关文档
 
-- 仓库内可信问数：[`2026-03-18-analytics-trust-nl2dsl-p0-p2.md`](./2026-03-18-analytics-trust-nl2dsl-p0-p2.md)
+- 仓库内可信问数与 Harness：[`docs/architecture/harness.md`](../architecture/harness.md)
 - 四支柱语义：[`docs/architecture/platform-four-pillars.md`](../architecture/platform-four-pillars.md)
 - 外部参考：[DataAgent README](https://github.com/spring-ai-alibaba/DataAgent) · [ARCHITECTURE.md](https://github.com/spring-ai-alibaba/DataAgent/blob/main/docs/ARCHITECTURE.md)
