@@ -22,9 +22,10 @@ Harness 是 **工程 / 问数 / 治理** 三条业务线共享的控制面，支
 4. **意图路由** + **意图校验**
 5. **知识注入** `knowledgePack`
 5b. **建仓桥**（显式关键词：`WarehouseAskBridge`）或 **问数前规划器**（`AnalyticsDispatchPlanner`，见下）
-6. Agent Facade 执行（问数可选 **Alibaba StateGraph** 子图，见下）
+6. Agent Facade 执行（问数：**Alibaba StateGraph** 或 legacy `ask()`，见下，互斥）
 7. **输出护栏**（凭据样式打码）
-8. **记忆回写** + **Eval 记录** + **`harness_token_usage` 落库**
+8. **`HarnessAgentLoopRunner`**：`HarnessAgentChainService.maybeChainAfter` 执行问数返回中的 ETL 命令（`etl.materialize_draft` → 可选审批 → FULL）
+9. **记忆回写** + **Eval 记录** + **`harness_token_usage` 落库**
 
 ## 问数前规划器（Analytics → 就绪 → ETL → 再问数）
 
@@ -38,23 +39,54 @@ Harness 是 **工程 / 问数 / 治理** 三条业务线共享的控制面，支
 
 显式「建仓/分层」类问句仍走 `WarehouseAskBridge`，与规划器共用 `WarehousePlanOrchestrator`。
 
-## 问数 StateGraph（`AskWorkflowGraph`，可选）
+## 问数 StateGraph（`AskWorkflowGraph`）
 
-Harness **控制面不变**（上表 1–5、7–8）；开关打开时 `AskWorkflowGraphOrchestrator` 运行完整 StateGraph（`analytics-agent` 装配）：`boundary` → v2：`intent` → `evidence` → `plan` → `join` → `legacy` → `feasibility` → `execute` → `catalog` → `map_slots` → `events` → `report` → `narrative` → `warehouse` → `finalize`；非 v2：`legacy_plan` → `execute`；澄清/验证走 `map_terminal`。节点委托 `AskCompileGraphSteps` / `AnalyticsExecutionService` / `AskAnalyticsResponseBuilder` 分步方法，与 legacy `ask()` + Facade 等价。
+Harness **控制面不变**（上表 1–5、7–9）；`wisedata.analytics.ask-workflow-graph-enabled=true`（默认）时，问数 **仅**走 Graph，**不会**与 legacy `AnalyticsExecutionService.ask()` 并行执行同一轮（除非 `ask-workflow-graph-shadow=true` 做后台对比）。
+
+### 代码位置
+
+| 模块 | 类 / 配置 |
+|------|-----------|
+| `backend/agents/analytics-agent` | `AnalyticsAgentFacade` 入口分支；`AskWorkflowGraphFactory` 构图；`AskWorkflowGraphOrchestrator` 调用 `CompiledGraph`；`AskWorkflowFacadeGraphNodes` / `AskAnalyticsResponseBuilder` 终段（事件、`warehouse` 建仓命令） |
+| `backend/wisedata-core` | `AskWorkflowGraphState`、`AskCompileGraphSteps`、规划/执行委托 |
+| `backend/wisedata-server` | `AnalyticsDispatchPlannerImpl`（Graph 开启时跳过 Harness 内重复 `plan()`，先问数再建仓）；`ConversationController` SSE `graph_node` |
+| 配置 | `application.yml` → `wisedata.analytics.ask-workflow-graph-*` |
+
+### 节点拓扑（成功路径）
+
+`resume_gate` → `boundary` →（v2）`intent` → `evidence` → `plan` → `join` → `legacy` → `feasibility` → `execute` → `catalog` → `map_slots` → `events` → `report` → `narrative` → `warehouse` → `finalize` → END  
+
+（非 v2：`legacy_plan` → `execute`；澄清 / 校验结束走 `map_terminal` → END。）
+
+`warehouse` 节点在问数成功后按会话槽 `askAutoCreateWarehouse` 与 `PostAskWarehousePlanSupport` 生成 `etl.materialize_draft` 命令（写入 `AgentResponse.commands` 与 `warehouse_etl_command` 事件；Agent 链侧已 **去重** 只执行一次 materialize）。
+
+### Checkpoint 与线程
+
+| 机制 | 说明 |
+|------|------|
+| `interruptBefore(map_terminal)` | 澄清路径在 `map_terminal` 前中断，槽位 `askGraphCheckpoint` 保存续答上下文 |
+| `AskGraphCheckpointService.resolveGraphThreadId` | 新问按 `workflowRunId` 隔离 MemorySaver；澄清续答复用 `graphThreadId` |
+| 性能 | `ask-workflow-graph-checkpoint=false`（默认）时不逐节点写 MemorySaver；仅多轮澄清续答建议开 `true` |
+
+### 配置项（`wisedata.analytics`）
 
 | 配置项 | 默认 | 说明 |
 |--------|------|------|
-| `wisedata.analytics.ask-workflow-graph-enabled` | `true` | 主路径走 Graph |
-| `wisedata.analytics.ask-workflow-graph-shadow` | `false` | Graph 返回 + 后台与 legacy `ask()` 对比日志 |
-| `wisedata.analytics.ask-workflow-graph-stream` | `true` | `/sessions/{key}/stream` 推送 SSE `graph_node` |
-| `wisedata.analytics.ask-workflow-graph-checkpoint` | `true` | 澄清前 `interruptBefore(map_terminal)` + 会话槽 `askGraphCheckpoint`；下轮在 `workflowAwaitingClarify` 时从 `resume_gate`→`evidence` 重跑（合并 `用户补充`），跳过 Intent |
+| `ask-workflow-graph-enabled` | `true` | 主路径走 Graph；`false` 时回退 Facade `ask()` |
+| `ask-workflow-graph-shadow` | `false` | `true` 时 Graph 返回后后台再跑 legacy `ask()` 打对比日志 |
+| `ask-workflow-graph-stream` | `true` | `GET .../stream` 推送 SSE `graph_node`（`ConversationController`） |
+| `ask-workflow-graph-checkpoint` | `false` | 澄清续答 + MemorySaver；开启会显著增加耗时 |
 
-Golden DSL 仍调用 `AnalyticsExecutionService.plan`（与 Graph plan 节点同源）。
+问数相关事件（工作台）：`graph_node`、`ask_workflow_error`（编排失败，中文文案）、`warehouse_etl_failed` / `etl_draft_created`（建仓链；同轮草案成功时前端不展示失败卡）。
 
-配置：
+Golden DSL 评测仍调用 `AnalyticsExecutionService.plan`（与 Graph `plan` 节点同源）。
 
-- `wisedata.ask.planner-enabled-for-analytics`（默认 `true`）
-- `wisedata.ask.auto-resume-after-etl`（默认 `true`）：流程 `FULL` 成功且 `etl_flow.source_session_key` 匹配时，由 `PlannerResumeService` 触发 `dispatchPlannerResume`，并发出 `analytics_resumed` 事件。
+### 问数前规划器 + 自动入仓（`wisedata.ask`）
+
+- `planner-enabled-for-analytics`（默认 `true`）
+- `auto-warehouse-pipeline-after-ask`（默认 `true`）：问数成功后再走 ETL 构图（经 Harness Agent 链，非 `server-warehouse-pipeline` 直跑）
+- `auto-resume-after-etl`（默认 `true`）：流程 `FULL` 成功且 `etl_flow.source_session_key` 匹配时，由 `PlannerResumeService` 续跑原问数，事件 `analytics_resumed`
+- 会话槽 `askAutoCreateWarehouse`：前端「自动入仓」；关闭则跳过 Agent 链 ETL 与 `PostAskWarehousePlanSupport` 下发的建仓命令
 
 ## 问数分析 Toolkit（SQL / 画像 / 透视）
 

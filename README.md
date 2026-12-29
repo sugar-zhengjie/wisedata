@@ -107,9 +107,10 @@ Golden 用例、Agent 跑批成功率与 Token 统计。
 
 ## 核心亮点
 
-- **问数即交付**：`/workbench` 多轮对话、SSE、事件卡（图表 / 澄清 / 建仓确认）。六大 Specialist Agent：ETL、问数、语义、目录、治理、多模态。
-- **可信问数管线**：`AskCompilePipeline` — 意图 → 证据包（Schema 召回 Top-N + 分数）→ Plan / JOIN 规划 → `AskDslValidator` → 只读执行。失败时区分「大模型失败 / 字段缺失 / 低置信度表歧义」等澄清类型。
-- **问数驱动建仓**：`AnalyticsReadinessService` 输出 REUSE / CLARIFY / PARTIAL / FULL；FULL 成功后按会话续跑问数。
+- **问数即交付**：`/workbench` 多轮对话、SSE、事件卡（图表 / 澄清 / 建仓确认 / `graph_node` / 建仓失败提示）。六大 Specialist Agent：ETL、问数、语义、目录、治理、多模态。
+- **问数 StateGraph（默认开启）**：Spring AI Alibaba `StateGraph` 编排问数（`AskWorkflowGraphOrchestrator`），与 legacy `AnalyticsExecutionService.ask()` **二选一**（`ask-workflow-graph-enabled`）。节点经 `AskCompileGraphSteps` / `AskAnalyticsResponseBuilder` 与旧路径等价；详见 [docs/architecture/harness.md](docs/architecture/harness.md#问数-stategraphaskworkflowgraph)。
+- **可信问数管线**：`AskCompilePipeline` — 意图 → 证据包（Schema 召回 Top-N + 分数）→ Plan / JOIN 规划 → `AskDslValidator` → 只读执行。失败时区分「大模型失败 / 字段缺失 / 低置信度表歧义」等澄清类型；Graph 异常以事件 `ask_workflow_error` 返回中文说明。
+- **问数驱动建仓**：`AnalyticsReadinessService` 输出 REUSE / CLARIFY / PARTIAL / FULL；问数成功后由 **Harness Agent 链** 下发 `etl.materialize_draft`（需会话开启「自动入仓」），失败事件 `warehouse_etl_failed`；FULL 成功后按会话续跑问数。
 - **分层数仓 + AI 清洗**：物理表 `{projectCode}_{layer}_{code}`；规划、画布 ETL、审批后运行并登记血缘。
 - **数据飞轮**：问数/ETL 事件 → Insight 规则 → Golden 回归（Harness）。
 - **治理与安全**：质量门禁、资产目录、Guardrails、项目 RBAC、三要素确认。
@@ -120,10 +121,11 @@ Golden 用例、Agent 跑批成功率与 Token 统计。
 
 ```
 浏览器 / REST
-    → wisedata-server
-        → HarnessDispatchPipeline（护栏 · 上下文 · 路由 · 知识注入）
+    → wisedata-server（ConversationController · AnalyticsDispatchPlannerImpl）
+        → HarnessDispatchPipeline（护栏 · 上下文 · 路由 · 知识注入 · Agent 链）
             → agents/* Facade
-                → wisedata-core 域服务
+                → analytics-agent：AskWorkflowGraphOrchestrator（StateGraph，可关）
+                → wisedata-core 域服务（AskCompilePipeline · 数仓规划）
 ```
 
 | 目录 | 内容 |

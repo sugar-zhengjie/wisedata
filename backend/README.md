@@ -13,3 +13,5 @@ mvn test
 ```
 
 依赖关系见根 `pom.xml` 注释。
+
+**问数 StateGraph**（Spring AI Alibaba Graph）：`agents/analytics-agent`（`AskWorkflowGraphFactory`、`AskWorkflowGraphOrchestrator`），开关 `wisedata.analytics.ask-workflow-graph-enabled`；架构说明见仓库根 [docs/architecture/harness.md](../docs/architecture/harness.md#问数-stategraphaskworkflowgraph)。
