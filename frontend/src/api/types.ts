@@ -624,6 +624,11 @@ export interface BiChartCard {
   query?: AnalyticsQuery
   cronExpr?: string
   error?: string
+  provenance?: AnalyticsProvenance
+  sql?: string
+  compareSql?: string
+  dataSourceKind?: 'PUBLISHED_METRIC' | 'EXPLORE_DSL' | 'EXPLORE_SQL_OVERRIDE'
+  degradeCode?: string
 }
 
 export interface BiDashboard {
@@ -731,11 +736,27 @@ export interface CatVolume {
   storageUri: string
 }
 
+export interface SemDerivedDataset {
+  id?: number
+  code: string
+  name: string
+  definitionKind?: string
+  definitionJson?: string
+  sourceRefsJson?: string
+  materializedDatasetId?: number
+  derivedDatasetId?: number
+  origin?: string
+  status?: string
+}
+
 export interface SemMetric {
   id?: number
   code: string
   name: string
   formula?: string
+  expressionKind?: string
+  expressionJson?: string
+  derivedDatasetId?: number
   metricType?: string
   aggFn?: string
   baseMetricId?: number

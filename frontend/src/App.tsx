@@ -35,6 +35,8 @@ import SemanticDimensionsPage from './pages/SemanticDimensionsPage'
 import SemanticEntitiesPage from './pages/SemanticEntitiesPage'
 import SemanticBindingsPage from './pages/SemanticBindingsPage'
 import SemanticDiscoverPage from './pages/SemanticDiscoverPage'
+import SemanticDerivedDatasetsPage from './pages/SemanticDerivedDatasetsPage'
+import SemanticAttributionPage from './pages/SemanticAttributionPage'
 import GovernanceApprovalsPage from './pages/GovernanceApprovalsPage'
 import PlatformJobsPage from './pages/PlatformJobsPage'
 import HarnessEvalPage from './pages/HarnessEvalPage'
@@ -94,6 +96,8 @@ export default function App() {
           <Route path="semantic/entities" element={<SemanticEntitiesPage />} />
           <Route path="semantic/bindings" element={<SemanticBindingsPage />} />
           <Route path="semantic/discover" element={<SemanticDiscoverPage />} />
+          <Route path="semantic/derived-datasets" element={<SemanticDerivedDatasetsPage />} />
+          <Route path="semantic/attribution" element={<SemanticAttributionPage />} />
           <Route path="warehouse/planning" element={<WarehousePlanningPage />} />
           <Route path="warehouse/ods-to-dwd" element={<WarehouseOdsToDwdPage />} />
           <Route path="standards" element={<DataStandardsPage />} />

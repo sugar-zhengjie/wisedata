@@ -71,10 +71,9 @@ class AdHocExplorePlannerTest {
 
         assertThat(plan).isPresent();
         assertThat(plan.get().query().getDimensions()).containsExactly("ecog");
-        assertThat(plan.get().query().getFilters()).anyMatch(
-                f -> "treatment_arm".equals(f.getColumn()) && "Treatment".equals(f.getValue()));
+        assertThat(plan.get().query().getFilters()).isEmpty();
         assertThat(plan.get().query().getAdHocMeasures()).hasSize(1);
-        assertThat(plan.get().query().getDimensionGroupExprs()).containsKey("ecog");
+        assertThat(plan.get().query().getDimensionGroupExprs()).isEmpty();
     }
 
     private static final String Q5_AE_ONLY =
@@ -95,8 +94,32 @@ class AdHocExplorePlannerTest {
 
         assertThat(plan).isPresent();
         assertThat(plan.get().query().getDimensions()).containsExactly("ae_soc");
-        assertThat(plan.get().query().getAdHocMeasures()).anyMatch(m -> "ae_report_cnt".equals(m.getAlias()));
+        assertThat(plan.get().query().getAdHocMeasures()).anyMatch(m -> m.getAlias().startsWith("count_rows"));
         assertThat(plan.get().query().getLimit()).isEqualTo(10);
+    }
+
+    private static final String Q17_IMBRAVE =
+            "按 **Child-Pugh A vs B** 分层，比较两臂的 **客观缓解率**（`objective_response = 1`）。";
+
+    @Test
+    void plansPharmaQuestion17ImbraveOrrByChildPughAndArm() {
+        DsDataset ds = new DsDataset();
+        ds.setId(77L);
+        ds.setCode("test_ods_imbrave150_simulated");
+        ds.setName("imbrave150");
+        ds.setLayer("ODS");
+        when(datasetService.listWarehouseSemantic()).thenReturn(List.of(ds));
+        when(datasetService.listColumnsForAnalytics(77L)).thenReturn(columnList(new String[] {
+                "patient_id", "arm", "child_pugh_class", "objective_response"
+        }));
+
+        Optional<ExplorePlan> plan = planner.tryPlan(Q17_IMBRAVE, null);
+
+        assertThat(plan).isPresent();
+        assertThat(plan.get().query().getDimensions()).containsExactly("child_pugh_class", "arm");
+        assertThat(plan.get().query().getFilters()).noneMatch(f -> "objective_response".equals(f.getColumn()));
+        assertThat(plan.get().query().getAdHocMeasures()).anyMatch(m ->
+                m.getAlias().startsWith("ratio_") && m.getSqlExpr().contains("objective_response"));
     }
 
     @Test

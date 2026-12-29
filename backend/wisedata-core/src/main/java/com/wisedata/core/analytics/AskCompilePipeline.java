@@ -9,9 +9,11 @@ import com.wisedata.core.analytics.dto.AskEvidencePack;
 import com.wisedata.core.analytics.dto.AskFeasibilityOutcome;
 import com.wisedata.core.analytics.dto.AskIntent;
 import com.wisedata.core.analytics.dto.AskIntentKind;
+import com.wisedata.core.analytics.dto.AskPlanAttempt;
 import com.wisedata.core.analytics.dto.AskRunOptions;
 import com.wisedata.core.analytics.dto.ExplorePlan;
 import com.wisedata.core.analytics.dto.SlotFillResult;
+import com.wisedata.core.config.AnalyticsProperties;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -33,10 +35,13 @@ public class AskCompilePipeline {
     private final AskDslValidator askDslValidator;
     private final AskFeasibilityService askFeasibilityService;
     private final AnalyticsAskPreflightService preflightService;
-    private final MetricAskClarifyService metricAskClarifyService;
+    private final AskCompileDiagnosticService askCompileDiagnosticService;
+    private final AnalyticsProperties analyticsProperties;
     private final AnalyticsProvenanceAssembler provenanceAssembler;
     private final FlywheelEventRecorder flywheelEventRecorder;
     private final LegacyExplorePlannerChain legacyExplorePlannerChain;
+    private final MetricFirstPlanner metricFirstPlanner;
+    private final AskJoinPlanService askJoinPlanService;
 
     public AnalyticsExecution plan(AskCompileContext ctx) {
         AskExploreTraceLog.pipeline("start", "v2 questionLen="
@@ -51,31 +56,60 @@ public class AskCompilePipeline {
                 : ctx.getQuestion();
         AskEvidencePack pack = evidencePackBuilder.build(workQuestion);
         if (!StringUtils.hasText(pack.getCatalogText()) || !pack.getCatalogText().contains("表 ")) {
-            return clarify(workQuestion, FlywheelPlanStage.RAG_EMPTY,
-                    "未找到数仓 Schema 索引，请先在数据集中重建表结构向量。",
-                    List.of());
+            return clarifyWithDiagnostic(workQuestion, pack, AskPlanAttempt.Status.OK, null, null, false, false,
+                    metricCandidates(pack));
         }
         String validationFeedback = null;
+        String lastValidationError = null;
+        AskPlanAttempt.Status lastPlanStatus = AskPlanAttempt.Status.JSON_EMPTY;
+        String planDetail = null;
         Optional<AnalyticsQuery> planned = Optional.empty();
         for (int attempt = 0; attempt < 3; attempt++) {
-            planned = askPlanService.plan(intent, pack, ctx.getPrevious(), validationFeedback);
-            if (planned.isEmpty()) {
+            AskPlanAttempt planAttempt = askPlanService.plan(intent, pack, ctx.getPrevious(), validationFeedback);
+            lastPlanStatus = planAttempt.status();
+            planDetail = planAttempt.detail();
+            if (planAttempt.query().isEmpty()) {
                 break;
             }
-            AskDslValidator.ValidationResult vr = askDslValidator.validate(planned.get());
+            AnalyticsQuery adjusted = metricFirstPlanner.apply(planAttempt.query().get(), pack, workQuestion);
+            AskDslValidator.ValidationResult vr = askDslValidator.validate(adjusted);
             if (vr.isValid()) {
+                planned = Optional.of(adjusted);
                 break;
             }
             validationFeedback = vr.getErrorMessage();
+            lastValidationError = validationFeedback;
             AskExploreTraceLog.pipeline("plan-retry", trim(validationFeedback));
-            planned = Optional.empty();
         }
-        if (planned.isEmpty()) {
+        if (planned.isEmpty() && pack.getTables() != null && pack.getTables().size() >= 2) {
+            AskPlanAttempt joinAttempt = askJoinPlanService.planJoin(intent, pack, ctx.getPrevious(), validationFeedback);
+            if (joinAttempt.query().isPresent()) {
+                AnalyticsQuery joinQuery = joinAttempt.query().get();
+                AskDslValidator.ValidationResult jv = askDslValidator.validate(joinQuery);
+                if (jv.isValid()) {
+                    planned = Optional.of(joinQuery);
+                    AskExploreTraceLog.pipeline("join-plan", "validated");
+                } else {
+                    lastValidationError = jv.getErrorMessage();
+                    lastPlanStatus = joinAttempt.status();
+                    planDetail = jv.getErrorMessage();
+                    AskExploreTraceLog.pipeline("join-plan", "invalid " + trim(jv.getErrorMessage()));
+                }
+            } else if (joinAttempt.status() != AskPlanAttempt.Status.SKIPPED_POLICY
+                    && joinAttempt.status() != AskPlanAttempt.Status.SKIPPED_DISABLED) {
+                lastPlanStatus = joinAttempt.status();
+                planDetail = joinAttempt.detail();
+            }
+        }
+        boolean legacyEnabled = analyticsProperties.isLegacyExplorePlanners();
+        boolean legacyHit = false;
+        if (planned.isEmpty() && legacyEnabled) {
             planned = tryLegacyExplorePlan(workQuestion, ctx.getPrevious());
+            legacyHit = planned.isPresent();
         }
         if (planned.isEmpty()) {
-            String msg = "未能生成可执行的问数方案（DSL）。请补充表名、指标或过滤条件。";
-            return clarify(workQuestion, FlywheelPlanStage.PLAN_EMPTY, msg, metricCandidates(pack));
+            return clarifyWithDiagnostic(workQuestion, pack, lastPlanStatus, planDetail, lastValidationError,
+                    legacyEnabled, legacyHit, metricCandidates(pack));
         }
         AnalyticsQuery query = planned.get();
         AskRunOptions opts = ctx.optionsOrNone();
@@ -91,6 +125,7 @@ public class AskCompilePipeline {
         SlotFillResult ready = SlotFillResult.ready(query);
         var dq = preflightService.check(query.getDatasetId());
         AnalyticsExecution result = fromReady(ready, dq, pack);
+        result.setDataSourceKind(AnalyticsDataSourceKindResolver.fromQuery(query));
         result.setRequiresWarehouse(feas.requiresWarehouse() || intent.isRequiresWarehouseHint());
         result.setFeasibilityOutcome(feas.outcome().name());
         if (feas.outcome() == AskFeasibilityOutcome.NEEDS_WAREHOUSE) {
@@ -134,15 +169,38 @@ public class AskCompilePipeline {
         AnalyticsExecution execution = new AnalyticsExecution();
         execution.setClarify(true);
         execution.setSuccess(false);
-        execution.setMessage(message);
         execution.setCandidates(candidates == null ? List.of() : candidates);
-        List<String> cands = execution.getCandidates();
-        String detail = metricAskClarifyService.formatUserMessage(question, cands);
-        execution.setUserMessage(detail);
-        execution.setMessage(detail);
+        execution.setUserMessage(message);
+        execution.setMessage(message);
         execution.setDegradeCode(AnalyticsDegradeCode.NONE);
         AskExploreTraceLog.pipeline("clarify", trim(message));
         flywheelEventRecorder.recordPlanStage(question, planStage, execution);
+        return execution;
+    }
+
+    private AnalyticsExecution clarifyWithDiagnostic(String question, AskEvidencePack pack,
+            AskPlanAttempt.Status lastPlanStatus, String planDetail, String lastValidationError,
+            boolean legacyEnabled, boolean legacyHit, List<String> metricCandidates) {
+        AskCompileDiagnosticService.Diagnostic diagnostic = askCompileDiagnosticService.diagnose(
+                pack, lastPlanStatus, planDetail, lastValidationError, legacyEnabled, legacyHit);
+        String userMessage = askCompileDiagnosticService.formatUserMessage(diagnostic);
+        String primaryMsg = askCompileDiagnosticService.formatPrimaryMessage(diagnostic);
+        String secondaryMsg = askCompileDiagnosticService.formatSecondaryBlock(diagnostic);
+        AnalyticsExecution execution = new AnalyticsExecution();
+        execution.setClarify(true);
+        execution.setSuccess(false);
+        execution.setCandidates(metricCandidates == null ? List.of() : metricCandidates);
+        execution.setClarifyCategory(diagnostic.primaryCategory().name());
+        if (diagnostic.secondaryCategory() != null) {
+            execution.setClarifySecondaryCategory(diagnostic.secondaryCategory().name());
+        }
+        execution.setClarifyPrimaryMessage(primaryMsg);
+        execution.setClarifySecondaryMessage(secondaryMsg.isBlank() ? null : secondaryMsg.trim());
+        execution.setUserMessage(userMessage);
+        execution.setMessage(userMessage);
+        execution.setDegradeCode(AnalyticsDegradeCode.NONE);
+        AskExploreTraceLog.pipeline("clarify", diagnostic.primaryCategory().name() + " " + trim(userMessage));
+        flywheelEventRecorder.recordPlanStage(question, diagnostic.primaryCategory().flywheelStage(), execution);
         return execution;
     }
 

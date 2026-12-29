@@ -1,6 +1,7 @@
 package com.wisedata.core.semantic;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.wisedata.common.enums.MetricExpressionKind;
 import com.wisedata.common.enums.MetricType;
 import com.wisedata.common.enums.SemanticStatus;
 import com.wisedata.common.exception.BizException;
@@ -25,11 +26,17 @@ public class MetricModelValidator {
     public void normalizeDraft(SemMetric metric) {
         MetricType type = MetricType.from(metric.getMetricType());
         metric.setMetricType(type.name());
+        if (metric.getExpressionKind() == null || metric.getExpressionKind().isBlank()) {
+            metric.setExpressionKind(MetricExpressionKind.SQL_AGG.name());
+        }
         if (type == MetricType.ATOMIC) {
             if (metric.getAggFn() == null || metric.getAggFn().isBlank()) {
                 metric.setAggFn("SUM");
             }
             metric.setBaseMetricId(null);
+        }
+        if (type == MetricType.COMPOSITE && MetricExpressionKind.from(metric.getExpressionKind()) == MetricExpressionKind.SQL_AGG) {
+            metric.setExpressionKind(MetricExpressionKind.COMPOSE.name());
         }
         if (type == MetricType.DERIVED && metric.getBaseMetricId() == null) {
             throw new BizException("派生指标必须选择原子/基础指标");
@@ -52,7 +59,14 @@ public class MetricModelValidator {
             return;
         }
         if (type == MetricType.COMPOSITE) {
-            throw new BizException("复合指标暂未开放发布");
+            MetricExpressionKind ek = MetricExpressionKind.from(metric.getExpressionKind());
+            if (ek != MetricExpressionKind.COMPOSE && ek != MetricExpressionKind.WINDOW) {
+                throw new BizException("复合指标须设置 expression_kind 为 COMPOSE 或 WINDOW");
+            }
+            if (metric.getExpressionJson() == null || metric.getExpressionJson().isBlank()) {
+                throw new BizException("复合指标缺少 expression_json");
+            }
+            return;
         }
         boolean hasFormula = metric.getFormula() != null && !metric.getFormula().isBlank();
         if (!hasFormula) {

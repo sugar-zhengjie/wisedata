@@ -97,10 +97,11 @@ public class AnalyticsAgentFacade implements AgentFacade {
                 workflowRunCoordinator.markAwaitingClarify(sessionId);
             }
             List<ConversationEvent> events = new ArrayList<>();
-            events.add(ConversationEvent.builder().type("clarification_required").payload(Map.of(
-                    "message", userFacing,
-                    "candidates", execution.getCandidates() == null ? List.of() : execution.getCandidates()
-            )).build());
+            events.add(ConversationEvent.builder().type("clarification_required").payload(
+                    com.wisedata.core.analytics.AskClarifyPayload.forEvent(
+                            userFacing,
+                            execution.getCandidates() == null ? List.of() : execution.getCandidates(),
+                            execution)).build());
             appendDegradeEvent(events, execution);
             return reply(sessionId, userFacing, events);
         }
@@ -337,6 +338,9 @@ public class AnalyticsAgentFacade implements AgentFacade {
         if (execution.getQuery() != null) {
             payload.put("metricCode", execution.getQuery().getMetricCode());
             payload.put("metricName", execution.getQuery().getMetricName());
+        }
+        if (execution.getDataSourceKind() != null) {
+            payload.put("dataSourceKind", execution.getDataSourceKind().name());
         }
         return payload;
     }

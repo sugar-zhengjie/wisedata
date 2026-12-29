@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { biApi, harnessApi } from '../api'
 import type { AnalyticsQuery, BiChartCard, ChartSpec } from '../api/types'
+import BiProvenanceDrawer, { dataSourceKindLabel } from '../components/bi/BiProvenanceDrawer'
 import BiChartView from '../components/workbench/BiChartView'
 import { formatDateTime } from '../utils/formatDateTime'
 
@@ -63,6 +64,7 @@ export default function BiChartsPage() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [crons, setCrons] = useState<Record<number, string>>({})
+  const [trustCard, setTrustCard] = useState<BiChartCard | null>(null)
 
   const load = () => {
     setLoading(true)
@@ -123,6 +125,9 @@ export default function BiChartsPage() {
                 extra={(
                   <Space size={8}>
                     <Tag>{card.chartType || card.chart?.chartType || 'chart'}</Tag>
+                    {dataSourceKindLabel(card.dataSourceKind) ? (
+                      <Tag color="processing">{dataSourceKindLabel(card.dataSourceKind)}</Tag>
+                    ) : null}
                     {reportId ? (
                       <Popconfirm
                         title="删除这张报表？"
@@ -162,6 +167,7 @@ export default function BiChartsPage() {
                   <Typography.Paragraph style={{ marginTop: 8, marginBottom: 0 }}>{card.narrative}</Typography.Paragraph>
                 ) : null}
                 <div style={{ marginTop: 8, display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                  <Button size="small" onClick={() => setTrustCard(card)}>溯源</Button>
                   <Button size="small" onClick={() => exportCsv(card)} disabled={!card.chart?.data?.length}>CSV</Button>
                   <Button size="small" onClick={() => void exportXlsx(card)} disabled={!reportId}>Excel</Button>
                   {reportId ? (
@@ -223,6 +229,7 @@ export default function BiChartsPage() {
           })}
         </Row>
       )}
+      <BiProvenanceDrawer open={trustCard != null} onClose={() => setTrustCard(null)} card={trustCard} />
     </div>
   )
 }

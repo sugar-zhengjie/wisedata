@@ -31,6 +31,7 @@ public class LayerDatasetRegistrar {
     private final LineageRecorder lineageRecorder;
     private final SchemaVectorService schemaVectorService;
     private final SemanticDiscoveryService semanticDiscoveryService;
+    private final com.wisedata.core.semantic.osi.EtlSemanticExtractor etlSemanticExtractor;
 
     @Transactional
     public DsDataset registerNodeOutput(String targetLayer,
@@ -77,6 +78,7 @@ public class LayerDatasetRegistrar {
         if (DatasetLayer.isWarehouseSemanticLayer(layer)) {
             try {
                 semanticDiscoveryService.discoverFromDataset(saved.getId(), "etl-node");
+                etlSemanticExtractor.extractAfterDatasetRegister(flowId, nodeKey, saved.getId());
             } catch (Exception e) {
                 log.warn("semantic discover after {} register skipped: {}", layer, e.getMessage());
             }

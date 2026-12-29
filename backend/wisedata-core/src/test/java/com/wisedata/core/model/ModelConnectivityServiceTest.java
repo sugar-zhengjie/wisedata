@@ -100,6 +100,22 @@ class ModelConnectivityServiceTest {
     }
 
     @Test
+    void rerankNonJsonErrorMentionsChatNotEmbedding() {
+        AiModelConfig config = config("RERANK");
+        config.setProvider("OPENAI");
+        config.setBaseUrl("https://bad.example/v1/embeddings");
+        when(modelConfigMapper.selectById(10L)).thenReturn(config);
+        when(aiModelFactory.buildChatModel(any())).thenThrow(
+                new RuntimeException("Unexpected character ('<' (code 60)): expected a valid value"));
+
+        assertThatThrownBy(() -> service.test(10L))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("RERANK 调用失败")
+                .hasMessageContaining("对话补全")
+                .doesNotContain("embeddings API");
+    }
+
+    @Test
     void rejectsOtherProject() {
         AiModelConfig config = config("CHAT");
         config.setProjectId(2L);

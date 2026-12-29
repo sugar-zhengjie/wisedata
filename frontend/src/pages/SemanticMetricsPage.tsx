@@ -11,6 +11,13 @@ import { usePagedList } from '../hooks/usePagedList'
 const METRIC_TYPES = [
   { value: 'ATOMIC', label: '原子指标' },
   { value: 'DERIVED', label: '派生指标' },
+  { value: 'COMPOSITE', label: '复合指标 (compose/window)' },
+]
+const EXPRESSION_KINDS = [
+  { value: 'SQL_AGG', label: 'SQL 聚合' },
+  { value: 'COMPOSE', label: 'Compose 表达式' },
+  { value: 'WINDOW', label: '窗口指标' },
+  { value: 'COLUMN', label: '物化列' },
 ]
 const TIME_PERIODS = ['DAY', 'WEEK', 'MONTH', 'QUARTER', 'YEAR']
 
@@ -193,6 +200,7 @@ export default function SemanticMetricsPage() {
         { key: 'ALL', label: '全部' },
         { key: 'ATOMIC', label: '原子' },
         { key: 'DERIVED', label: '派生' },
+        { key: 'COMPOSITE', label: '复合' },
       ]} />
       <Table
         rowKey="id"
@@ -235,9 +243,29 @@ export default function SemanticMetricsPage() {
                 <Input.TextArea rows={3} placeholder='[{"column":"region","op":"eq","value":"华东"}]' />
               </Form.Item>
             </>
+          ) : metricType === 'COMPOSITE' ? (
+            <>
+              <Form.Item name="expressionKind" label="表达式类型" initialValue="COMPOSE">
+                <Select options={EXPRESSION_KINDS} />
+              </Form.Item>
+              <Form.Item
+                name="expressionJson"
+                label="expression_json"
+                rules={[{ required: true }]}
+                extra='COMPOSE: {"expr":"CASE WHEN {{metric:ap_views}} > 0 THEN {{metric:ap_clicks}}/{{metric:ap_views}} END"}；WINDOW: {"baseMetricCode":"ap_clicks","function":"avg","periods":7}'
+              >
+                <Input.TextArea rows={4} />
+              </Form.Item>
+              <Form.Item name="derivedDatasetId" label="派生数据集 ID">
+                <Input type="number" />
+              </Form.Item>
+            </>
           ) : (
             <>
               <Form.Item name="formula" label="公式" rules={[{ required: true }]}><Input /></Form.Item>
+              <Form.Item name="expressionKind" label="表达式类型" initialValue="SQL_AGG">
+                <Select options={EXPRESSION_KINDS} />
+              </Form.Item>
               <Form.Item name="modifierJson" label="业务限定 (JSON AnalyticsFilter 数组，原子指标可选)">
                 <Input.TextArea rows={2} placeholder='[{"column":"serious_flag","op":"eq","value":"Y"}]' />
               </Form.Item>

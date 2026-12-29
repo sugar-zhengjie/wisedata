@@ -3,6 +3,7 @@ package com.wisedata.server.warehouse;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.wisedata.common.enums.AgentType;
 import com.wisedata.common.workflow.WorkflowTraceContext;
+import com.wisedata.core.analytics.AskClarifyPayload;
 import com.wisedata.core.analytics.AnalyticsExecutionService;
 import com.wisedata.core.analytics.MetricAskClarifyService;
 import com.wisedata.core.analytics.AskExploreTraceLog;
@@ -267,13 +268,13 @@ public class AnalyticsDispatchPlannerImpl implements AnalyticsDispatchPlanner {
                 ? "clarify: " + execution.getMessage()
                 : "query not resolved");
         List<String> candidates = execution.getCandidates() == null ? List.of() : execution.getCandidates();
-        String userFacing = execution.getUserMessage() != null && execution.getUserMessage().length() > 40
-                ? execution.getUserMessage()
-                : metricAskClarifyService.formatUserMessage(request.getUserMessage(), candidates);
-        plannerWorkflowSink.updateStep(sessionId, "readiness", "success", "待明确指标", Map.of());
+        String userFacing = resolveClarifyUserFacing(execution, request.getUserMessage(), candidates);
+        String gateReason = execution.getClarifyCategory() != null ? execution.getClarifyCategory() : "metric";
+        plannerWorkflowSink.updateStep(sessionId, "readiness", "success",
+                "PLAN_LLM_FAILED".equals(gateReason) ? "规划失败" : "待明确指标", Map.of());
         plannerWorkflowSink.updateStep(sessionId, "plan", "skipped", "指标澄清后再评估入仓", Map.of());
         markSkippedWarehouseSteps(sessionId);
-        plannerWorkflowSink.updateStep(sessionId, "clarify", "waiting_user", userFacing, Map.of("reason", "metric"));
+        plannerWorkflowSink.updateStep(sessionId, "clarify", "waiting_user", userFacing, Map.of("reason", gateReason));
         plannerWorkflowSink.updateStep(sessionId, "analytics_chart", "waiting_user",
                 "待补齐指标", Map.of("canRetryConfirm", true));
         workflowRunCoordinator.markAwaitingClarify(sessionId);
@@ -285,10 +286,7 @@ public class AnalyticsDispatchPlannerImpl implements AnalyticsDispatchPlanner {
         List<ConversationEvent> events = new ArrayList<>();
         events.add(ConversationEvent.builder()
                 .type("clarification_required")
-                .payload(Map.of(
-                        "message", userFacing,
-                        "candidates", candidates,
-                        "reason", "metric_not_matched"))
+                .payload(AskClarifyPayload.forEvent(userFacing, candidates, execution))
                 .build());
 
         return Optional.of(AgentResponse.builder()
@@ -306,9 +304,9 @@ public class AnalyticsDispatchPlannerImpl implements AnalyticsDispatchPlanner {
         AnalyticsExecution execution = analyticsExecutionService.plan(userMessage, readPreviousQuery(sessionId));
         if (!metricResolved(execution)) {
             List<String> candidates = execution.getCandidates() == null ? List.of() : execution.getCandidates();
-            String detail = metricAskClarifyService.formatUserMessage(userMessage, candidates);
+            String detail = resolveClarifyUserFacing(execution, userMessage, candidates);
             String text = onConfirmClick ? "检查后仍无法执行问数。\n\n" + detail : detail;
-            return Optional.of(buildMetricBlockedResponse(sessionId, userMessage, text, candidates));
+            return Optional.of(buildMetricBlockedResponse(sessionId, userMessage, text, candidates, execution));
         }
         Map<String, Object> slots = harnessSessionService.getSlots(sessionId);
         if (!AskWarehousePreferences.autoCreateWarehouse(slots) && metricResolved(execution)) {
@@ -388,14 +386,39 @@ public class AnalyticsDispatchPlannerImpl implements AnalyticsDispatchPlanner {
         return StringUtils.hasText(execution.getQuery().getMetricCode());
     }
 
+    private String resolveClarifyUserFacing(AnalyticsExecution execution, String question,
+                                            List<String> candidates) {
+        if (execution != null && org.springframework.util.StringUtils.hasText(execution.getClarifyCategory())) {
+            if (org.springframework.util.StringUtils.hasText(execution.getClarifyPrimaryMessage())) {
+                String primary = execution.getClarifyPrimaryMessage();
+                String secondary = execution.getClarifySecondaryMessage();
+                if (org.springframework.util.StringUtils.hasText(secondary)) {
+                    return primary + "\n\n" + secondary.trim();
+                }
+                return primary;
+            }
+            if (org.springframework.util.StringUtils.hasText(execution.getUserMessage())) {
+                return execution.getUserMessage();
+            }
+        }
+        if (execution != null && execution.getUserMessage() != null && execution.getUserMessage().length() > 40) {
+            return execution.getUserMessage();
+        }
+        return metricAskClarifyService.formatUserMessage(question, candidates);
+    }
+
     private AgentResponse buildMetricBlockedResponse(String sessionId, String userMessage, String text,
-                                                     List<String> candidates) {
-        plannerWorkflowSink.updateStep(sessionId, "readiness", "success", "指标未就绪", Map.of());
-        plannerWorkflowSink.updateStep(sessionId, "plan", "skipped", "待补齐指标", Map.of());
+                                                     List<String> candidates, AnalyticsExecution execution) {
+        String clarifyReason = execution != null && execution.getClarifyCategory() != null
+                ? execution.getClarifyCategory()
+                : "metric";
+        plannerWorkflowSink.updateStep(sessionId, "readiness", "success",
+                "PLAN_LLM_FAILED".equals(clarifyReason) ? "规划失败" : "指标未就绪", Map.of());
+        plannerWorkflowSink.updateStep(sessionId, "plan", "skipped", "待澄清", Map.of());
         markSkippedWarehouseSteps(sessionId);
-        plannerWorkflowSink.updateStep(sessionId, "clarify", "waiting_user", text, Map.of("reason", "metric"));
+        plannerWorkflowSink.updateStep(sessionId, "clarify", "waiting_user", text, Map.of("reason", clarifyReason));
         plannerWorkflowSink.updateStep(sessionId, "analytics_chart", "waiting_user",
-                "待补齐指标", Map.of("canRetryConfirm", true));
+                "待澄清", Map.of("canRetryConfirm", true));
         workflowRunCoordinator.markAwaitingClarify(sessionId);
         harnessSessionService.mergeSlots(sessionId, Map.of(
                 WorkflowRunCoordinator.SLOT_AWAITING_ASK_CONFIRM, false,
@@ -407,10 +430,7 @@ public class AnalyticsDispatchPlannerImpl implements AnalyticsDispatchPlanner {
                 .events(List.of(
                         ConversationEvent.builder()
                                 .type("clarification_required")
-                                .payload(Map.of(
-                                        "message", text,
-                                        "candidates", candidates,
-                                        "reason", "metric_not_matched"))
+                                .payload(AskClarifyPayload.forEvent(text, candidates, execution))
                                 .build()))
                 .build();
     }

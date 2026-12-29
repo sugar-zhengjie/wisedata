@@ -15,10 +15,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
 import java.util.ArrayList;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -48,13 +46,7 @@ public class AskEvidencePackBuilder {
         List<AnalyticsSlotFiller.MetricHint> metricHints = retrievalService.metricCandidates(
                 retrievalQuery, analyticsProperties.getRetrievalTopK());
         String evidenceSnippets = hybridSnippets(retrievalQuery);
-        Set<Long> preferIds = new LinkedHashSet<>();
-        for (AskEvidencePack.TableRef ref : schema.tables()) {
-            if (ref.getDatasetId() != null) {
-                preferIds.add(ref.getDatasetId());
-            }
-        }
-        String catalog = catalogFormatter.formatForQuestion(retrievalQuery, preferIds);
+        String catalog = catalogFormatter.formatRecalledTables(retrievalQuery, schema.tables());
         AskEvidencePack pack = AskEvidencePack.builder()
                 .originalQuestion(question)
                 .standaloneQuery(retrievalQuery)

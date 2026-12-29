@@ -35,13 +35,8 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class AdHocExplorePlanner {
 
-    private static final Map<String, List<String>> DIM_SYNONYMS = Map.of(
-            "治疗臂", List.of("treatment_arm", "arm", "trt_arm"),
-            "国家", List.of("country", "country_code", "nation"),
-            "中心", List.of("site_id", "site", "center"),
-            "性别", List.of("sex", "gender"),
-            "MedDRA SOC", List.of("ae_soc", "soc"),
-            "meddra soc", List.of("ae_soc", "soc"));
+    private static final List<String> GROUP_COLUMN_FALLBACK =
+            List.of("arm", "group", "category", "class", "type", "segment", "cohort", "region", "country");
 
     private static final List<String> SUBJECT_COLUMNS =
             List.of("patient_id", "subject_id", "usubjid", "subjid");
@@ -125,12 +120,14 @@ public class AdHocExplorePlanner {
                 .collect(Collectors.toSet());
         String subjectCol = firstPresent(names, SUBJECT_COLUMNS);
         List<String> dimCols = new ArrayList<>();
+        Set<String> usedDimCols = new java.util.LinkedHashSet<>();
         for (String dimLabel : parsed.dimensions()) {
-            String col = resolveDimensionColumn(dimLabel, columns, publishedDims, ds.getId());
+            String col = resolveDimensionColumn(dimLabel, columns, publishedDims, ds.getId(), usedDimCols);
             if (col == null || !names.contains(col)) {
                 return Optional.empty();
             }
             dimCols.add(col);
+            usedDimCols.add(col);
         }
         List<AnalyticsFilter> filters = new ArrayList<>();
         for (NaturalLanguageAskParser.ParsedFilter pf : parsed.filters()) {
@@ -145,27 +142,13 @@ public class AdHocExplorePlanner {
             filters.add(f);
         }
         for (NaturalLanguageAskParser.ParsedMeasure m : parsed.measures()) {
-            if (!measureColumnsPresent(m.kind(), names, subjectCol)) {
+            if (!measureColumnsPresent(m, columns, subjectCol)) {
                 return Optional.empty();
             }
         }
-        int score = parsed.measures().size() * 5 + parsed.dimensions().size() * 5 + layerBonus(ds) + nameBonus(ds);
-        return Optional.of(new DatasetPick(ds, dialect, dimCols, filters, subjectCol, parsed.measures(), score));
-    }
-
-    private static int nameBonus(DsDataset ds) {
-        String blob = ((ds.getCode() == null ? "" : ds.getCode()) + " " + (ds.getName() == null ? "" : ds.getName()))
-                .toLowerCase(Locale.ROOT);
-        if (blob.contains("adverse") || blob.contains("ae_raw")) {
-            return 20;
-        }
-        if (blob.contains("demographic") || blob.contains("demog")) {
-            return 12;
-        }
-        if (blob.contains("subject") || blob.contains("patient")) {
-            return 6;
-        }
-        return 0;
+        int score = parsed.measures().size() * 5 + parsed.dimensions().size() * 5 + layerBonus(ds);
+        return Optional.of(
+                new DatasetPick(ds, dialect, dimCols, filters, subjectCol, parsed.measures(), columns, score));
     }
 
     private static int layerBonus(DsDataset ds) {
@@ -178,27 +161,53 @@ public class AdHocExplorePlanner {
         };
     }
 
-    private static boolean measureColumnsPresent(NaturalLanguageAskParser.MeasureKind kind, Set<String> names,
-                                                 String subjectCol) {
-        return switch (kind) {
-            case COUNT_DISTINCT_SUBJECT -> subjectCol != null;
-            case AVG_AGE -> names.contains("age");
-            case AVG_BMI -> names.contains("bmi");
-            case BIOMARKER_POSITIVE_SHARE -> subjectCol != null && names.contains("biomarker_status");
-            case COUNT_EVENT_ROWS -> names.contains("ae_soc") || names.contains("ae_term") || names.contains("patient_id");
-            case EVENT_FLAG_SHARE -> false;
+    private static boolean measureColumnsPresent(NaturalLanguageAskParser.ParsedMeasure measure,
+                                                 List<DsDatasetColumn> columns, String subjectCol) {
+        Set<String> names = columnNameSet(columns);
+        return switch (measure.kind()) {
+            case COUNT_DISTINCT -> subjectCol != null;
+            case AVG -> resolveMeasureValueColumn(measure.label(), names) != null;
+            case COUNT_ROWS -> true;
+            case RATIO -> subjectCol != null && resolveRatioFlagColumn(measure, columns) != null;
             case OTHER -> false;
         };
     }
 
+    private static Set<String> columnNameSet(List<DsDatasetColumn> columns) {
+        return columns.stream()
+                .map(DsDatasetColumn::getColumnName)
+                .filter(StringUtils::hasText)
+                .collect(Collectors.toSet());
+    }
+
+    private static String resolveMeasureValueColumn(String measureLabel, Set<String> names) {
+        if (!StringUtils.hasText(measureLabel)) {
+            return null;
+        }
+        String hint = measureLabel.replaceFirst("^平均\\s*", "").trim();
+        String snake = hint.replaceAll("[^a-zA-Z0-9]+", "_").toLowerCase(Locale.ROOT).replaceAll("^_|_$", "");
+        if (StringUtils.hasText(snake) && names.contains(snake)) {
+            return snake;
+        }
+        return matchColumnByLabelTokens(hint, new ArrayList<>(names), Set.of());
+    }
+
+    private static String resolveRatioFlagColumn(NaturalLanguageAskParser.ParsedMeasure measure,
+                                                 List<DsDatasetColumn> columns) {
+        Set<String> names = columnNameSet(columns);
+        if (StringUtils.hasText(measure.flagColumn()) && names.contains(measure.flagColumn())) {
+            return measure.flagColumn();
+        }
+        String fromLabel = matchColumnByLabelTokens(
+                measure.label() == null ? "" : measure.label(), new ArrayList<>(names), Set.of());
+        if (fromLabel != null) {
+            return fromLabel;
+        }
+        return null;
+    }
+
     private String resolveFilterColumn(NaturalLanguageAskParser.ParsedFilter pf, List<DsDatasetColumn> columns) {
-        if ("rand_date".equalsIgnoreCase(pf.columnHint()) || pf.columnHint().contains("rand")) {
-            return firstPresent(columnNames(columns), List.of("rand_date", "randomization_date", "rnd_date"));
-        }
-        if ("treatment_arm".equalsIgnoreCase(pf.columnHint())) {
-            return firstPresent(columnNames(columns), List.of("treatment_arm", "arm", "trt_arm"));
-        }
-        return resolveDimensionColumn(pf.columnHint(), columns, List.of(), null);
+        return resolveDimensionColumn(pf.columnHint(), columns, List.of(), null, Set.of());
     }
 
     private static List<String> columnNames(List<DsDatasetColumn> columns) {
@@ -224,23 +233,12 @@ public class AdHocExplorePlanner {
     }
 
     private String resolveDimensionColumn(String label, List<DsDatasetColumn> columns,
-                                          List<SemDimension> publishedDims, Long datasetId) {
+                                          List<SemDimension> publishedDims, Long datasetId,
+                                          Set<String> alreadyUsed) {
         if (!StringUtils.hasText(label)) {
             return null;
         }
         String norm = label.trim();
-        if (norm.toUpperCase(Locale.ROOT).contains("SOC") || norm.toUpperCase(Locale.ROOT).contains("MEDDRA")) {
-            String hit = firstPresent(columnNames(columns), List.of("ae_soc", "soc", "meddra_soc"));
-            if (hit != null) {
-                return hit;
-            }
-        }
-        if (norm.toUpperCase(Locale.ROOT).contains("ECOG")) {
-            String hit = firstPresent(columnNames(columns), List.of("ecog", "ecog_ps", "ecog_baseline"));
-            if (hit != null) {
-                return hit;
-            }
-        }
         for (SemDimension dim : publishedDims) {
             if (dim.getName() != null && (dim.getName().contains(norm) || norm.contains(dim.getName()))) {
                 String bound = bindingColumn(dim.getId(), datasetId);
@@ -255,13 +253,6 @@ public class AdHocExplorePlanner {
                 }
             }
         }
-        List<String> synonyms = DIM_SYNONYMS.get(norm);
-        if (synonyms != null) {
-            String hit = firstPresent(columnNames(columns), synonyms);
-            if (hit != null) {
-                return hit;
-            }
-        }
         for (DsDatasetColumn col : columns) {
             if (norm.equalsIgnoreCase(col.getColumnName())) {
                 return col.getColumnName();
@@ -273,11 +264,46 @@ public class AdHocExplorePlanner {
                 return col.getColumnName();
             }
         }
-        String snake = norm.replaceAll("\\s+", "_").toLowerCase(Locale.ROOT);
-        if (columnNames(columns).contains(snake)) {
+        String snake = norm.replaceAll("[^a-zA-Z0-9]+", "_").toLowerCase(Locale.ROOT).replaceAll("^_|_$", "");
+        if (StringUtils.hasText(snake) && columnNames(columns).contains(snake)) {
             return snake;
         }
-        return null;
+        String tokenHit = matchColumnByLabelTokens(norm, columnNames(columns), alreadyUsed);
+        if (tokenHit != null) {
+            return tokenHit;
+        }
+        return fallbackGroupColumn(columnNames(columns), alreadyUsed);
+    }
+
+    private static String matchColumnByLabelTokens(String label, List<String> columnNames, Set<String> alreadyUsed) {
+        String[] tokens = label.toLowerCase(Locale.ROOT).split("[^a-z0-9]+");
+        String best = null;
+        int bestScore = 0;
+        for (String col : columnNames) {
+            if (alreadyUsed.contains(col)) {
+                continue;
+            }
+            String c = col.toLowerCase(Locale.ROOT);
+            int score = 0;
+            for (String tok : tokens) {
+                if (tok.length() >= 2 && c.contains(tok)) {
+                    score++;
+                }
+            }
+            if (score > bestScore) {
+                bestScore = score;
+                best = col;
+            }
+        }
+        return bestScore > 0 ? best : null;
+    }
+
+    private static String fallbackGroupColumn(List<String> columnNames, Set<String> alreadyUsed) {
+        List<String> hits = GROUP_COLUMN_FALLBACK.stream()
+                .filter(columnNames::contains)
+                .filter(c -> !alreadyUsed.contains(c))
+                .toList();
+        return hits.size() == 1 ? hits.getFirst() : null;
     }
 
     private String bindingColumn(Long dimensionId, Long datasetId) {
@@ -292,7 +318,12 @@ public class AdHocExplorePlanner {
 
     private record DatasetPick(DsDataset dataset, String dialect, List<String> dimColumns,
                                List<AnalyticsFilter> filters, String subjectCol,
-                               List<NaturalLanguageAskParser.ParsedMeasure> measureSpecs, int score) {
+                               List<NaturalLanguageAskParser.ParsedMeasure> measureSpecs, List<DsDatasetColumn> columns,
+                               int score) {
+
+        Set<String> columnNames() {
+            return columnNameSet(columns);
+        }
 
         List<AdHocMeasure> measures(String dialect, List<SemMetric> published, SemBindingMapper bindingMapper) {
             List<AdHocMeasure> out = new ArrayList<>();
@@ -301,7 +332,7 @@ public class AdHocExplorePlanner {
                         .map(PublishedMeasureMatcher::formulaOrNull)
                         .orElse(null);
                 if (sql == null) {
-                    sql = expr(dialect, spec.kind());
+                    sql = expr(dialect, spec);
                 }
                 if (sql == null) {
                     continue;
@@ -326,61 +357,64 @@ public class AdHocExplorePlanner {
             List<ExplorePlan.MeasureSeed> measures = new ArrayList<>();
             for (int i = 0; i < measureSpecs.size(); i++) {
                 NaturalLanguageAskParser.ParsedMeasure spec = measureSpecs.get(i);
-                String sql = i < compiled.size() ? compiled.get(i).getSqlExpr() : expr(dialect, spec.kind());
-                measures.add(new ExplorePlan.MeasureSeed(spec, sql, bindingColumnFor(spec.kind())));
+                String sql = i < compiled.size() ? compiled.get(i).getSqlExpr() : expr(dialect, spec);
+                measures.add(new ExplorePlan.MeasureSeed(spec, sql, bindingColumnFor(spec)));
             }
             return new ExplorePlan.CatalogSeed(dataset.getId(), question, dims, measures, filters);
         }
 
         Map<String, String> dimensionGroupExprs(NaturalLanguageAskParser.ParsedAsk parsed, String dialect) {
-            Map<String, String> out = new LinkedHashMap<>();
-            List<String> labels = parsed.dimensions();
-            for (int i = 0; i < dimColumns.size(); i++) {
-                String col = dimColumns.get(i);
-                String label = i < labels.size() ? labels.get(i) : col;
-                if ("ecog".equalsIgnoreCase(col) && label.toUpperCase(Locale.ROOT).contains("ECOG")) {
-                    out.put(col, ecogStratumExpr(dialect, col));
-                }
-            }
-            return out;
+            return Map.of();
         }
 
-        private String bindingColumnFor(NaturalLanguageAskParser.MeasureKind kind) {
-            return switch (kind) {
-                case COUNT_DISTINCT_SUBJECT -> subjectCol;
-                case AVG_AGE -> "age";
-                case AVG_BMI -> "bmi";
-                case BIOMARKER_POSITIVE_SHARE -> "biomarker_status";
-                case COUNT_EVENT_ROWS -> null;
-                case EVENT_FLAG_SHARE -> null;
+        private String bindingColumnFor(NaturalLanguageAskParser.ParsedMeasure spec) {
+            return switch (spec.kind()) {
+                case COUNT_DISTINCT -> subjectCol;
+                case AVG -> resolveMeasureValueColumn(spec.label(), columnNames());
+                case RATIO -> resolveRatioFlagColumn(spec, columns);
+                case COUNT_ROWS -> null;
                 case OTHER -> null;
             };
         }
 
-        private String expr(String dialect, NaturalLanguageAskParser.MeasureKind kind) {
-            return switch (kind) {
-                case COUNT_DISTINCT_SUBJECT -> "COUNT(DISTINCT "
+        private String expr(String dialect, NaturalLanguageAskParser.ParsedMeasure spec) {
+            return switch (spec.kind()) {
+                case COUNT_DISTINCT -> "COUNT(DISTINCT "
                         + AnalyticsSqlCompiler.quote(dialect, subjectCol) + ")";
-                case AVG_AGE -> "AVG(" + AnalyticsSqlCompiler.quote(dialect, "age") + ")";
-                case AVG_BMI -> "AVG(" + AnalyticsSqlCompiler.quote(dialect, "bmi") + ")";
-                case BIOMARKER_POSITIVE_SHARE -> biomarkerPositiveShareExpr(dialect, subjectCol);
-                case COUNT_EVENT_ROWS -> "COUNT(*)";
-                case EVENT_FLAG_SHARE -> null;
+                case AVG -> {
+                    String col = resolveMeasureValueColumn(spec.label(), columnNames());
+                    yield col == null ? null : "AVG(" + AnalyticsSqlCompiler.quote(dialect, col) + ")";
+                }
+                case RATIO -> ratioShareExpr(dialect, subjectCol, spec, columns);
+                case COUNT_ROWS -> "COUNT(*)";
                 case OTHER -> null;
             };
         }
     }
 
-    private static String ecogStratumExpr(String dialect, String ecogColumn) {
-        String q = AnalyticsSqlCompiler.quote(dialect, ecogColumn);
-        return "CASE WHEN " + AnalyticsSqlCompiler.castAsInteger(dialect, q) + " <= 1"
-                + " THEN 'ECOG 0-1' ELSE 'ECOG >=2' END";
-    }
-
-    private static String biomarkerPositiveShareExpr(String dialect, String subjectCol) {
+    private static String ratioShareExpr(String dialect, String subjectCol,
+                                         NaturalLanguageAskParser.ParsedMeasure spec, List<DsDatasetColumn> columns) {
+        String flagCol = resolveRatioFlagColumn(spec, columns);
+        if (flagCol == null || subjectCol == null) {
+            return null;
+        }
+        String flagVal = StringUtils.hasText(spec.flagValue()) ? spec.flagValue() : "1";
         String subj = AnalyticsSqlCompiler.quote(dialect, subjectCol);
-        String biom = AnalyticsSqlCompiler.quote(dialect, "biomarker_status");
-        return "100.0 * COUNT(DISTINCT CASE WHEN " + biom + " = 'Positive' THEN " + subj + " END)"
+        String flag = AnalyticsSqlCompiler.quote(dialect, flagCol);
+        String match = flag + " = " + formatFlagLiteral(flagVal);
+        return "100.0 * COUNT(DISTINCT CASE WHEN " + match + " THEN " + subj + " END)"
                 + " / NULLIF(COUNT(DISTINCT " + subj + "), 0)";
     }
+
+    private static String formatFlagLiteral(String value) {
+        if (value == null) {
+            return "1";
+        }
+        String v = value.trim();
+        if (v.matches("-?\\d+(\\.\\d+)?")) {
+            return v;
+        }
+        return "'" + v.replace("'", "''") + "'";
+    }
+
 }

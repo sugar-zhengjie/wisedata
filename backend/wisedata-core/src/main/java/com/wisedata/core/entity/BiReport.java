@@ -25,6 +25,8 @@ public class BiReport {
     private Long datasetId;
     private String queryJson;
     private String sqlText;
+    private String provenanceJson;
+    private String compareSqlText;
     private String narrative;
     private LocalDateTime refreshedAt;
     private String cronExpr;

@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { biApi } from '../api'
 import type { BiChartCard, BiDashboard } from '../api/types'
+import BiProvenanceDrawer, { dataSourceKindLabel } from '../components/bi/BiProvenanceDrawer'
 import BiChartView from '../components/workbench/BiChartView'
 import { useListBatchDelete } from '../hooks/useListBatchDelete'
 import { formatDateTime } from '../utils/formatDateTime'
@@ -62,6 +63,9 @@ export default function BiDashboardsPage() {
   const [aiOpen, setAiOpen] = useState(false)
   const [aiPrompt, setAiPrompt] = useState('')
   const [aiLoading, setAiLoading] = useState(false)
+  const [trustCard, setTrustCard] = useState<BiChartCard | null>(null)
+  const [patchPrompt, setPatchPrompt] = useState('')
+  const [patchLoading, setPatchLoading] = useState(false)
 
   const loadList = () => {
     setLoadingList(true)
@@ -256,6 +260,47 @@ export default function BiDashboardsPage() {
             <Typography.Text type="secondary">时间范围会作用到看板里的每一张报表</Typography.Text>
           </Space>
         </Card>
+        <Card size="small" style={{ marginBottom: 12 }}>
+          <Space.Compact style={{ width: '100%', maxWidth: 640 }}>
+            <Input
+              placeholder="例如：把第 2 块改成饼图"
+              value={patchPrompt}
+              onChange={(e) => setPatchPrompt(e.target.value)}
+              onPressEnter={() => {
+                if (!patchPrompt.trim() || !current) return
+                setPatchLoading(true)
+                void biApi
+                  .patchDashboard(current.id, patchPrompt.trim())
+                  .then((board) => {
+                    setCurrent(board)
+                    setPatchPrompt('')
+                    message.success('已按描述更新看板')
+                  })
+                  .catch((e: unknown) => message.error(e instanceof Error ? e.message : '修改失败'))
+                  .finally(() => setPatchLoading(false))
+              }}
+            />
+            <Button
+              loading={patchLoading}
+              disabled={!patchPrompt.trim()}
+              onClick={() => {
+                if (!patchPrompt.trim() || !current) return
+                setPatchLoading(true)
+                void biApi
+                  .patchDashboard(current.id, patchPrompt.trim())
+                  .then((board) => {
+                    setCurrent(board)
+                    setPatchPrompt('')
+                    message.success('已按描述更新看板')
+                  })
+                  .catch((e: unknown) => message.error(e instanceof Error ? e.message : '修改失败'))
+                  .finally(() => setPatchLoading(false))
+              }}
+            >
+              AI 改图
+            </Button>
+          </Space.Compact>
+        </Card>
         <div style={{ marginBottom: 12 }}>
           <Space>
             <Button
@@ -286,6 +331,12 @@ export default function BiDashboardsPage() {
                       size="small"
                       extra={(
                         <Space wrap>
+                          <Button size="small" type="link" onClick={() => setTrustCard(card)}>
+                            溯源
+                          </Button>
+                          {dataSourceKindLabel(card.dataSourceKind) ? (
+                            <Tag>{dataSourceKindLabel(card.dataSourceKind)}</Tag>
+                          ) : null}
                           <Select
                             size="small"
                             value={type}
@@ -398,6 +449,7 @@ export default function BiDashboardsPage() {
             onChange={(e) => setAiPrompt(e.target.value)}
           />
         </Modal>
+        <BiProvenanceDrawer open={trustCard != null} onClose={() => setTrustCard(null)} card={trustCard} />
       </div>
     )
   }

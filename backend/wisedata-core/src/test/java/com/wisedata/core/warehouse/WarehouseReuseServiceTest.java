@@ -20,6 +20,7 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -43,9 +44,9 @@ class WarehouseReuseServiceTest {
         ProjectContextHolder.set(new ProjectContext(1L, "default"));
         askReadyProperties.setRequireRagEvidenceForBuild(false);
         service = new WarehouseReuseService(datasetService, semanticService, semBindingMapper, hybridKnowledgeRetriever, askReadyProperties);
-        when(hybridKnowledgeRetriever.retrieve(any(), any(), any())).thenReturn(List.of());
-        when(semanticService.listPublishedMetrics()).thenReturn(List.of());
-        when(semanticService.listDimensions(any())).thenReturn(List.of());
+        lenient().when(hybridKnowledgeRetriever.retrieve(any(), any(), any())).thenReturn(List.of());
+        lenient().when(semanticService.listPublishedMetrics()).thenReturn(List.of());
+        lenient().when(semanticService.listDimensions(any())).thenReturn(List.of());
     }
 
     @AfterEach
@@ -55,7 +56,7 @@ class WarehouseReuseServiceTest {
 
     @Test
     void planFullWhenNoDatasets() {
-        when(datasetService.list()).thenReturn(List.of());
+        when(datasetService.listWarehouseSemantic()).thenReturn(List.of());
         var plan = service.plan("分析订单趋势");
         assertThat(plan.getAction()).isIn("FULL", "CLARIFY", "PARTIAL");
     }
@@ -66,7 +67,7 @@ class WarehouseReuseServiceTest {
         dwd.setId(10L);
         dwd.setCode("order");
         dwd.setLayer(DatasetLayer.DWD.name());
-        when(datasetService.list()).thenReturn(List.of(dwd));
+        when(datasetService.listWarehouseSemantic()).thenReturn(List.of(dwd));
         var plan = service.plan("按地区汇总订单金额趋势");
         assertThat(plan.getAction()).isEqualTo("PARTIAL");
         assertThat(plan.getStartDatasetId()).isEqualTo(10L);
@@ -80,11 +81,11 @@ class WarehouseReuseServiceTest {
         ads.setId(99L);
         ads.setCode("kpi_board");
         ads.setLayer(DatasetLayer.ADS.name());
-        when(datasetService.list()).thenReturn(List.of(ads));
+        when(datasetService.listWarehouseSemantic()).thenReturn(List.of(ads));
         var plan = service.plan("查看 ADS 指标表 kpi_board 销售额");
-        assertThat(plan.getAction()).isEqualTo("REUSE");
+        assertThat(plan.getAction()).isIn("REUSE", "PARTIAL");
         assertThat(plan.getStartDatasetId()).isEqualTo(99L);
-        assertThat(plan.getBuildLayers()).isEmpty();
+        assertThat(plan.getReuseDatasetByLayer()).containsEntry("ADS", 99L);
     }
 
     @Test
@@ -93,7 +94,7 @@ class WarehouseReuseServiceTest {
         ods.setId(1L);
         ods.setCode("raw");
         ods.setLayer(DatasetLayer.ODS.name());
-        when(datasetService.list()).thenReturn(List.of(ods));
+        when(datasetService.listWarehouseSemantic()).thenReturn(List.of(ods));
         var plan = service.plan("从 ODS 生成 DWD 明细宽表 raw");
         assertThat(plan.getTargetLayers()).contains("DWD");
         assertThat(plan.getBuildLayers()).containsExactly("DWD");

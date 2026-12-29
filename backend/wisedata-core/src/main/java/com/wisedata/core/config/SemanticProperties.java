@@ -20,4 +20,11 @@ public class SemanticProperties {
 
     /** 从该层起才自动生成指标草案（DWD,DWS,ADS,DIM） */
     private String discoverMetricsFromLayer = "DWD";
+
+    private boolean derivedDatasetEnabled = true;
+    private boolean etlAutoExtract = true;
+    private boolean askV2CatalogMaintain = true;
+    /** TABLE = read materialized table; DEFINED = expand model SQL */
+    private String queryDefaultMaterialization = "TABLE";
+    private double verifyFloatEpsilon = 1.0e-9;
 }

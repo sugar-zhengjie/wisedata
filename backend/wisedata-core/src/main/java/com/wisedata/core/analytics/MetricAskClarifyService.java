@@ -38,8 +38,8 @@ public class MetricAskClarifyService {
         String text = question == null ? "" : question.trim();
         ClarifyDetail d = explain(question);
         StringBuilder sb = new StringBuilder();
-        sb.append("暂无法自动执行该问数：规划器未能生成可编译的问数方案（已走 RAG+catalog 与通用探索）。"
-                + "无已发布指标时也会登记语义草稿。");
+        sb.append("暂无法自动执行该问数（v2 管线未返回可执行 DSL）。"
+                + "请查看上方分类原因（表/字段/歧义/大模型）或检查项目模型与 Schema 索引。");
         if (!d.measures().isEmpty() || !d.dimensions().isEmpty() || !d.filters().isEmpty()) {
             sb.append("\n\n已从问题识别的分析要素：");
             if (!d.dimensions().isEmpty()) {
@@ -76,17 +76,8 @@ public class MetricAskClarifyService {
     private static List<String> formatFilters(NaturalLanguageAskParser.ParsedAsk parsed) {
         List<String> filters = new ArrayList<>();
         for (NaturalLanguageAskParser.ParsedFilter pf : parsed.filters()) {
-            if ("isnotnull".equalsIgnoreCase(pf.op())
-                    && (pf.columnHint() != null && pf.columnHint().toLowerCase(Locale.ROOT).contains("rand"))) {
-                filters.add("仅已随机受试者（rand_date 非空）");
-            } else if ("eq".equalsIgnoreCase(pf.op())
-                    && "treatment_arm".equalsIgnoreCase(pf.columnHint())
-                    && "Treatment".equalsIgnoreCase(pf.valueHint())) {
-                filters.add("治疗组（treatment_arm = Treatment）");
-            } else {
-                filters.add(pf.columnHint() + " " + pf.op()
-                        + (StringUtils.hasText(pf.valueHint()) ? " " + pf.valueHint() : ""));
-            }
+            filters.add(pf.columnHint() + " " + pf.op()
+                    + (StringUtils.hasText(pf.valueHint()) ? " " + pf.valueHint() : ""));
         }
         return filters;
     }

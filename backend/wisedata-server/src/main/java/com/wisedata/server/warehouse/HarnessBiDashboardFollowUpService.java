@@ -24,11 +24,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
 import java.util.ArrayList;
-import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
 
 /**
  * 问数报表落库后，按数据形态自动匹配图形并生成 BI 看板。
@@ -168,7 +165,7 @@ public class HarnessBiDashboardFollowUpService {
 
     private BiDashboardService.DashboardView saveHeuristicDashboard(BiReport report, ChartSpec chart,
                                                                     AnalyticsQuery query, String question) {
-        List<String> chartTypes = suggestChartTypes(report, chart, query);
+        List<String> chartTypes = com.wisedata.core.analytics.ChartTypeRecommender.suggestDashboardChartTypes(report, chart, query);
         List<Long> reportIds = new ArrayList<>();
         for (int i = 0; i < chartTypes.size(); i++) {
             reportIds.add(report.getId());
@@ -176,56 +173,6 @@ public class HarnessBiDashboardFollowUpService {
         String title = dashboardTitle(question, report.getTitle());
         return biDashboardService.save(title, reportIds, chartTypes, null, null, null,
                 report.getSessionKey(), report.getWorkflowRunId(), report.getUserTurnIndex());
-    }
-
-    /**
-     * 根据维度个数、度量列与问句关键词推荐看板内图形组合。
-     */
-    static List<String> suggestChartTypes(BiReport report, ChartSpec chart, AnalyticsQuery query) {
-        Set<String> types = new LinkedHashSet<>();
-        types.add("table");
-
-        int dimCount = query != null && query.getDimensions() != null ? query.getDimensions().size() : 0;
-        if (dimCount == 0 && chart != null && chart.getXField() != null) {
-            dimCount = chart.getXField().size();
-        }
-        int rowCount = chart != null && chart.getData() != null ? chart.getData().size() : 0;
-        String blob = ((questionBlob(report)) + " " + columnBlob(chart)).toLowerCase(Locale.ROOT);
-
-        if (blob.contains("人数") || blob.contains("count") || blob.contains("_cnt") || blob.contains("受试者")) {
-            if (dimCount >= 2) {
-                types.add("stacked_bar");
-            } else if (rowCount > 0 && rowCount <= 12) {
-                types.add("bar");
-            } else {
-                types.add("bar_horizontal");
-            }
-        }
-        if (blob.contains("平均") || blob.contains("avg") || blob.contains("bmi") || blob.contains("age")) {
-            types.add(dimCount >= 2 ? "line" : "bar");
-        }
-        if (chart != null && StringUtils.hasText(chart.getChartType()) && !"table".equalsIgnoreCase(chart.getChartType())) {
-            types.add(chart.getChartType());
-        }
-        if (types.size() == 1) {
-            types.add(rowCount > 0 && rowCount <= 10 ? "bar" : "bar_horizontal");
-        }
-        return new ArrayList<>(types);
-    }
-
-    private static String questionBlob(BiReport report) {
-        if (report == null) {
-            return "";
-        }
-        return (report.getQuestion() == null ? "" : report.getQuestion())
-                + (report.getTitle() == null ? "" : report.getTitle());
-    }
-
-    private static String columnBlob(ChartSpec chart) {
-        if (chart == null || chart.getData() == null || chart.getData().isEmpty()) {
-            return "";
-        }
-        return String.join(" ", chart.getData().getFirst().keySet());
     }
 
     private void bindDashboardToWorkflow(Long dashboardId, BiReport report) {

@@ -13,6 +13,7 @@ import com.wisedata.core.entity.EtlFlowNode;
 import com.wisedata.core.mapper.EtlFlowEdgeMapper;
 import com.wisedata.core.mapper.EtlFlowMapper;
 import com.wisedata.core.mapper.EtlFlowNodeMapper;
+import com.wisedata.core.config.EtlProperties;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -24,6 +25,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -37,14 +39,21 @@ class EtlFlowGraphValidatorTest {
     private EtlFlowEdgeMapper edgeMapper;
     @Mock
     private DatasetService datasetService;
+    @Mock
+    private EtlProperties etlProperties;
+    @Mock
+    private EtlFlowSchemaLineageValidator schemaLineageValidator;
+    @Mock
+    private EtlFlowJoinColumnRefSanitizer joinColumnRefSanitizer;
 
-  private final ObjectMapper objectMapper = new ObjectMapper();
+    private final ObjectMapper objectMapper = new ObjectMapper();
 
     private EtlFlowGraphValidator validator;
 
     @BeforeEach
     void setProject() {
-        validator = new EtlFlowGraphValidator(flowMapper, nodeMapper, edgeMapper, datasetService, objectMapper);
+        validator = new EtlFlowGraphValidator(flowMapper, nodeMapper, edgeMapper, datasetService, objectMapper,
+                etlProperties, schemaLineageValidator, joinColumnRefSanitizer);
         ProjectContextHolder.set(new ProjectContext(1L, "demo"));
     }
 
@@ -63,7 +72,7 @@ class EtlFlowGraphValidatorTest {
         DsDataset ds = new DsDataset();
         ds.setId(1L);
         ds.setProjectId(1L);
-        when(datasetService.getById(1L)).thenReturn(ds);
+        lenient().when(datasetService.getById(1L)).thenReturn(ds);
 
         assertThrows(BizException.class, () -> validator.validateForApproval(1L));
     }

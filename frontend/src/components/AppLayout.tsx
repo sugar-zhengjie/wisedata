@@ -90,6 +90,8 @@ const menuItems: MenuProps['items'] = [
         children: [
           { key: '/semantic/discover', label: <Link to="/semantic/discover">语义发现</Link> },
           { key: '/semantic/metrics', label: <Link to="/semantic/metrics">指标维护</Link> },
+          { key: '/semantic/derived-datasets', label: <Link to="/semantic/derived-datasets">派生数据集</Link> },
+          { key: '/semantic/attribution', label: <Link to="/semantic/attribution">指标归因</Link> },
           { key: '/semantic/dimensions', label: <Link to="/semantic/dimensions">维度维护</Link> },
           { key: '/semantic/entities', label: <Link to="/semantic/entities">实体维护</Link> },
           { key: '/semantic/bindings', label: <Link to="/semantic/bindings">物理绑定</Link> },

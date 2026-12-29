@@ -47,6 +47,11 @@ public class BiDashboardController {
         return R.ok(biDashboardService.compose(body.getDashboardId(), body.getPrompt()));
     }
 
+    @PostMapping("/{id}/patch-ai")
+    public R<BiDashboardService.DashboardView> patchAi(@PathVariable Long id, @RequestBody AiDashboard body) {
+        return R.ok(biDashboardService.patchAi(id, body != null ? body.getPrompt() : null));
+    }
+
     @PutMapping("/{id}")
     public R<BiDashboardService.DashboardView> update(@PathVariable Long id, @RequestBody SaveDashboard body) {
         return R.ok(biDashboardService.update(id, body.getTitle(), body.getReportIds(), body.getChartTypes(), body.getFilters(), body.getCron(), body.getTimezone()));

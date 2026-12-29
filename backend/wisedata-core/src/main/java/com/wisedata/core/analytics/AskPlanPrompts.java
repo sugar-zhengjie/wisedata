@@ -22,7 +22,7 @@ public final class AskPlanPrompts {
               "exploreSqlOverride": "<可选，单条只读 SELECT；FROM 必须用 catalog 的 sql_from_table>",
               "metricAlias": "<explore 结果主度量列名>",
               "metricLabel": "<中文名>",
-              "chartType": "table|bar|line",
+              "chartType": "table|bar|bar_horizontal|stacked_bar|line|area|pie|rose|funnel|radar|dual_axis|kpi",
               "limit": 200
             }
             规则：
@@ -31,7 +31,7 @@ public final class AskPlanPrompts {
             - 中位数、OS、PFS、生存时间等：若无已发布生存指标，用 exploreSqlOverride 做单表分组描述统计；
               MySQL 方言禁止 PERCENTILE_CONT、WITHIN GROUP (ORDER BY …)；可用 AVG(时间列) 作描述性中心趋势，或子查询排序取中位；
               os_time_months、pfs_time_months 等列名以 catalog 为准。
-            - 多表仅在 catalog 显示多表且问题明确需要 JOIN 时使用 patient_id/subject_id 关联。
+            - 单表能完成则只填一个 datasetId；多表 JOIN 由后续 join-plan 步骤处理，本步优先单表探索。
             - 无法安全编译则 {"error":"原因"}。
             """;
 }

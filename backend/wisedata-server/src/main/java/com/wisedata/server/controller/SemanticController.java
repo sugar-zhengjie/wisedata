@@ -16,6 +16,17 @@ import com.wisedata.core.semantic.dto.SemanticDeriveResult;
 import com.wisedata.core.config.GovernanceProperties;
 import com.wisedata.core.governance.MetricPublishApprovalService;
 import com.wisedata.core.semantic.SemanticService;
+import com.wisedata.core.semantic.osi.DerivedDatasetService;
+import com.wisedata.core.semantic.osi.SemanticModelAssembler;
+import com.wisedata.core.semantic.osi.SemanticModelGraphService;
+import com.wisedata.core.semantic.osi.SemanticMetricQueryService;
+import com.wisedata.core.semantic.osi.MaterializationVerifyService;
+import com.wisedata.core.semantic.osi.ReportSemanticBootstrapService;
+import com.wisedata.core.semantic.osi.AttributionEngine;
+import com.wisedata.core.semantic.osi.SemanticGovernanceService;
+import com.wisedata.core.semantic.osi.EtlSemanticExtractor;
+import com.wisedata.core.semantic.osi.SemanticModelValidateService;
+import com.wisedata.core.entity.SemDerivedDataset;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 
@@ -36,6 +47,16 @@ public class SemanticController {
     private final DimModelingService dimModelingService;
     private final GovernanceProperties governanceProperties;
     private final MetricPublishApprovalService metricPublishApprovalService;
+    private final DerivedDatasetService derivedDatasetService;
+    private final SemanticModelValidateService semanticModelValidateService;
+    private final SemanticModelAssembler semanticModelAssembler;
+    private final SemanticModelGraphService semanticModelGraphService;
+    private final SemanticMetricQueryService semanticMetricQueryService;
+    private final MaterializationVerifyService materializationVerifyService;
+    private final ReportSemanticBootstrapService reportSemanticBootstrapService;
+    private final AttributionEngine attributionEngine;
+    private final SemanticGovernanceService semanticGovernanceService;
+    private final EtlSemanticExtractor etlSemanticExtractor;
 
     /** 指标发布是否须走审批（对应配置 wisedata.governance.metric-publish-approval） */
     @GetMapping("/governance/settings")
@@ -99,6 +120,119 @@ public class SemanticController {
     @GetMapping("/metrics/{code}/detail")
     public R<java.util.Map<String, Object>> metricDetail(@PathVariable String code) {
         return R.ok(metricCatalogService.detail(code));
+    }
+
+    @GetMapping("/metrics/{code}/logic")
+    public R<Map<String, Object>> metricLogic(@PathVariable String code) {
+        Map<String, Object> logic = semanticModelAssembler.metricLogicBundle(code);
+        if (logic.isEmpty()) {
+            return R.fail("指标不存在");
+        }
+        logic.put("catalog", metricCatalogService.detail(code));
+        return R.ok(logic);
+    }
+
+    @GetMapping("/derived-datasets")
+    public R<?> derivedDatasets(@RequestParam(required = false) String status,
+                                @RequestParam(required = false) String keyword,
+                                @RequestParam(required = false) Long page,
+                                @RequestParam(required = false) Long size) {
+        if (page != null || size != null) {
+            return R.ok(derivedDatasetService.page(status, keyword, PageQuery.of(page, size)));
+        }
+        return R.ok(derivedDatasetService.page(status, keyword, PageQuery.of(1L, 200L)).getRecords());
+    }
+
+    @PostMapping("/derived-datasets")
+    public R<SemDerivedDataset> saveDerivedDataset(@RequestBody SemDerivedDataset body) {
+        return R.ok(derivedDatasetService.saveDraft(body));
+    }
+
+    @PostMapping("/derived-datasets/{id}/publish")
+    public R<SemDerivedDataset> publishDerivedDataset(@PathVariable Long id) {
+        return R.ok(derivedDatasetService.publish(id));
+    }
+
+    @DeleteMapping("/derived-datasets/{id}")
+    public R<Void> deleteDerivedDataset(@PathVariable Long id) {
+        derivedDatasetService.delete(id);
+        return R.ok();
+    }
+
+    @PostMapping("/model/validate")
+    public R<Map<String, Object>> validateModel(@RequestBody Map<String, String> body) {
+        String scope = body.getOrDefault("scope", "all");
+        String ref = body.get("ref");
+        return R.ok(semanticModelValidateService.validate(scope, ref));
+    }
+
+    @GetMapping("/model/graph")
+    public R<Map<String, Object>> modelGraph() {
+        return R.ok(semanticModelGraphService.modelGraph());
+    }
+
+    @PostMapping("/model/verify")
+    public R<Map<String, Object>> verifyMaterialization(@RequestBody Map<String, String> body) {
+        return R.ok(materializationVerifyService.verify(body.get("derivedDatasetCode"), body.get("mode")));
+    }
+
+    @PostMapping("/bootstrap/dataset/{datasetId}")
+    public R<Map<String, Object>> bootstrapDataset(@PathVariable Long datasetId,
+                                                   @RequestParam(defaultValue = "ui") String triggeredBy) {
+        return R.ok(reportSemanticBootstrapService.bootstrapFromDataset(datasetId, triggeredBy));
+    }
+
+    @PostMapping("/attribution/metrics")
+    public R<Map<String, Object>> attributeMetrics(@RequestBody Map<String, String> body) {
+        return R.ok(attributionEngine.attributeMetrics(
+                body.get("metricCode"),
+                body.get("baselineStart"),
+                body.get("currentStart"),
+                body.get("timeColumn")));
+    }
+
+    @PostMapping("/attribution/dimensions")
+    public R<Map<String, Object>> attributeDimensions(@RequestBody Map<String, Object> body) {
+        @SuppressWarnings("unchecked")
+        List<String> dimensions = body.get("dimensions") instanceof List<?> list
+                ? (List<String>) list
+                : List.of();
+        return R.ok(attributionEngine.attributeDimensions(
+                String.valueOf(body.get("metricCode")),
+                dimensions,
+                body.get("baselineStart") == null ? null : String.valueOf(body.get("baselineStart")),
+                body.get("currentStart") == null ? null : String.valueOf(body.get("currentStart")),
+                body.get("timeColumn") == null ? null : String.valueOf(body.get("timeColumn"))));
+    }
+
+    @GetMapping("/governance/duplicate-metrics")
+    public R<List<Map<String, Object>>> duplicateMetrics() {
+        return R.ok(semanticGovernanceService.findDuplicateMetrics());
+    }
+
+    @GetMapping("/etl/propose/{flowId}")
+    public R<Map<String, Object>> proposeEtlSemantic(@PathVariable Long flowId) {
+        return R.ok(etlSemanticExtractor.proposeFromFlow(flowId));
+    }
+
+    @PostMapping("/metrics/query")
+    public R<Map<String, Object>> queryMetrics(@RequestBody Map<String, Object> body) {
+        @SuppressWarnings("unchecked")
+        java.util.List<String> metrics = body.get("metrics") instanceof java.util.List<?> list
+                ? (java.util.List<String>) list
+                : java.util.List.of();
+        AnalyticsQuery template = new AnalyticsQuery();
+        if (body.get("dimensions") instanceof java.util.List<?> dims) {
+            template.setDimensions((java.util.List<String>) dims);
+        }
+        if (body.get("materializationMode") != null) {
+            template.setMaterializationMode(String.valueOf(body.get("materializationMode")));
+        }
+        if (body.get("derivedDatasetCode") != null) {
+            template.setDerivedDatasetCode(String.valueOf(body.get("derivedDatasetCode")));
+        }
+        boolean dryRun = Boolean.TRUE.equals(body.get("dryRun"));
+        return R.ok(semanticMetricQueryService.query(metrics, template, dryRun));
     }
 
     @PostMapping("/metrics/{code}/sql-preview")

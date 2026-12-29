@@ -64,7 +64,9 @@ public class AskPlanJsonParser {
                 query.setExploreQuery(true);
             }
             if (root.hasNonNull("chartType")) {
-                query.setChartType(root.get("chartType").asText("table"));
+                boolean multiMeasure = root.has("adHocMeasures") && root.get("adHocMeasures").isArray()
+                        && root.get("adHocMeasures").size() > 1;
+                query.setChartType(ChartTypeCatalog.normalize(root.get("chartType").asText("bar"), multiMeasure));
             }
             if (root.hasNonNull("limit")) {
                 query.setLimit(root.get("limit").asInt(200));

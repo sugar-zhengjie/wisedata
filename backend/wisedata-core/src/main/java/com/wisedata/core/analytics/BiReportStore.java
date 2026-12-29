@@ -193,6 +193,10 @@ public class BiReportStore {
             report.setChartJson(objectMapper.writeValueAsString(execution.getChart()));
             report.setQueryJson(objectMapper.writeValueAsString(execution.getQuery()));
             report.setSqlText(execution.getSql());
+            report.setCompareSqlText(execution.getCompareSql());
+            if (execution.getProvenance() != null) {
+                report.setProvenanceJson(objectMapper.writeValueAsString(execution.getProvenance()));
+            }
             report.setNarrative(execution.getNarrative());
             report.setDatasetId(execution.getQuery().getDatasetId());
             report.setRefreshedAt(LocalDateTime.now());

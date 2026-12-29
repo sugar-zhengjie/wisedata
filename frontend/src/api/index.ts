@@ -495,6 +495,8 @@ export const biApi = {
     unwrap<import('./types').BiDashboard>(http.put(`/bi/dashboards/${id}`, body)),
   composeDashboard: (body: { prompt: string; dashboardId?: number }) =>
     unwrap<import('./types').BiDashboard>(http.post('/bi/dashboards/ai', body)),
+  patchDashboard: (id: number, prompt: string) =>
+    unwrap<import('./types').BiDashboard>(http.post(`/bi/dashboards/${id}/patch-ai`, { prompt })),
   runDashboard: (id: number, filters?: import('./types').BiDashboard['filters']) =>
     unwrap<import('./types').BiDashboard>(http.post(`/bi/dashboards/${id}/run`, filters ?? {})),
   deleteDashboard: (id: number) => unwrap<void>(http.delete(`/bi/dashboards/${id}`)),
@@ -757,6 +759,33 @@ export const semanticApi = {
     unwrap<unknown>(http.post(`/semantic/metrics/${encodeURIComponent(code)}/sql-preview`, query ?? {})),
   materializePlan: (body: { tableCode?: string; dimensionColumns?: string[]; metricColumns?: string[] }) =>
     unwrap<Record<string, unknown>>(http.post('/semantic/metrics/materialize-plan', body)),
+  pageDerivedDatasets: (params?: PageParams & { status?: string }) =>
+    unwrap<PageResult<import('./types').SemDerivedDataset>>(
+      http.get('/semantic/derived-datasets', { params: pageSearchParams(params) }),
+    ),
+  saveDerivedDataset: (data: Partial<import('./types').SemDerivedDataset>) =>
+    unwrap(http.post('/semantic/derived-datasets', data)),
+  publishDerivedDataset: (id: number) => unwrap(http.post(`/semantic/derived-datasets/${id}/publish`)),
+  deleteDerivedDataset: (id: number) => unwrap(http.delete(`/semantic/derived-datasets/${id}`)),
+  validateModel: (body: { scope?: string; ref?: string }) =>
+    unwrap<Record<string, unknown>>(http.post('/semantic/model/validate', body)),
+  modelGraph: () => unwrap<Record<string, unknown>>(http.get('/semantic/model/graph')),
+  metricLogic: (code: string) =>
+    unwrap<Record<string, unknown>>(http.get(`/semantic/metrics/${encodeURIComponent(code)}/logic`)),
+  queryMetricsOsi: (body: Record<string, unknown>) =>
+    unwrap<Record<string, unknown>>(http.post('/semantic/metrics/query', body)),
+  verifyMaterialization: (body: { derivedDatasetCode?: string; mode?: string }) =>
+    unwrap<Record<string, unknown>>(http.post('/semantic/model/verify', body)),
+  bootstrapDatasetSemantics: (datasetId: number) =>
+    unwrap<Record<string, unknown>>(http.post(`/semantic/bootstrap/dataset/${datasetId}`)),
+  attributeMetrics: (body: {
+    metricCode: string
+    baselineStart?: string
+    currentStart?: string
+    timeColumn?: string
+  }) => unwrap<Record<string, unknown>>(http.post('/semantic/attribution/metrics', body)),
+  duplicateMetrics: () =>
+    unwrap<Record<string, unknown>[]>(http.get('/semantic/governance/duplicate-metrics')),
 }
 
 export const standardsApi = {

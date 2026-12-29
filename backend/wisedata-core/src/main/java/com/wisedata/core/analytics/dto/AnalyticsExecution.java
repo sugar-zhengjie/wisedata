@@ -1,5 +1,6 @@
 package com.wisedata.core.analytics.dto;
 
+import com.wisedata.common.enums.AnalyticsDataSourceKind;
 import com.wisedata.common.enums.AnalyticsDegradeCode;
 import lombok.Data;
 
@@ -31,4 +32,12 @@ public class AnalyticsExecution {
     private boolean requiresWarehouse;
     /** 可行性结论：OK / MISSING_SCHEMA / LAYER_NOT_READY / NEEDS_WAREHOUSE 等 */
     private String feasibilityOutcome;
+    /** 澄清主因：PLAN_LLM_FAILED / COLUMN_NOT_FOUND 等 */
+    private String clarifyCategory;
+    /** 澄清补充（如低置信度表歧义），与主因分开展示 */
+    private String clarifySecondaryCategory;
+    private String clarifyPrimaryMessage;
+    private String clarifySecondaryMessage;
+    /** 指标 / 探索 DSL / SQL 覆盖 */
+    private AnalyticsDataSourceKind dataSourceKind;
 }

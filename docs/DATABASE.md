@@ -43,6 +43,7 @@ mysql -u root -p wise_data < schema-migrations-v1.0.sql
 |------|------|
 | 项目 `project_id` 按需手工 ALTER | `manual/dbeaver-project-scope.sql` |
 | 仅补 `gov_approval.payload_json` | `manual/dbeaver-analytics-flywheel.sql` |
+| `bi_report` 缺溯源列 | DBeaver：`manual/dbeaver-bi-report-provenance.sql`；mysql：`manual/bi-report-provenance-mysql-cli.sql`（可重复执行） |
 | 飞轮新表与 `analytics_ask_event` 等 | 从 `schema-migrations-v1.0.sql` 中复制 **analytics-flywheel** 小节，分段执行 `CREATE` |
 
 命令行一键补项目隔离（Windows）：
@@ -60,7 +61,7 @@ mysql -u root -p wise_data < schema-migrations-v1.0.sql
 | 模块 | 内容摘要 |
 |------|----------|
 | ETL | Flow 会话/聊天、预览缓存、节点日志与 config、`last_planning_message` |
-| BI | 报表、看板项 `chart_type`、问数 workflow_run 关联 |
+| BI | 报表（含 `provenance_json` / `compare_sql_text`）、看板项 `chart_type`、问数 workflow_run 关联 |
 | 问数 / 分析 | 分析套件、边界与 RLS、可信问数术语、Harness Golden |
 | 飞轮 | `analytics_ask_event`、`flywheel_insight`、Golden 回归、`gov_approval.payload_json`、Insight 动作与审计 |
 | 治理 / 平台 | 指标建模与数仓规划、DQ 监控、IAM RBAC、**多项目 project_id**、`etl_auto_approve` |

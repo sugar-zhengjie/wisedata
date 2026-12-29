@@ -22,6 +22,7 @@ import com.wisedata.core.semantic.SemanticService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
 
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -49,6 +50,7 @@ public class AnalyticsExecutionService {
     private final LegacyExplorePlannerChain legacyExplorePlannerChain;
     private final AskCompilePipeline askCompilePipeline;
     private final AskSemanticCatalogMaintainer askSemanticCatalogMaintainer;
+    private final AskCatalogMaintainerV2 askCatalogMaintainerV2;
     private final MetricAskClarifyService metricAskClarifyService;
 
     public AnalyticsExecution ask(String question, AnalyticsQuery previous) {
@@ -207,6 +209,7 @@ public class AnalyticsExecutionService {
         CompileOutcome outcome = semanticQueryCompiler.compile(query, applyRowPolicies);
         AnalyticsExecution execution = new AnalyticsExecution();
         execution.setQuery(query);
+        execution.setDataSourceKind(AnalyticsDataSourceKindResolver.fromQuery(query));
         provenanceAssembler.enrich(execution, outcome);
         if (!outcome.isOk()) {
             execution.setSuccess(false);
@@ -321,6 +324,9 @@ public class AnalyticsExecutionService {
 
     private void enrichExploreClarify(String question, AnalyticsExecution execution) {
         if (execution == null || !execution.isClarify()) {
+            return;
+        }
+        if (StringUtils.hasText(execution.getClarifyCategory())) {
             return;
         }
         List<String> candidates = execution.getCandidates() == null ? List.of() : execution.getCandidates();
@@ -464,6 +470,7 @@ public class AnalyticsExecutionService {
         execution.setInsight(insight);
         execution.setNarrative(String.valueOf(insight.getOrDefault("narrative", "")));
         execution.setQuery(outcome.getQuery());
+        execution.setDataSourceKind(AnalyticsDataSourceKindResolver.fromQuery(outcome.getQuery()));
         execution.setRowPoliciesApplied(outcome.isRowPoliciesApplied());
         execution.setMandatoryFilterApplied(outcome.isMandatoryFilterApplied());
         execution.setDegradeCode(AnalyticsDegradeCode.NONE);
@@ -531,10 +538,16 @@ public class AnalyticsExecutionService {
 
     private void ensureSemanticCatalogFromAsk(String question, AnalyticsQuery previous, AnalyticsExecution executed,
                                               AskRunOptions opts) {
+        AnalyticsQuery q = executed.getQuery();
         if (analyticsProperties.isAskPipelineV2()) {
+            if (executed.isSuccess() && q != null) {
+                AskSemanticCatalogMaintainer.MaintenanceReport report =
+                        askCatalogMaintainerV2.maintainFromQuery(question, q);
+                recordSemanticDraftIfNeeded(question, report);
+                appendSemanticHint(executed, AskSemanticCatalogMaintainer.formatUserHint(report));
+            }
             return;
         }
-        AnalyticsQuery q = executed.getQuery();
         if (q == null || !q.isExploreQuery()) {
             return;
         }
@@ -564,6 +577,17 @@ public class AnalyticsExecutionService {
                 askSemanticCatalogMaintainer.maintain(explore.get().catalog());
         String hint = AskSemanticCatalogMaintainer.formatUserHint(report);
         if (hint.isBlank()) {
+            return;
+        }
+        String base = executed.getUserMessage() != null ? executed.getUserMessage() : executed.getMessage();
+        if (base != null && base.contains("语义层")) {
+            return;
+        }
+        appendSemanticHint(executed, hint);
+    }
+
+    private static void appendSemanticHint(AnalyticsExecution executed, String hint) {
+        if (hint == null || hint.isBlank()) {
             return;
         }
         String base = executed.getUserMessage() != null ? executed.getUserMessage() : executed.getMessage();

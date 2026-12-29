@@ -7,6 +7,8 @@ import com.wisedata.core.analytics.dto.CompileOutcome;
 import com.wisedata.core.analytics.dto.SlotFillResult;
 import com.wisedata.core.dataset.DatasetService;
 import com.wisedata.core.entity.DsDataset;
+import com.wisedata.core.entity.SemMetric;
+import com.wisedata.core.semantic.osi.SemanticModelCompiler;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
@@ -15,6 +17,7 @@ import org.springframework.stereotype.Service;
 public class AnalyticsProvenanceAssembler {
 
     private final DatasetService datasetService;
+    private final SemanticModelCompiler semanticModelCompiler;
 
     public AnalyticsProvenance fromPlan(SlotFillResult fill, AnalyticsAskPreflightService.PreflightResult dq) {
         AnalyticsProvenance p = new AnalyticsProvenance();
@@ -48,7 +51,21 @@ public class AnalyticsProvenanceAssembler {
             p.setMandatoryFilterApplied(outcome.isMandatoryFilterApplied());
             execution.setMandatoryFilterApplied(outcome.isMandatoryFilterApplied());
             execution.setRowPoliciesApplied(outcome.isRowPoliciesApplied());
+            if (outcome.isOk() && outcome.getSql() != null) {
+                p.setCompiledSql(outcome.getSql());
+            }
         }
+        if (execution.getQuery() != null) {
+            p.setDerivedDatasetCode(execution.getQuery().getDerivedDatasetCode());
+        }
+    }
+
+    public void enrichMetricExpression(AnalyticsProvenance p, SemMetric surface) {
+        if (p == null || surface == null) {
+            return;
+        }
+        p.setExpressionKind(surface.getExpressionKind());
+        p.setMetricDependencies(semanticModelCompiler.metricDependencyCodes(surface));
     }
 
     private void fillQueryMeta(AnalyticsProvenance p, AnalyticsQuery q) {

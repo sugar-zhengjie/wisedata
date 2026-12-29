@@ -24,8 +24,11 @@ public final class AnalyticsCharts {
         String comparison = query.getComparison();
         boolean compared = merged != null && !merged.isEmpty()
                 && ("mom".equals(comparison) || "yoy".equals(comparison) || "contribution".equals(comparison));
+        ChartTypeRecommender.applyToQuery(query);
         String chartType = query.getChartType() == null ? "bar" : query.getChartType();
-        if (query.isExploreQuery() && query.getAdHocMeasures() != null && !query.getAdHocMeasures().isEmpty()) {
+        chartType = ChartTypeCatalog.normalize(chartType,
+                query.isExploreQuery() && query.getAdHocMeasures() != null && query.getAdHocMeasures().size() > 1);
+        if (query.isExploreQuery() && query.getAdHocMeasures() != null && query.getAdHocMeasures().size() > 1) {
             chartType = "table";
         }
 

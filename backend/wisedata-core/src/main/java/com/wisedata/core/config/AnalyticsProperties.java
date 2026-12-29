@@ -34,12 +34,18 @@ public class AnalyticsProperties {
 
     /** 通用问数管线 v2：RAG 证据包 → LLM 意图/规划 → DSL 校验（关闭则走 Legacy 探索链 + SlotFiller） */
     private boolean askPipelineV2 = true;
-    /** v2 关闭时是否启用 Legacy 规则探索链（含 ad_hoc 与 llm 兜底） */
-    private boolean legacyExplorePlanners = true;
+    /** v2 关闭时是否启用 Legacy 规则探索链（含 ad_hoc 与 llm 兜底）；默认关，问数主路径仅 LLM Plan */
+    private boolean legacyExplorePlanners = false;
     /** 证据包：Schema 向量检索 TopK */
     private int askEvidenceTopK = 12;
     /** 证据包：catalog 最多表数（默认同 exploreLlmMaxTables） */
     private int askEvidenceMaxTables = 24;
+    /** Plan/JOIN 提示中仅包含召回 Top-N 表（DataAgent 裁剪 catalog） */
+    private int askCatalogTopN = 6;
+    /** top1 与 top2 召回分差低于该比例时视为表歧义（仅澄清提示，不阻断规划） */
+    private double askTableAmbiguityMinRelativeGap = 0.18;
+    /** 单表 Plan 失败后是否走多表 JOIN 规划步骤 */
+    private boolean askJoinPlanEnabled = true;
     private int askEvidenceMaxColumnsPerTable = 40;
     /** 证据检索前是否用 LLM 重写检索问句（DataAgent EvidenceRecall） */
     private boolean askEvidenceRewrite = false;
@@ -51,9 +57,18 @@ public class AnalyticsProperties {
     private boolean askIntentLlm = true;
     /** 是否启用 LLM Plan 节点（关闭则仅 clarify，用于 A–B 灰度） */
     private boolean askPlanLlm = true;
+    /** Plan 之后优先绑定已发布 metricCode（对标 DataBuddy 指标优先） */
+    private boolean askMetricFirstEnabled = true;
 
     public int getAskEvidenceMaxTables() {
         return askEvidenceMaxTables > 0 ? askEvidenceMaxTables : exploreLlmMaxTables;
+    }
+
+    public int getAskCatalogTopN() {
+        if (askCatalogTopN > 0) {
+            return askCatalogTopN;
+        }
+        return Math.min(6, getAskEvidenceMaxTables());
     }
 
     public int getAskEvidenceMaxColumnsPerTable() {

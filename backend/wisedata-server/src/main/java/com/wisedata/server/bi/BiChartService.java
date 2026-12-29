@@ -57,6 +57,7 @@ public class BiChartService {
     private final RowPolicyService rowPolicyService;
     private final ObjectMapper objectMapper;
     private final ObjectProvider<BiChartAutoSaveGate> autoSaveGate;
+    private final BiChartCardAssembler chartCardAssembler;
 
     public PageResult<BiChartCard> pageRecent(PageQuery query) {
         return MemoryPages.slice(listRecent(), query);
@@ -297,9 +298,11 @@ public class BiChartService {
         String narrative = report.getNarrative();
         AnalyticsQuery query = biReportStore.readQuery(report);
         String error = null;
+        AnalyticsExecution lastExecution = null;
         if (query != null) {
             try {
                 AnalyticsExecution execution = biReportStore.refresh(report.getId(), false);
+                lastExecution = execution;
                 if (execution.isSuccess() && execution.getChart() != null) {
                     chart = execution.getChart();
                     narrative = execution.getNarrative();
@@ -331,6 +334,7 @@ public class BiChartService {
         card.setQuery(query);
         card.setCronExpr(report.getCronExpr());
         card.setError(error);
+        chartCardAssembler.attachTrustFields(card, lastExecution, report);
         return card;
     }
 

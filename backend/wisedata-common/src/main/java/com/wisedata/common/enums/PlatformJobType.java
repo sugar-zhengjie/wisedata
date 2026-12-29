@@ -10,5 +10,6 @@ public enum PlatformJobType {
     /** 报表或看板按 cron 重跑查询 */
     BI_REFRESH,
     /** 治理通过后 DSL Golden 回归 */
-    HARNESS_GOLDEN_EVAL
+    HARNESS_GOLDEN_EVAL,
+    SEMANTIC_VERIFY
 }

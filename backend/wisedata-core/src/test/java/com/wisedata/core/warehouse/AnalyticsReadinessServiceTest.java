@@ -21,6 +21,7 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -45,8 +46,8 @@ class AnalyticsReadinessServiceTest {
         WarehouseReuseService reuse = new WarehouseReuseService(
                 datasetService, semanticService, semBindingMapper, hybridKnowledgeRetriever, props);
         service = new AnalyticsReadinessService(reuse);
-        when(hybridKnowledgeRetriever.retrieve(any(), any(), any())).thenReturn(List.of());
-        when(semanticService.listPublishedMetrics()).thenReturn(List.of());
+        lenient().when(hybridKnowledgeRetriever.retrieve(any(), any(), any())).thenReturn(List.of());
+        lenient().when(semanticService.listPublishedMetrics()).thenReturn(List.of());
     }
 
     @AfterEach

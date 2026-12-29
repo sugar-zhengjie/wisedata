@@ -29,6 +29,9 @@ public class SemMetric {
     private String origin;
     private Double confidence;
     private Long sourceDatasetId;
+    private Long derivedDatasetId;
+    private String expressionKind;
+    private String expressionJson;
     private Integer versionNo;
     private String status;
     private LocalDateTime createdAt;

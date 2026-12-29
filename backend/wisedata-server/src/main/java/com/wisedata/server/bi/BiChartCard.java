@@ -1,5 +1,7 @@
 package com.wisedata.server.bi;
 
+import com.wisedata.common.enums.AnalyticsDataSourceKind;
+import com.wisedata.core.analytics.dto.AnalyticsProvenance;
 import com.wisedata.core.analytics.dto.ChartSpec;
 import lombok.Data;
 
@@ -21,4 +23,9 @@ public class BiChartCard {
     private com.wisedata.core.analytics.dto.AnalyticsQuery query;
     private String cronExpr;
     private String error;
+    private AnalyticsProvenance provenance;
+    private String sql;
+    private String compareSql;
+    private AnalyticsDataSourceKind dataSourceKind;
+    private String degradeCode;
 }

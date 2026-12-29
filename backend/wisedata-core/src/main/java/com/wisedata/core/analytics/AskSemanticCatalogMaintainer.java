@@ -235,11 +235,9 @@ public class AskSemanticCatalogMaintainer {
 
     private static String aggFn(NaturalLanguageAskParser.MeasureKind kind) {
         return switch (kind) {
-            case COUNT_DISTINCT_SUBJECT -> "COUNT";
-            case AVG_AGE, AVG_BMI -> "AVG";
-            case BIOMARKER_POSITIVE_SHARE -> "AVG";
-            case COUNT_EVENT_ROWS -> "COUNT";
-            case EVENT_FLAG_SHARE -> "AVG";
+            case COUNT_DISTINCT -> "COUNT";
+            case AVG, RATIO -> "AVG";
+            case COUNT_ROWS -> "COUNT";
             case OTHER -> "SUM";
         };
     }

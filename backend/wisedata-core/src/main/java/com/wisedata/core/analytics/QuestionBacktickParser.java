@@ -5,11 +5,11 @@ import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/** 从问题中提取 `` `column = value` `` 等值条件（医药问数常见）。 */
+/** 从问题中提取 `` `column = value` `` 等值条件。 */
 public final class QuestionBacktickParser {
 
     private static final Pattern BACKTICK_EQ =
-            Pattern.compile("`\\s*([a-zA-Z_][a-zA-Z0-9_]*)\\s*=\\s*([^`]+?)\\s*`");
+            Pattern.compile("`\\s*([a-zA-Z_][a-zA-Z0-9_.]*)\\s*=\\s*([^`]+?)\\s*`");
 
     private QuestionBacktickParser() {
     }

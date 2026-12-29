@@ -5,6 +5,45 @@ import BiChartView from './BiChartView'
 import AskTrustPanel, { type AskTrustPayload } from './AskTrustPanel'
 import { eventOffersAskButtons } from './askTurnHelpers'
 
+const CLARIFY_CATEGORY_TITLES: Record<string, string> = {
+  PLAN_LLM_FAILED: '大模型规划失败',
+  AMBIGUOUS_TABLE: '表选择不确定',
+  COLUMN_NOT_FOUND: '数仓字段未找到',
+  TABLE_NOT_FOUND: '未找到数仓表',
+  SCHEMA_INDEX_EMPTY: 'Schema 索引未就绪',
+  VALIDATION_FAILED: '问数方案校验失败',
+  PLAN_FAILED: '未能生成问数方案',
+}
+
+function clarifyPrimaryTitle(payload: Record<string, unknown> | undefined): string {
+  const cat = typeof payload?.clarifyCategory === 'string' ? payload.clarifyCategory : ''
+  if (cat && CLARIFY_CATEGORY_TITLES[cat]) {
+    return CLARIFY_CATEGORY_TITLES[cat]
+  }
+  const reason = payload?.reason
+  if (typeof reason === 'string' && reason.startsWith('ask_compile_')) {
+    return CLARIFY_CATEGORY_TITLES[reason.replace('ask_compile_', '').toUpperCase()] ?? '问数暂无法执行'
+  }
+  const metricOnly = payload?.reason === 'metric_not_matched'
+  const hint = typeof payload?.message === 'string' ? payload.message : ''
+  if (metricOnly) {
+    if (hint.includes('已从问题识别') || hint.includes('分析要素')) {
+      return '数仓字段未就绪'
+    }
+    return '请明确要查的指标'
+  }
+  return '需要澄清'
+}
+
+function clarifyDescription(payload: Record<string, unknown> | undefined): string {
+  const primary = payload?.clarifyPrimaryMessage
+  if (typeof primary === 'string' && primary.trim()) {
+    return primary.trim()
+  }
+  const msg = payload?.message ?? payload?.hint
+  return typeof msg === 'string' ? msg : '请补充业务意图与时间范围等信息。'
+}
+
 function csvCell(value: unknown) {
   const text = value == null ? '' : String(value)
   if (/[",\n]/.test(text)) return `"${text.replaceAll('"', '""')}"`
@@ -461,34 +500,44 @@ export function RenderConversationEvents({
           )
         }
         if (ev.type === 'clarification_required') {
-          const hint = typeof ev.payload?.message === 'string'
-            ? ev.payload.message
-            : (typeof ev.payload?.hint === 'string' ? ev.payload.hint : '请补充业务意图与时间范围等信息。')
-          const metricOnly = ev.payload?.reason === 'metric_not_matched'
-          const prereq = ev.payload?.reason === 'prerequisites'
+          const payload = (ev.payload ?? {}) as Record<string, unknown>
+          const prereq = payload.reason === 'prerequisites'
           if (prereq) return null
+          const title = clarifyPrimaryTitle(payload)
+          const description = clarifyDescription(payload)
+          const secondary = typeof payload.clarifySecondaryMessage === 'string'
+            ? payload.clarifySecondaryMessage.trim()
+            : ''
+          const secondaryTitle = typeof payload.clarifySecondaryCategory === 'string'
+            ? (CLARIFY_CATEGORY_TITLES[payload.clarifySecondaryCategory] ?? '补充说明')
+            : '补充说明'
+          const showDirect = payload.reason === 'metric_not_matched'
+            || typeof payload.clarifyCategory === 'string'
           return (
             <div key={i}>
               <Alert
-                type="info"
+                type={payload.clarifyCategory === 'PLAN_LLM_FAILED' ? 'error' : 'info'}
                 showIcon
                 style={{ marginTop: 8 }}
-                message={
-                  metricOnly
-                    ? hint.includes('已从问题识别') || hint.includes('分析要素')
-                      ? '数仓字段未就绪'
-                      : '请明确要查的指标'
-                    : '需要澄清'
-                }
-                description={hint}
+                message={title}
+                description={description}
               />
+              {secondary ? (
+                <Alert
+                  type="warning"
+                  showIcon
+                  style={{ marginTop: 8 }}
+                  message={secondaryTitle}
+                  description={secondary}
+                />
+              ) : null}
               {onRecheckAsk || onDirectAsk ? (
                 <AskFollowUpActions
                   onRecheckAsk={onRecheckAsk}
                   onDirectAsk={onDirectAsk}
                   recheckLoading={recheckAskLoading}
                   directLoading={directAskLoading}
-                  showDirect={metricOnly}
+                  showDirect={showDirect}
                   {...askRoundProp}
                 />
               ) : null}

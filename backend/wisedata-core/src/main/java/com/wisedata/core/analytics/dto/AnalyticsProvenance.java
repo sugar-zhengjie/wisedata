@@ -32,6 +32,10 @@ public class AnalyticsProvenance {
     private String dqStatus = "OK";
     private List<String> dqMessages = new ArrayList<>();
     private String compiledAt = Instant.now().toString();
+    private String compiledSql;
+    private String expressionKind;
+    private String derivedDatasetCode;
+    private List<String> metricDependencies = new ArrayList<>();
 
     @Data
     public static class TermHit {

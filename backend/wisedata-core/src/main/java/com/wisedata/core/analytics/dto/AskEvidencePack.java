@@ -34,6 +34,10 @@ public class AskEvidencePack {
         String datasetCode;
         String storageRef;
         String layer;
+        /** 向量召回 RRF 融合分（越高越相关） */
+        Double recallScore;
+        /** 在召回排序中的名次，从 1 开始 */
+        Integer recallRank;
     }
 
     public static AskEvidencePack empty(String question) {

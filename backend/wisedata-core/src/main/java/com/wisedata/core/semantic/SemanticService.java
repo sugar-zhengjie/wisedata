@@ -20,6 +20,7 @@ import com.wisedata.core.mapper.SemEntityMapper;
 import com.wisedata.core.mapper.SemMetricMapper;
 import com.wisedata.common.event.GovApprovalCreatedEvent;
 import com.wisedata.core.project.ProjectResourceGuard;
+import com.wisedata.core.semantic.osi.MetricDependencyService;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.ApplicationEventPublisher;
@@ -44,6 +45,7 @@ public class SemanticService {
     private final MetricLineageRecorder metricLineageRecorder;
     private final DatasetService datasetService;
     private final ApplicationEventPublisher applicationEventPublisher;
+    private final MetricDependencyService metricDependencyService;
 
     public List<SemMetric> listMetrics(String status) {
         var q = new LambdaQueryWrapper<SemMetric>()
@@ -92,6 +94,7 @@ public class SemanticService {
         } else {
             metricMapper.updateById(metric);
         }
+        metricDependencyService.syncFromMetric(metric);
         return metric;
     }
 

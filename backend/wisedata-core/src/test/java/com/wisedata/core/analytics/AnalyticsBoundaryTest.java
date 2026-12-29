@@ -16,8 +16,10 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -38,7 +40,6 @@ class AnalyticsBoundaryTest {
     @Mock
     private com.wisedata.core.config.HarnessProperties harnessProperties;
 
-    @InjectMocks
     @Mock
     private TermResolutionService termResolutionService;
     @Mock
@@ -60,6 +61,8 @@ class AnalyticsBoundaryTest {
     private AskCompilePipeline askCompilePipeline;
     @Mock
     private AskSemanticCatalogMaintainer askSemanticCatalogMaintainer;
+    @Mock
+    private AskCatalogMaintainerV2 askCatalogMaintainerV2;
 
     @InjectMocks
     private AnalyticsExecutionService analyticsExecutionService;
@@ -79,6 +82,8 @@ class AnalyticsBoundaryTest {
         lenient().when(metricAskClarifyService.formatUserMessage(any(), any()))
                 .thenAnswer(inv -> inv.getArgument(0));
     }
+
+    @Test
     void crossProjectQuestionClarifiesWithoutCompile() {
         AnalyticsExecution planned = analyticsExecutionService.plan("对比一下另一个项目的销售额", null);
         assertThat(planned.isClarify()).isTrue();

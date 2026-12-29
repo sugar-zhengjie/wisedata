@@ -11,10 +11,18 @@ import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/** 从自然语言问数问题拆维度、度量与筛选（不依赖已发布指标）。 */
+/**
+ * 从问句拆出维度标签、聚合意图与反引号条件。仅用语序/标点/加粗/反引号等结构，不设领域词表。
+ */
 public final class NaturalLanguageAskParser {
 
-    private static final Pattern STAR_DIM = Pattern.compile("\\*\\*([^*]+)\\*\\*");
+    private static final Pattern STAR_SEGMENT = Pattern.compile("\\*\\*([^*]+)\\*\\*");
+    private static final Pattern COMPARE_GROUP = Pattern.compile("比较([^，。；\\n]{1,40}?)(?:的|$)");
+    private static final Pattern BACKTICK_NOT_NULL =
+            Pattern.compile("`\\s*([a-zA-Z_][a-zA-Z0-9_.]*)\\s+非空\\s*`");
+    private static final Pattern PHRASE_AVG = Pattern.compile("平均\\s*([^，。；、\\n]{1,32})");
+    private static final Pattern PHRASE_COUNT =
+            Pattern.compile("(?:去重\\s*)?(?:人数|例数|计数)(?=[，。；、\\s及与]|$)");
 
     private NaturalLanguageAskParser() {
     }
@@ -22,11 +30,15 @@ public final class NaturalLanguageAskParser {
     public record ParsedAsk(List<String> dimensions, List<ParsedMeasure> measures, List<ParsedFilter> filters) {
     }
 
-    public record ParsedMeasure(String key, String label, MeasureKind kind) {
+    /** 与物理列无关的聚合意图，列名由规划器结合元数据解析。 */
+    public enum MeasureKind {
+        COUNT_DISTINCT, AVG, COUNT_ROWS, RATIO, OTHER
     }
 
-    public enum MeasureKind {
-        COUNT_DISTINCT_SUBJECT, AVG_AGE, AVG_BMI, BIOMARKER_POSITIVE_SHARE, COUNT_EVENT_ROWS, EVENT_FLAG_SHARE, OTHER
+    public record ParsedMeasure(String key, String label, MeasureKind kind, String flagColumn, String flagValue) {
+        public ParsedMeasure(String key, String label, MeasureKind kind) {
+            this(key, label, kind, null, null);
+        }
     }
 
     public record ParsedFilter(String columnHint, String op, String valueHint) {
@@ -34,60 +46,94 @@ public final class NaturalLanguageAskParser {
 
     public static ParsedAsk parse(String question) {
         String text = question == null ? "" : question.trim();
-        return new ParsedAsk(inferDimensions(text), inferMeasures(text), inferFilters(text));
-    }
-
-    private static List<String> inferDimensions(String text) {
         LinkedHashSet<String> dims = new LinkedHashSet<>();
+        collectDimensions(text, dims);
+        return new ParsedAsk(List.copyOf(dims), inferMeasures(text, dims), inferFilters(text));
+    }
+
+    private static void collectDimensions(String text, LinkedHashSet<String> dims) {
+        collectDimensionsFromByClause(text, dims);
+        collectDimensionsFromComparisonPhrase(text, dims);
+        collectGroupingDimensionsFromBySuffix(text, dims);
+    }
+
+    private static void collectDimensionsFromByClause(String text, LinkedHashSet<String> dims) {
         int by = text.indexOf('按');
-        if (by >= 0) {
-            int end = indexOfClauseEnd(text, by);
-            String clause = text.substring(by, end);
-            Matcher star = STAR_DIM.matcher(clause);
-            while (star.find()) {
-                String d = star.group(1).trim();
-                if (d.length() >= 2 && d.length() <= 32) {
-                    dims.add(d);
-                }
-            }
-            if (dims.isEmpty()) {
-                String raw = clause.replaceFirst("^按", "").trim();
-                int paren = raw.indexOf('（');
-                if (paren > 0) {
-                    raw = raw.substring(0, paren).trim();
-                }
-                int backtick = raw.indexOf('`');
-                if (backtick > 0) {
-                    raw = raw.substring(0, backtick).trim();
-                }
-                for (String part : raw.replace("与", "、").replace("和", "、").split("、")) {
-                    String d = normalizeDimLabel(part);
-                    if (d.length() >= 2 && d.length() <= 32) {
-                        dims.add(d);
-                    }
-                }
-            }
+        if (by < 0) {
+            return;
         }
-        if (wantsTreatmentArmBreakdown(text)) {
-            dims.add("治疗臂");
+        int end = indexOfClauseEnd(text, by);
+        String clause = text.substring(by, end);
+        Matcher star = STAR_SEGMENT.matcher(clause);
+        while (star.find()) {
+            maybeAddDimension(dims, star.group(1).trim());
         }
-        return List.copyOf(dims);
+        if (!dims.isEmpty()) {
+            return;
+        }
+        String raw = clause.replaceFirst("^按", "").trim();
+        int paren = raw.indexOf('（');
+        if (paren > 0) {
+            raw = raw.substring(0, paren).trim();
+        }
+        int backtick = raw.indexOf('`');
+        if (backtick > 0) {
+            raw = raw.substring(0, backtick).trim();
+        }
+        for (String part : raw.replace("与", "、").replace("和", "、").split("、")) {
+            maybeAddDimension(dims, part);
+        }
     }
 
-    private static String normalizeDimLabel(String part) {
-        String d = part.replaceAll("[*\\s]", "").trim();
-        d = d.replace("分列", "").replace("交叉", "").trim();
-        if (d.contains("治疗臂")) {
-            return "治疗臂";
+    private static void collectGroupingDimensionsFromBySuffix(String text, LinkedHashSet<String> dims) {
+        Matcher m = Pattern.compile("按\\s*\\*\\*?([^*\\n，。；]+?)\\*\\*?\\s*(分列|分组|分层)").matcher(text);
+        if (!m.find()) {
+            m = Pattern.compile("按\\s*([^\\n，。；`]+?)\\s*(分列|分组|分层)").matcher(text);
+            if (!m.find()) {
+                return;
+            }
         }
-        return d;
+        maybeAddDimension(dims, m.group(1));
     }
 
-    private static boolean wantsTreatmentArmBreakdown(String text) {
-        return text.contains("对照组")
-                || text.contains("治疗臂分列")
-                || text.contains("按治疗臂")
-                || (text.contains("治疗组") && (text.contains("对照") || text.contains("与对照") || text.contains("和对照")));
+    private static void collectDimensionsFromComparisonPhrase(String text, LinkedHashSet<String> dims) {
+        if (!mentionsCrossGroupComparison(text)) {
+            return;
+        }
+        Matcher m = COMPARE_GROUP.matcher(text);
+        if (!m.find()) {
+            return;
+        }
+        maybeAddDimension(dims, m.group(1).trim());
+    }
+
+    private static void maybeAddDimension(LinkedHashSet<String> dims, String raw) {
+        if (!StringUtils.hasText(raw)) {
+            return;
+        }
+        String d = raw.replaceAll("\\*+", "").trim();
+        int fullParen = d.indexOf('（');
+        if (fullParen > 0) {
+            d = d.substring(0, fullParen).trim();
+        }
+        int asciiParen = d.indexOf('(');
+        if (asciiParen > 0 && d.indexOf(')') > asciiParen) {
+            d = d.substring(0, asciiParen).trim();
+        }
+        d = d.replace("分列", "").replace("交叉", "").replace("分组", "").replace("分层", "").trim();
+        if (d.length() < 2 || d.length() > 48) {
+            return;
+        }
+        if (classifyAggregateIntent(d) != null) {
+            return;
+        }
+        dims.add(d);
+    }
+
+    private static boolean mentionsCrossGroupComparison(String text) {
+        String lower = text.toLowerCase(Locale.ROOT);
+        return text.contains("比较") || text.contains("对比") || text.contains("分别")
+                || lower.contains(" vs ");
     }
 
     private static int indexOfClauseEnd(String text, int from) {
@@ -100,77 +146,199 @@ public final class NaturalLanguageAskParser {
         return text.length();
     }
 
-    private static List<ParsedMeasure> inferMeasures(String text) {
+    private static List<ParsedMeasure> inferMeasures(String text, LinkedHashSet<String> dimensions) {
         LinkedHashMap<String, ParsedMeasure> byKey = new LinkedHashMap<>();
-        if (text.contains("人数") || text.contains("例数")) {
-            if (text.contains("随机") || text.contains("入组")) {
-                putMeasure(byKey, "rand_subj_cnt", "随机入组受试者人数", MeasureKind.COUNT_DISTINCT_SUBJECT);
+        LinkedHashSet<String> labels = new LinkedHashSet<>();
+
+        Matcher star = STAR_SEGMENT.matcher(text);
+        while (star.find()) {
+            String seg = star.group(1).trim();
+            if (!dimensionLabelsContain(dimensions, seg)) {
+                labels.add(seg);
             }
         }
-        if (text.contains("平均年龄") || text.matches("(?s).*平均\\s*年龄.*")) {
-            putMeasure(byKey, "avg_age", "平均年龄", MeasureKind.AVG_AGE);
+        Matcher avg = PHRASE_AVG.matcher(text);
+        while (avg.find()) {
+            labels.add("平均" + avg.group(1).trim());
         }
-        if (text.toUpperCase(Locale.ROOT).contains("BMI") || text.contains("平均 BMI") || text.contains("平均BMI")) {
-            putMeasure(byKey, "avg_bmi", "平均 BMI", MeasureKind.AVG_BMI);
+        Matcher cnt = PHRASE_COUNT.matcher(text);
+        while (cnt.find()) {
+            String phrase = cnt.group().trim();
+            if (phrase.length() >= 2) {
+                labels.add(phrase);
+            }
         }
-        if ((text.contains("占比") || text.contains("比例") || text.contains("比率"))
-                && text.contains("受试者")
-                && (text.contains("阳性") || text.contains("标志物") || text.contains("biomarker"))) {
-            putMeasure(byKey, "biomarker_pos_share", "生物标志物阳性受试者占比", MeasureKind.BIOMARKER_POSITIVE_SHARE);
+        if (text.contains("条数") || text.contains("行数")) {
+            labels.add(text.contains("条数") ? "条数" : "行数");
         }
-        String upper = text.toUpperCase(Locale.ROOT);
-        if (text.contains("报告条数")
-                || (text.contains("条数") && (upper.contains("AE") || text.contains("不良事件")))
-                || (text.contains("汇总") && (text.contains("ae_soc") || upper.contains("MEDDRA")))) {
-            putMeasure(byKey, "ae_report_cnt", "AE报告条数", MeasureKind.COUNT_EVENT_ROWS);
+
+        EqFlag ratioNum = ratioNumeratorFromBackticks(text);
+
+        for (String label : labels) {
+            MeasureKind kind = classifyAggregateIntent(label);
+            if (kind == null) {
+                continue;
+            }
+            if (kind == MeasureKind.RATIO) {
+                if (ratioNum.column() == null) {
+                    continue;
+                }
+                putMeasure(byKey, measureKey(MeasureKind.RATIO, label), label, MeasureKind.RATIO, ratioNum.column(),
+                        ratioNum.value());
+                continue;
+            }
+            putMeasure(byKey, measureKey(kind, label), label, kind);
         }
-        if ((text.contains("比例") || text.contains("占比") || text.contains("比率"))
-                && !byKey.containsKey("biomarker_pos_share")) {
-            String label = text.contains("治疗相关") ? "治疗相关事件比例" : "事件比例";
-            putMeasure(byKey, "event_share_pct", label, MeasureKind.EVENT_FLAG_SHARE);
+
+        if (hasRatioIntent(text) && ratioNum.column() != null
+                && byKey.values().stream().noneMatch(m -> m.kind() == MeasureKind.RATIO)) {
+            String label = ratioLabelFromText(text, labels);
+            putMeasure(byKey, measureKey(MeasureKind.RATIO, label), label, MeasureKind.RATIO, ratioNum.column(),
+                    ratioNum.value());
         }
+
         return new ArrayList<>(byKey.values());
+    }
+
+    private static boolean dimensionLabelsContain(LinkedHashSet<String> dimensions, String segment) {
+        String norm = segment.replaceAll("\\*+", "").trim();
+        for (String d : dimensions) {
+            if (d.equals(segment) || d.equals(norm)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 根据标签字面判断是否像聚合描述（通用副词/运算词，不绑定业务名词）。 */
+    private static MeasureKind classifyAggregateIntent(String label) {
+        if (!StringUtils.hasText(label)) {
+            return null;
+        }
+        if (label.contains("平均")) {
+            return MeasureKind.AVG;
+        }
+        if (label.contains("条数") || label.contains("行数")) {
+            return MeasureKind.COUNT_ROWS;
+        }
+        if (label.contains("人数") || label.contains("例数") || label.contains("计数") || label.contains("去重")) {
+            return MeasureKind.COUNT_DISTINCT;
+        }
+        if (label.contains("占比") || label.contains("比例") || label.contains("比率") || label.endsWith("率")
+                || label.contains("%")) {
+            return MeasureKind.RATIO;
+        }
+        return null;
+    }
+
+    /** 问句是否表达比率/占比类聚合（含加粗以「率」结尾的指标名等，不绑定业务专名）。 */
+    static boolean hasRatioIntent(String text) {
+        if (text.contains("占比") || text.contains("比例") || text.contains("比率")
+                || (text.contains("%") && !text.contains("概率"))) {
+            return true;
+        }
+        Matcher m = STAR_SEGMENT.matcher(text);
+        while (m.find()) {
+            if (classifyAggregateIntent(m.group(1).trim()) == MeasureKind.RATIO) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String ratioLabelFromText(String text, LinkedHashSet<String> labels) {
+        for (String label : labels) {
+            if (classifyAggregateIntent(label) == MeasureKind.RATIO) {
+                return label;
+            }
+        }
+        Matcher m = STAR_SEGMENT.matcher(text);
+        while (m.find()) {
+            String seg = m.group(1).trim();
+            if (classifyAggregateIntent(seg) == MeasureKind.RATIO) {
+                return seg;
+            }
+        }
+        if (text.contains("占比")) {
+            return "占比";
+        }
+        if (text.contains("比例")) {
+            return "比例";
+        }
+        return "比率";
+    }
+
+    private static String measureKey(MeasureKind kind, String label) {
+        String slug = label.replaceAll("[^a-zA-Z0-9\u4e00-\u9fff]+", "_").toLowerCase(Locale.ROOT);
+        if (slug.length() > 40) {
+            slug = slug.substring(0, 40);
+        }
+        return kind.name().toLowerCase(Locale.ROOT) + "_" + slug;
     }
 
     private static void putMeasure(Map<String, ParsedMeasure> byKey, String key, String label, MeasureKind kind) {
         byKey.putIfAbsent(key, new ParsedMeasure(key, label, kind));
     }
 
+    private static void putMeasure(Map<String, ParsedMeasure> byKey, String key, String label, MeasureKind kind,
+                                   String flagColumn, String flagValue) {
+        byKey.putIfAbsent(key, new ParsedMeasure(key, label, kind, flagColumn, flagValue));
+    }
+
+    private record EqFlag(String column, String value) {
+    }
+
+    static String normalizeColumnHint(String column) {
+        if (!StringUtils.hasText(column)) {
+            return column;
+        }
+        int dot = column.lastIndexOf('.');
+        return dot >= 0 ? column.substring(dot + 1) : column;
+    }
+
+    private static EqFlag ratioNumeratorFromBackticks(String text) {
+        List<QuestionBacktickParser.EqPred> preds = QuestionBacktickParser.parseEquals(text);
+        if (preds.isEmpty()) {
+            return new EqFlag(null, null);
+        }
+        QuestionBacktickParser.EqPred pred = preds.get(preds.size() - 1);
+        return new EqFlag(normalizeColumnHint(pred.column()), pred.value());
+    }
+
     private static List<ParsedFilter> inferFilters(String text) {
         List<ParsedFilter> filters = new ArrayList<>();
-        if ((text.contains("rand_date") || text.contains("已随机") || text.contains("随机入组"))
-                && (text.contains("非空") || text.contains("rand_date"))) {
-            filters.add(new ParsedFilter("rand_date", "isnotnull", null));
-        }
-        if (text.contains("治疗组") && !text.contains("治疗臂") && !wantsTreatmentArmBreakdown(text)) {
-            filters.add(new ParsedFilter("treatment_arm", "eq", "Treatment"));
-        }
-        if (text.contains("≥3") || text.contains(">=3") || (text.contains("3级") && text.contains("AE"))) {
-            filters.add(new ParsedFilter("ae_grade", "gte", "3"));
-        }
-        if (text.contains("剂量中断") || text.contains("dose_interruption")) {
-            filters.add(new ParsedFilter("dose_interruption_flag", "eq", "Y"));
+        Matcher notNull = BACKTICK_NOT_NULL.matcher(text);
+        while (notNull.find()) {
+            filters.add(new ParsedFilter(normalizeColumnHint(notNull.group(1)), "isnotnull", null));
         }
         for (QuestionBacktickParser.EqPred pred : QuestionBacktickParser.parseEquals(text)) {
-            filters.add(new ParsedFilter(pred.column(), "eq", pred.value()));
+            if (isRatioNumeratorFilter(text, pred)) {
+                continue;
+            }
+            filters.add(new ParsedFilter(normalizeColumnHint(pred.column()), "eq", pred.value()));
         }
         return filters;
     }
 
-    /** 明显是探索问数形态（不应被「未发布指标」一句话挡死）。 */
+    private static boolean isRatioNumeratorFilter(String text, QuestionBacktickParser.EqPred pred) {
+        if (!hasRatioIntent(text)) {
+            return false;
+        }
+        EqFlag numerator = ratioNumeratorFromBackticks(text);
+        return StringUtils.hasText(numerator.column())
+                && numerator.column().equalsIgnoreCase(normalizeColumnHint(pred.column()));
+    }
+
     public static boolean looksLikeExploreShape(String text) {
         if (!StringUtils.hasText(text)) {
             return false;
         }
         ParsedAsk parsed = parse(text);
-        if (!parsed.measures().isEmpty() || !parsed.dimensions().isEmpty()) {
-            return true;
-        }
-        if (!QuestionBacktickParser.parseEquals(text).isEmpty()) {
-            return true;
-        }
-        return text.contains("比例") || text.contains("占比") || text.contains("条数")
-                || text.contains("汇总") || text.contains("按");
+        return !parsed.measures().isEmpty()
+                || !parsed.dimensions().isEmpty()
+                || !QuestionBacktickParser.parseEquals(text).isEmpty()
+                || text.contains("按")
+                || text.indexOf('`') >= 0;
     }
 
     public static boolean looksLikeMultiMeasureAggregate(ParsedAsk parsed) {
@@ -180,7 +348,6 @@ public final class NaturalLanguageAskParser {
         if (!parsed.dimensions().isEmpty()) {
             return true;
         }
-        return parsed.measures().stream()
-                .anyMatch(m -> m.kind() == MeasureKind.EVENT_FLAG_SHARE);
+        return parsed.measures().stream().anyMatch(m -> m.kind() == MeasureKind.RATIO);
     }
 }

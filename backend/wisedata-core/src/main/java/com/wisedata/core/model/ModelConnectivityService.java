@@ -1,7 +1,9 @@
 package com.wisedata.core.model;
 
 import com.wisedata.common.context.ProjectContextHolder;
+import com.wisedata.common.enums.ModelProvider;
 import com.wisedata.common.enums.ModelType;
+import com.wisedata.common.util.OpenAiCompatibleBaseUrl;
 import com.wisedata.common.exception.BizException;
 import com.wisedata.core.entity.AiModelConfig;
 import com.wisedata.core.mapper.AiModelConfigMapper;
@@ -62,7 +64,7 @@ public class ModelConnectivityService {
         } catch (BizException ex) {
             throw ex;
         } catch (Exception ex) {
-            throw new BizException(type.name() + " 调用失败: " + detail(ex));
+            throw new BizException(type.name() + " 调用失败: " + detail(ex, type, config));
         }
     }
 
@@ -124,15 +126,94 @@ public class ModelConnectivityService {
         return normalized.length() > 80 ? normalized.substring(0, 80) + "..." : normalized;
     }
 
-    private static String detail(Throwable ex) {
+    private static String detail(Throwable ex, ModelType type, AiModelConfig config) {
         Throwable current = ex;
+        String message = null;
         while (current != null) {
             if (StringUtils.hasText(current.getMessage())) {
-                String message = current.getMessage().replaceAll("\\s+", " ").trim();
-                return message.length() > 300 ? message.substring(0, 300) : message;
+                message = current.getMessage().replaceAll("\\s+", " ").trim();
             }
             current = current.getCause();
         }
-        return ex.getClass().getSimpleName();
+        if (!StringUtils.hasText(message)) {
+            return ex.getClass().getSimpleName();
+        }
+        if (message.length() > 300) {
+            message = message.substring(0, 300);
+        }
+        if (looksLikeNonJsonUpstream(message)) {
+            message = message + "。" + nonJsonHint(type, config);
+        }
+        return message;
+    }
+
+    /** RERANK 走 Chat 补全；勿复用 Embedding 的 baseUrl / 模型名。 */
+    private static String nonJsonHint(ModelType type, AiModelConfig config) {
+        String provider = config != null && StringUtils.hasText(config.getProvider())
+                ? config.getProvider()
+                : "（未填提供商）";
+        String baseRaw = config != null && StringUtils.hasText(config.getBaseUrl()) ? config.getBaseUrl().trim() : "";
+        String baseNorm = StringUtils.hasText(baseRaw) ? OpenAiCompatibleBaseUrl.normalize(baseRaw) : "";
+        boolean baseLooksEmbed = baseRaw.toLowerCase().contains("embed");
+        String configSummary = configSummary(config, baseRaw, baseNorm);
+        return switch (type) {
+            case EMBEDDING -> "上游返回了 HTML/非 JSON，请核对：DashScope 嵌入请选提供商 DASHSCOPE；"
+                    + "OpenAI 兼容请用 …/v1 根地址（不要写 /chat/completions 或 /embeddings），"
+                    + "模型名需支持 embeddings API（如 text-embedding-v3、text-embedding-ada-002）。"
+                    + configSummary;
+            case RERANK, CHAT -> {
+                StringBuilder sb = new StringBuilder("上游返回了 HTML/非 JSON，请核对：当前类型 ")
+                        .append(type.name())
+                        .append(" 使用与 CHAT 相同的对话补全接口（提供商 ")
+                        .append(provider)
+                        .append("）。");
+                sb.append(" OpenAI 兼容 baseUrl 示例 https://api.openai.com/v1 或网关 …/v1（不要写 /chat/completions）；");
+                sb.append(" 返回 HTML 多为地址错误或 Key 被重定向到登录页。");
+                sb.append(configSummary);
+                if (baseLooksEmbed) {
+                    sb.append(" baseUrl 含 embed，请改为 Chat 根地址。");
+                }
+                if (isOpenAiProvider(config) && StringUtils.hasText(baseNorm)
+                        && OpenAiCompatibleBaseUrl.likelyMissingV1Suffix(baseNorm)) {
+                    sb.append(" baseUrl 建议以 /v1 结尾（例如 ").append(baseNorm).append("/v1）。");
+                }
+                if (!baseRaw.isEmpty() && !baseRaw.equals(baseNorm)) {
+                    sb.append(" 已自动去掉错误后缀，实际请求根地址应为：").append(baseNorm).append("。");
+                }
+                if (type == ModelType.RERANK) {
+                    sb.append(" 可不单独配 RERANK：删掉该条并设默认 CHAT，问数将用 CHAT 做重排。");
+                }
+                yield sb.toString();
+            }
+        };
+    }
+
+    private static boolean isOpenAiProvider(AiModelConfig config) {
+        if (config == null || !StringUtils.hasText(config.getProvider())) {
+            return false;
+        }
+        try {
+            return ModelProvider.from(config.getProvider()) == ModelProvider.OPENAI;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private static String configSummary(AiModelConfig config, String baseRaw, String baseNorm) {
+        if (config == null) {
+            return "";
+        }
+        String model = StringUtils.hasText(config.getModelName()) ? config.getModelName() : "（未填）";
+        if (!StringUtils.hasText(baseRaw)) {
+            return " 配置摘要：baseUrl=未填（使用 SDK 默认 OpenAI 网关）, modelName=" + model + "。";
+        }
+        String shown = StringUtils.hasText(baseNorm) ? baseNorm : baseRaw;
+        return " 配置摘要：baseUrl=" + shown + ", modelName=" + model + "。";
+    }
+
+    private static boolean looksLikeNonJsonUpstream(String message) {
+        return message.contains("Unexpected character ('<'")
+                || message.contains("Error reading response")
+                || message.contains("<html");
     }
 }

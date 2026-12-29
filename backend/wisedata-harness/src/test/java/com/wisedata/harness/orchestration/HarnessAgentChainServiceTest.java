@@ -81,7 +81,8 @@ class HarnessAgentChainServiceTest {
         AgentRequest req = AgentRequest.builder().sessionId("s1").userMessage("x").build();
         AgentResponse out = wired.maybeChainAfter(req, primary);
         assertThat(out.getEvents()).anyMatch(e -> "etl_draft_created".equals(e.getType()));
-        verify(etlFacade).handle(any());
+        assertThat(out.getEvents()).anyMatch(e -> "etl_submitted".equals(e.getType()));
+        verify(etlFacade, org.mockito.Mockito.times(2)).handle(any());
         } finally {
             ProjectContextHolder.clear();
         }

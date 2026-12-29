@@ -67,6 +67,7 @@ public class BiDashboardService {
             chartType 只能是 bar、bar_horizontal、stacked_bar、line、area、pie、rose、funnel、radar、dual_axis、kpi、table。
             reportId 必须来自报表清单。用户没指定图形时，沿用该报表自己的 chartType。
             用户点名要几种图形时，让对应报表按这些图形各出现一次。
+            报表清单含 metricCode 时优先视为已发布指标口径，可同一 reportId 多种 chartType。
             对不上任何报表时 items 为空数组。
             格式：{"title":"","items":[{"reportId":1,"chartType":"bar"}]}
             """;
@@ -79,6 +80,7 @@ public class BiDashboardService {
     private final RowPolicyService rowPolicyService;
     private final ObjectMapper objectMapper;
     private final AiModelRegistry aiModelRegistry;
+    private final BiChartCardAssembler chartCardAssembler;
 
     public List<BiDashboard> list() {
         List<BiDashboard> rows = dashboardMapper.selectList(new LambdaQueryWrapper<BiDashboard>()
@@ -196,6 +198,70 @@ public class BiDashboardService {
         return save(title, reportIds, chartTypes, new DashboardFilter(), null, null);
     }
 
+    private static final String PATCH_SYSTEM = """
+            你是 BI 看板局部编辑助手。只输出 JSON，不要 markdown。
+            根据用户对当前看板卡片的修改要求，输出要变更的卡片（0-based index）与新 chartType。
+            chartType 只能是 bar、bar_horizontal、stacked_bar、line、area、pie、rose、funnel、radar、dual_axis、kpi、table。
+            格式：{"items":[{"index":0,"chartType":"pie"}]}
+            只改用户点名的卡片，不要重做整张看板。
+            """;
+
+    public DashboardView patchAi(Long dashboardId, String prompt) {
+        if (prompt == null || prompt.isBlank()) {
+            throw new BizException("请说明要如何修改看板");
+        }
+        require(dashboardId);
+        List<BiDashboardItem> items = itemMapper.selectList(new LambdaQueryWrapper<BiDashboardItem>()
+                .eq(BiDashboardItem::getDashboardId, dashboardId)
+                .orderByAsc(BiDashboardItem::getRowIndex)
+                .orderByAsc(BiDashboardItem::getColIndex));
+        if (items.isEmpty()) {
+            throw new BizException("看板还没有卡片");
+        }
+        StringBuilder catalog = new StringBuilder();
+        for (int i = 0; i < items.size(); i++) {
+            BiDashboardItem item = items.get(i);
+            BiReport report = reportMapper.selectById(item.getReportId());
+            catalog.append(i).append(" | chartType=").append(item.getChartType())
+                    .append(" | ").append(report != null ? report.getTitle() : "report")
+                    .append('\n');
+        }
+        try {
+            String raw = aiModelRegistry.getChatModel()
+                    .call(new Prompt(List.of(
+                            new SystemMessage(PATCH_SYSTEM),
+                            new UserMessage("当前看板卡片（index | chartType | 标题）：\n" + catalog + "\n修改要求：\n" + prompt.trim()))))
+                    .getResult().getOutput().getText();
+            applyPatchPlan(raw, items);
+        } catch (Exception ex) {
+            log.warn("dashboard patch-ai failed: {}", ex.getMessage());
+            throw new BizException("无法理解修改要求，请说明第几块、改成什么图");
+        }
+        return run(dashboardId, null, false);
+    }
+
+    private void applyPatchPlan(String raw, List<BiDashboardItem> items) throws Exception {
+        int start = raw.indexOf('{');
+        int end = raw.lastIndexOf('}');
+        if (start < 0 || end <= start) {
+            throw new BizException("invalid patch json");
+        }
+        JsonNode root = objectMapper.readTree(raw.substring(start, end + 1));
+        for (JsonNode node : root.path("items")) {
+            int index = node.path("index").asInt(-1);
+            if (index < 0 || index >= items.size()) {
+                continue;
+            }
+            String chartType = normalizeChartType(node.path("chartType").asText(null));
+            if (chartType == null) {
+                continue;
+            }
+            BiDashboardItem item = items.get(index);
+            item.setChartType(chartType);
+            itemMapper.updateById(item);
+        }
+    }
+
     public void delete(Long id) {
         require(id);
         itemMapper.delete(new LambdaQueryWrapper<BiDashboardItem>().eq(BiDashboardItem::getDashboardId, id));
@@ -260,6 +326,7 @@ public class BiDashboardService {
             card.setChartType(cached != null ? cached.getChartType() : item.getChartType());
             card.setNarrative(item.getNarrative() != null ? item.getNarrative() : report.getNarrative());
             card.setError("报表没有可重跑的查询");
+            chartCardAssembler.attachTrustFields(card, null, report);
             return card;
         }
         AnalyticsQuery merged = DashboardFilter.merge(query, shared);
@@ -272,6 +339,7 @@ public class BiDashboardService {
                 card.setQuery(execution.getQuery());
                 card.setChartType(execution.getChart() == null ? item.getChartType() : execution.getChart().getChartType());
                 card.setTitle(report.getTitle());
+                chartCardAssembler.attachTrustFields(card, execution, report);
                 if (persist) {
                     item.setChartJson(objectMapper.writeValueAsString(execution.getChart()));
                     item.setNarrative(execution.getNarrative());
@@ -281,10 +349,12 @@ public class BiDashboardService {
             } else {
                 card.setError(execution.getMessage());
                 card.setChart(fallbackChart(item, query));
+                chartCardAssembler.attachTrustFields(card, execution, report);
             }
         } catch (Exception ex) {
             card.setError(ex.getMessage());
             card.setChart(fallbackChart(item, query));
+            chartCardAssembler.attachTrustFields(card, null, report);
         }
         return card;
     }
@@ -328,8 +398,14 @@ public class BiDashboardService {
     private ComposePlan askModel(String prompt, List<BiReport> reports) {
         StringBuilder catalog = new StringBuilder();
         for (BiReport report : reports) {
+            AnalyticsQuery q = biReportStore.readQuery(report);
+            String metric = q != null && q.getMetricCode() != null ? q.getMetricCode() : "";
+            String metricName = q != null && q.getMetricName() != null ? q.getMetricName() : "";
             catalog.append(report.getId())
                     .append(" | ").append(report.getChartType() == null ? "bar" : report.getChartType())
+                    .append(" | metric=").append(metric)
+                    .append(" | ").append(metricName)
+                    .append(" | dataset=").append(report.getDatasetId() == null ? "" : report.getDatasetId())
                     .append(" | ").append(report.getTitle() == null ? "" : report.getTitle())
                     .append(" | ").append(report.getQuestion() == null ? "" : report.getQuestion())
                     .append('\n');

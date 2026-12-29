@@ -2,12 +2,14 @@ package com.wisedata.core.warehouse.dto;
 
 import lombok.Builder;
 import lombok.Data;
+import lombok.extern.jackson.Jacksonized;
 
 import java.util.List;
 import java.util.Map;
 
 @Data
 @Builder
+@Jacksonized
 public class WarehouseBuildPlan {
     private String action;
     private Long startDatasetId;

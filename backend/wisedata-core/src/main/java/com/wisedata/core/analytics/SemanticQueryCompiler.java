@@ -15,6 +15,7 @@ import com.wisedata.core.entity.SemMetric;
 import com.wisedata.core.mapper.SemBindingMapper;
 import com.wisedata.core.mapper.SemMetricMapper;
 import com.wisedata.core.semantic.DerivedMetricResolver;
+import com.wisedata.core.semantic.osi.SemanticModelCompiler;
 import com.wisedata.core.warehouse.WarehouseDatasetService;
 import com.wisedata.common.exception.BizException;
 import lombok.RequiredArgsConstructor;
@@ -37,6 +38,7 @@ public class SemanticQueryCompiler {
     private final MandatoryFilterService mandatoryFilterService;
     private final DerivedMetricResolver derivedMetricResolver;
     private final ExploreSqlPhysicalRewriter exploreSqlPhysicalRewriter;
+    private final SemanticModelCompiler semanticModelCompiler;
 
     public Long datasetIdForMetric(String metricCode) {
         SemMetric metric = findMetric(null, metricCode);
@@ -166,9 +168,11 @@ public class SemanticQueryCompiler {
         SemMetric metric = resolved.physicalMetric();
         derivedMetricResolver.applyToQuery(surface, resolved, query);
         SemBinding binding = findBinding(metric.getId());
-        Long datasetId = binding != null && binding.getDatasetId() != null
-                ? binding.getDatasetId()
-                : metric.getSourceDatasetId();
+        Long bindingDs = binding != null ? binding.getDatasetId() : null;
+        Long datasetId = semanticModelCompiler.resolveDatasetId(surface, metric, bindingDs);
+        if (datasetId == null) {
+            datasetId = metric.getSourceDatasetId();
+        }
         if (datasetId == null) {
             return CompileOutcome.fail("指标没有绑定数据集");
         }
@@ -234,9 +238,12 @@ public class SemanticQueryCompiler {
             var warehouse = warehouseDatasetService.warehouse();
             String dialect = warehouse.getDialect();
             String tableRef = JdbcDataSourceConnector.quoteStatic(datasetService.resolveWarehouseTable(dataset), dialect);
-            String formula = metric.getFormula() != null && !metric.getFormula().isBlank()
-                    ? metric.getFormula()
-                    : "SUM(" + AnalyticsSqlCompiler.quote(dialect, column) + ")";
+            String formula = semanticModelCompiler.resolveFormula(surface, metric, column, dialect);
+            if (formula == null || formula.isBlank()) {
+                formula = metric.getFormula() != null && !metric.getFormula().isBlank()
+                        ? metric.getFormula()
+                        : "SUM(" + AnalyticsSqlCompiler.quote(dialect, column) + ")";
+            }
             AnalyticsQuery sqlQuery = query.copy();
             List<AnalyticsFilter> mandatory = mandatoryFilterService.filtersFor(datasetId);
             for (AnalyticsFilter filter : mandatory) {

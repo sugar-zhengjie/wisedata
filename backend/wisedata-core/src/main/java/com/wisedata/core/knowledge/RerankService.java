@@ -4,6 +4,7 @@ import com.wisedata.common.workflow.WorkflowTraceRecorder;
 import com.wisedata.core.config.RagProperties;
 import com.wisedata.core.model.AiModelRegistry;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.model.ChatModel;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.ai.chat.model.ChatResponse;
@@ -18,6 +19,7 @@ import java.util.Optional;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class RerankService {
@@ -48,21 +50,28 @@ public class RerankService {
                 Optional<ChatModel> rerankModel = aiModelRegistry.getRerankChatModelOptional();
                 if (rerankModel.isPresent()) {
                     mode = "llm";
-                    llmRerank(query, candidates, rerankModel.get());
-                    List<HybridKnowledgeRetriever.RankedChunk> out = candidates.stream()
-                            .sorted(Comparator.comparingDouble(HybridKnowledgeRetriever.RankedChunk::getScore).reversed())
-                            .limit(ragProperties.getRerankTopK())
-                            .toList();
-                    closeRerank(trace, sessionId, rerankSpan, "success", mode, out.size());
-                    return out;
+                    try {
+                        llmRerank(query, candidates, rerankModel.get());
+                        List<HybridKnowledgeRetriever.RankedChunk> out = candidates.stream()
+                                .sorted(Comparator.comparingDouble(HybridKnowledgeRetriever.RankedChunk::getScore).reversed())
+                                .limit(ragProperties.getRerankTopK())
+                                .toList();
+                        closeRerank(trace, sessionId, rerankSpan, "success", mode, out.size());
+                        return out;
+                    } catch (RuntimeException llmEx) {
+                        log.warn("LLM rerank failed, using overlap fallback: {}", llmEx.getMessage());
+                        mode = "overlap-llm-failed";
+                    }
                 }
             }
             List<HybridKnowledgeRetriever.RankedChunk> out = overlapRerank(query, candidates);
             closeRerank(trace, sessionId, rerankSpan, "success", mode, out.size());
             return out;
         } catch (RuntimeException e) {
-            closeRerank(trace, sessionId, rerankSpan, "failed", mode, 0);
-            throw e;
+            log.warn("Rerank failed, overlap fallback: {}", e.getMessage());
+            List<HybridKnowledgeRetriever.RankedChunk> out = overlapRerank(query, candidates);
+            closeRerank(trace, sessionId, rerankSpan, "degraded", "overlap-fallback", out.size());
+            return out;
         }
     }
 

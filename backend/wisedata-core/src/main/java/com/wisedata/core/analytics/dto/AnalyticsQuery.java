@@ -34,6 +34,10 @@ public class AnalyticsQuery {
     private String exploreSqlOverride;
     /** 为 true 时：出图/BI/口径说明，但不将推断维度指标写入语义层、不触发入仓 */
     private boolean ephemeralAsk;
+    /** 语义模型派生数据集 code（可选） */
+    private String derivedDatasetCode;
+    /** TABLE | DEFINED — 读物化表或按模型展开 */
+    private String materializationMode;
 
     public AnalyticsQuery copy() {
         AnalyticsQuery copy = new AnalyticsQuery();
@@ -70,6 +74,8 @@ public class AnalyticsQuery {
                 : new LinkedHashMap<>(dimensionGroupExprs);
         copy.exploreSqlOverride = exploreSqlOverride;
         copy.ephemeralAsk = ephemeralAsk;
+        copy.derivedDatasetCode = derivedDatasetCode;
+        copy.materializationMode = materializationMode;
         return copy;
     }
 }

@@ -9,7 +9,9 @@ import com.wisedata.common.exception.BizException;
 
 import com.wisedata.common.util.CredentialEncryptor;
 
+import com.wisedata.common.util.OpenAiCompatibleBaseUrl;
 import com.wisedata.common.util.SqlIdentifierValidator;
+import com.wisedata.common.enums.ModelProvider;
 
 import com.wisedata.core.entity.AiModelConfig;
 
@@ -202,7 +204,7 @@ public class AiModelRegistry {
 
         entity.setProvider(request.getProvider());
 
-        entity.setBaseUrl(request.getBaseUrl());
+        entity.setBaseUrl(normalizeBaseUrlOnSave(request.getProvider(), request.getBaseUrl()));
 
         entity.setModelName(request.getModelName());
 
@@ -514,6 +516,23 @@ public class AiModelRegistry {
         if (configProjectId != null && !configProjectId.equals(currentProjectId)) {
             throw new BizException("模型配置不属于当前项目");
         }
+    }
+
+    private static String normalizeBaseUrlOnSave(String provider, String baseUrl) {
+        if (baseUrl == null || baseUrl.isBlank()) {
+            return baseUrl;
+        }
+        if (provider == null) {
+            return baseUrl.trim();
+        }
+        try {
+            if (ModelProvider.from(provider) == ModelProvider.OPENAI) {
+                return OpenAiCompatibleBaseUrl.normalize(baseUrl);
+            }
+        } catch (BizException ignored) {
+            // 保存前已校验 provider
+        }
+        return baseUrl.trim();
     }
 
 }

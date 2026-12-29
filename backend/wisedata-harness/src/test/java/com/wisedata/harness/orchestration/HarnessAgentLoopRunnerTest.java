@@ -3,6 +3,7 @@ package com.wisedata.harness.orchestration;
 import com.wisedata.common.agent.AgentLoopDirective;
 import com.wisedata.common.agent.LoopMode;
 import com.wisedata.common.enums.AgentType;
+import com.wisedata.core.analytics.FlywheelEventRecorder;
 import com.wisedata.core.config.HarnessProperties;
 import com.wisedata.harness.facade.AgentFacade;
 import com.wisedata.harness.facade.AgentRequest;
@@ -35,6 +36,8 @@ class HarnessAgentLoopRunnerTest {
     @Mock
     WorkflowTraceService workflowTraceService;
     @Mock
+    FlywheelEventRecorder flywheelEventRecorder;
+    @Mock
     AgentFacade analyticsFacade;
 
     @Test
@@ -45,7 +48,7 @@ class HarnessAgentLoopRunnerTest {
         when(sessionService.getSlots(any())).thenReturn(Map.of());
         HarnessAgentLoopRunner runner = new HarnessAgentLoopRunner(
                 List.of(analyticsFacade), harnessProperties, chainService,
-                workflowCoordinator, sessionService, workflowTraceService);
+                workflowCoordinator, sessionService, workflowTraceService, flywheelEventRecorder);
         AgentResponse primary = AgentResponse.builder()
                 .replyText("ingest")
                 .agentUsed(AgentType.CATALOG)

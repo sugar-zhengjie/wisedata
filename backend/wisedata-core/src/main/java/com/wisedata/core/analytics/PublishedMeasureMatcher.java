@@ -56,16 +56,10 @@ final class PublishedMeasureMatcher {
         String name = metric.getName() == null ? "" : metric.getName();
         String formula = metric.getFormula() == null ? "" : metric.getFormula().toUpperCase(Locale.ROOT);
         return switch (kind) {
-            case COUNT_DISTINCT_SUBJECT -> (name.contains("入组") || name.contains("随机") || name.contains("人数"))
-                    && formula.contains("COUNT") && formula.contains("DISTINCT");
-            case AVG_AGE -> (name.contains("年龄") || formula.contains("AGE"))
-                    && formula.contains("AVG");
-            case AVG_BMI -> (name.toUpperCase(Locale.ROOT).contains("BMI") || formula.contains("BMI"))
-                    && formula.contains("AVG");
-            case BIOMARKER_POSITIVE_SHARE -> false;
-            case COUNT_EVENT_ROWS -> (name.contains("AE") || name.contains("不良"))
-                    && formula.contains("COUNT");
-            case EVENT_FLAG_SHARE -> false;
+            case COUNT_DISTINCT -> formula.contains("COUNT") && formula.contains("DISTINCT");
+            case AVG -> formula.contains("AVG");
+            case COUNT_ROWS -> formula.contains("COUNT") && !formula.contains("DISTINCT");
+            case RATIO -> false;
             case OTHER -> false;
         };
     }

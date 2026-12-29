@@ -10,6 +10,7 @@ import com.alibaba.cloud.ai.dashscope.chat.DashScopeChatModel;
 import com.alibaba.cloud.ai.dashscope.chat.DashScopeChatOptions;
 import com.alibaba.cloud.ai.dashscope.embedding.text.DashScopeEmbeddingModel;
 import com.alibaba.cloud.ai.dashscope.embedding.text.DashScopeEmbeddingOptions;
+import com.wisedata.common.util.OpenAiCompatibleBaseUrl;
 import com.wisedata.common.util.UrlValidator;
 import lombok.RequiredArgsConstructor;
 import org.springframework.ai.chat.model.ChatModel;
@@ -19,7 +20,6 @@ import org.springframework.ai.openai.OpenAiChatModel;
 import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.ai.openai.OpenAiEmbeddingModel;
 import org.springframework.ai.openai.OpenAiEmbeddingOptions;
-import org.springframework.ai.openai.api.OpenAiApi;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
@@ -69,12 +69,17 @@ public class AiModelFactory {
      * @return Chat 模型
      */
     private ChatModel buildOpenAiChatModel(AiModelConfig config, ModelExtraParams params) {
-        OpenAiApi api = buildOpenAiApi(config);
-        OpenAiChatOptions.Builder options = OpenAiChatOptions.builder().model(config.getModelName());
+        OpenAiChatOptions.Builder options = OpenAiChatOptions.builder()
+                .apiKey(decryptApiKey(config))
+                .model(config.getModelName());
+        if (StringUtils.hasText(config.getBaseUrl())) {
+            String base = OpenAiCompatibleBaseUrl.normalize(config.getBaseUrl());
+            UrlValidator.validateHttpBaseUrl(base);
+            options.baseUrl(base);
+        }
         applyOpenAiChatOptions(options, params);
         return OpenAiChatModel.builder()
-                .openAiApi(api)
-                .defaultOptions(options.build())
+                .options(options.build())
                 .build();
     }
 
@@ -86,12 +91,21 @@ public class AiModelFactory {
      * @return Embedding 模型
      */
     private EmbeddingModel buildOpenAiEmbeddingModel(AiModelConfig config, ModelExtraParams params) {
-        OpenAiApi api = buildOpenAiApi(config);
-        OpenAiEmbeddingOptions.Builder options = OpenAiEmbeddingOptions.builder().model(config.getModelName());
+        OpenAiEmbeddingOptions.Builder options = OpenAiEmbeddingOptions.builder()
+                .apiKey(decryptApiKey(config))
+                .model(config.getModelName());
+        if (StringUtils.hasText(config.getBaseUrl())) {
+            String base = OpenAiCompatibleBaseUrl.normalize(config.getBaseUrl());
+            UrlValidator.validateHttpBaseUrl(base);
+            options.baseUrl(base);
+        }
         if (params.getDimensions() != null) {
             options.dimensions(params.getDimensions());
         }
-        return new OpenAiEmbeddingModel(api, MetadataMode.EMBED, options.build());
+        return OpenAiEmbeddingModel.builder()
+                .options(options.build())
+                .metadataMode(MetadataMode.EMBED)
+                .build();
     }
 
     /**
@@ -103,18 +117,18 @@ public class AiModelFactory {
      */
     private ChatModel buildDashScopeChatModel(AiModelConfig config, ModelExtraParams params) {
         DashScopeApi api = buildDashScopeApi(config);
-        var options = DashScopeChatOptions.builder().withModel(config.getModelName());
+        var options = DashScopeChatOptions.builder().model(config.getModelName());
         if (params.getTemperature() != null) {
-            options.withTemperature(params.getTemperature());
+            options.temperature(params.getTemperature());
         }
         if (params.getMaxTokens() != null) {
-            options.withMaxToken(params.getMaxTokens());
+            options.maxTokens(params.getMaxTokens());
         }
         if (params.getTopP() != null) {
-            options.withTopP(params.getTopP());
+            options.topP(params.getTopP());
         }
         if (Boolean.TRUE.equals(params.getEnableThinking())) {
-            options.withEnableThinking(true);
+            options.enableThinking(true);
         }
         return DashScopeChatModel.builder()
                 .dashScopeApi(api)
@@ -131,26 +145,11 @@ public class AiModelFactory {
      */
     private EmbeddingModel buildDashScopeEmbeddingModel(AiModelConfig config, ModelExtraParams params) {
         DashScopeApi api = buildDashScopeApi(config);
-        DashScopeEmbeddingOptions.Builder options = DashScopeEmbeddingOptions.builder().withModel(config.getModelName());
+        DashScopeEmbeddingOptions.Builder options = DashScopeEmbeddingOptions.builder().model(config.getModelName());
         if (params.getDimensions() != null) {
-            options.withDimensions(params.getDimensions());
+            options.dimensions(params.getDimensions());
         }
         return new DashScopeEmbeddingModel(api, MetadataMode.EMBED, options.build());
-    }
-
-    /**
-     * 创建 OpenAI API 客户端。
-     *
-     * @param config 模型配置
-     * @return OpenAiApi 实例
-     */
-    private OpenAiApi buildOpenAiApi(AiModelConfig config) {
-        UrlValidator.validateHttpBaseUrl(config.getBaseUrl());
-        String apiKey = decryptApiKey(config);
-        if (StringUtils.hasText(config.getBaseUrl())) {
-            return OpenAiApi.builder().baseUrl(config.getBaseUrl()).apiKey(apiKey).build();
-        }
-        return OpenAiApi.builder().apiKey(apiKey).build();
     }
 
     /**

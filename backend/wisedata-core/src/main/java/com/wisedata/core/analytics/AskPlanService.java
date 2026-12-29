@@ -3,6 +3,7 @@ package com.wisedata.core.analytics;
 import com.wisedata.core.analytics.dto.AnalyticsQuery;
 import com.wisedata.core.analytics.dto.AskEvidencePack;
 import com.wisedata.core.analytics.dto.AskIntent;
+import com.wisedata.core.analytics.dto.AskPlanAttempt;
 import com.wisedata.core.config.AnalyticsProperties;
 import com.wisedata.core.model.AiModelRegistry;
 import com.wisedata.core.warehouse.WarehouseDatasetService;
@@ -30,15 +31,15 @@ public class AskPlanService {
     private final WarehouseDatasetService warehouseDatasetService;
     private final AskPlanJsonParser askPlanJsonParser;
 
-    public Optional<AnalyticsQuery> plan(AskIntent intent, AskEvidencePack pack, AnalyticsQuery previous,
-                                         String validationFeedback) {
+    public AskPlanAttempt plan(AskIntent intent, AskEvidencePack pack, AnalyticsQuery previous,
+                               String validationFeedback) {
         if (!analyticsProperties.isAskPlanLlm()) {
             AskExploreTraceLog.pipeline("plan", "skipped askPlanLlm=false");
-            return Optional.empty();
+            return AskPlanAttempt.fail(AskPlanAttempt.Status.SKIPPED_DISABLED, "askPlanLlm=false");
         }
         if (!analyticsProperties.isExploreWithoutPublishedMetric() && pack.getMetricHints().isEmpty()) {
             AskExploreTraceLog.pipeline("plan", "skipped exploreWithoutPublishedMetric=false");
-            return Optional.empty();
+            return AskPlanAttempt.fail(AskPlanAttempt.Status.SKIPPED_POLICY, "exploreWithoutPublishedMetric=false");
         }
         String question = intent.getNormalizedQuestion() != null
                 ? intent.getNormalizedQuestion()
@@ -72,12 +73,24 @@ public class AskPlanService {
                     .get(timeoutSec, TimeUnit.SECONDS);
         } catch (TimeoutException e) {
             AskExploreTraceLog.llmFailed("plan-timeout", "exceeded " + timeoutSec + "s");
-            return Optional.empty();
+            return AskPlanAttempt.fail(AskPlanAttempt.Status.TIMEOUT, "exceeded " + timeoutSec + "s");
         } catch (Exception e) {
             AskExploreTraceLog.llmFailed("plan-chat", e.getMessage());
-            return Optional.empty();
+            return AskPlanAttempt.fail(AskPlanAttempt.Status.LLM_ERROR, e.getMessage());
         }
         AskExploreTraceLog.llmRawResponse(raw);
-        return askPlanJsonParser.parse(raw, question, previous);
+        Optional<AnalyticsQuery> parsed = askPlanJsonParser.parse(raw, question, previous);
+        if (parsed.isEmpty()) {
+            return AskPlanAttempt.fail(AskPlanAttempt.Status.JSON_EMPTY, trimRaw(raw));
+        }
+        return AskPlanAttempt.ok(parsed.get());
+    }
+
+    private static String trimRaw(String raw) {
+        if (raw == null) {
+            return null;
+        }
+        String t = raw.trim();
+        return t.length() > 120 ? t.substring(0, 119) + "…" : t;
     }
 }
