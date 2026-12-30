@@ -112,6 +112,18 @@ API：`POST .../messages` body 可传 `agentAutonomyLevel`（`L0`…`L3` 或枚�
 
 `loop-enabled: false` 时只做 `HarnessAgentChainService.maybeChainAfter` 一轮，不做 handoff 多跳。
 
+### 并发
+
+| 层次 | 机制 |
+|------|------|
+| 会话 | `AgentRunGate` 先按 `sessionKey` 串行加锁，再申请运行配额；等待中的同会话请求不占用全局名额 |
+| 准入 | 全局与单项目同时运行上限；超出则短暂等待后拒绝 |
+| 模型 | 问数 LLM 走 `askLlmExecutor` 有界池 |
+| SSE | `conversationSseExecutor` 有界池，并回放项目/用户上下文 |
+| 槽位 | `mergeSlots` 按会话加锁，读改写不再互相覆盖 |
+
+配置：`wisedata.harness.concurrency.*`、`wisedata.analytics.ask-llm-pool-size`。
+
 Golden DSL 评测仍调用 `AnalyticsExecutionService.plan`（与 Graph `plan` 节点同源）。
 
 ### 问数前规划器 + 自动入仓（`wisedata.ask`）

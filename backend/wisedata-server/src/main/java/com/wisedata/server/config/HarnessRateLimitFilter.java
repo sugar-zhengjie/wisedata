@@ -48,6 +48,10 @@ public class HarnessRateLimitFilter extends OncePerRequestFilter {
         }
         long windowStart = System.currentTimeMillis() / 60_000;
         String bucketKey = key + ":" + windowStart;
+        if (windows.size() > 10_000) {
+            windows.keySet().removeIf(existing -> !existing.endsWith(":" + windowStart)
+                    && !existing.endsWith(":" + (windowStart - 1)));
+        }
         Window w = windows.computeIfAbsent(bucketKey, k -> new Window());
         int count = w.counter.incrementAndGet();
         if (count > limit) {

@@ -31,6 +31,8 @@ class AskPlanServiceTest {
     AskPlanJsonParser askPlanJsonParser;
     @Mock
     WarehouseDatasetService warehouseDatasetService;
+    @Mock
+    AskLlmCallSupport askLlmCallSupport;
 
     @InjectMocks
     AskPlanService askPlanService;

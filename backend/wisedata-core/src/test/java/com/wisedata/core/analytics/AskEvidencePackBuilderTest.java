@@ -54,7 +54,8 @@ class AskEvidencePackBuilderTest {
                 retrievalService,
                 hybridKnowledgeRetriever,
                 catalogFormatter,
-                aiModelRegistry);
+                aiModelRegistry,
+                null);
         when(analyticsProperties.isAskEvidenceRewrite()).thenReturn(false);
         when(analyticsProperties.getRetrievalTopK()).thenReturn(8);
         when(termResolutionService.resolve(anyString())).thenReturn(List.of());
@@ -72,7 +73,7 @@ class AskEvidencePackBuilderTest {
                 .build();
         when(schemaRecallService.recall(anyString())).thenReturn(
                 new AskSchemaRecallService.SchemaRecallResult(List.of(table), List.of("patient_id")));
-        when(catalogFormatter.formatForQuestion(anyString(), any())).thenReturn("表 adverse_events_raw id=10");
+        when(catalogFormatter.formatRecalledTables(anyString(), any())).thenReturn("表 adverse_events_raw id=10");
         AskEvidencePack pack = builder.build("按治疗臂汇总 AE");
         assertThat(pack.getTables()).hasSize(1);
         assertThat(pack.getColumnNames()).contains("patient_id");

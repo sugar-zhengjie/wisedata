@@ -34,6 +34,7 @@ public class AskEvidencePackBuilder {
     private final HybridKnowledgeRetriever hybridKnowledgeRetriever;
     private final WarehouseCatalogFormatter catalogFormatter;
     private final AiModelRegistry aiModelRegistry;
+    private final AskLlmCallSupport askLlmCallSupport;
 
     public AskEvidencePack build(String question) {
         AskExploreTraceLog.pipeline("evidence", "start questionLen=" + (question == null ? 0 : question.length()));
@@ -71,10 +72,10 @@ public class AskEvidencePackBuilder {
         int timeoutSec = Math.max(5, analyticsProperties.getAskIntentTimeoutSeconds());
         String system = "将用户问题改写为独立的数仓检索问句（中文），只输出一行文本，不要解释。";
         try {
-            String rewritten = CompletableFuture.supplyAsync(() -> aiModelRegistry.getChatModel()
+            String rewritten = askLlmCallSupport.call(() -> aiModelRegistry.getChatModel()
                             .call(new Prompt(List.of(new SystemMessage(system), new UserMessage(question))))
-                            .getResult().getOutput().getText())
-                    .get(timeoutSec, TimeUnit.SECONDS);
+                            .getResult().getOutput().getText(),
+                    timeoutSec);
             if (StringUtils.hasText(rewritten)) {
                 AskExploreTraceLog.pipeline("evidence-rewrite", rewritten.trim());
                 return rewritten.trim();

@@ -33,13 +33,16 @@ public class OrchestratorService {
     private final WorkflowTimelineService workflowTimelineService;
     private final ObjectMapper objectMapper;
     private final FlywheelEventRecorder flywheelEventRecorder;
+    private final AgentRunGate agentRunGate;
 
     public AgentResponse dispatch(AgentRequest request) {
         log.info("Orchestrator dispatch session={}", request.getSessionId());
-        AgentResponse response = pipeline.dispatch(request);
-        pipeline.persistTurn(request, response, objectMapper);
-        conversationSummaryService.maybeRefreshSummary(request.getSessionId());
-        return response;
+        return agentRunGate.call(request.getSessionId(), () -> {
+            AgentResponse response = pipeline.dispatch(request);
+            pipeline.persistTurn(request, response, objectMapper);
+            conversationSummaryService.maybeRefreshSummary(request.getSessionId());
+            return response;
+        });
     }
 
     /**
@@ -68,10 +71,12 @@ public class OrchestratorService {
                 .constraints(constraints)
                 .build();
         log.info("Orchestrator recheck-ask session={} questionLen={}", sessionKey, question.length());
-        AgentResponse response = pipeline.dispatch(request);
-        pipeline.persistTurn(request, response, objectMapper);
-        conversationSummaryService.maybeRefreshSummary(sessionKey);
-        return response;
+        return agentRunGate.call(sessionKey, () -> {
+            AgentResponse response = pipeline.dispatch(request);
+            pipeline.persistTurn(request, response, objectMapper);
+            conversationSummaryService.maybeRefreshSummary(sessionKey);
+            return response;
+        });
     }
 
     public AgentResponse dispatchConfirmAsk(String sessionKey) {
@@ -80,9 +85,6 @@ public class OrchestratorService {
         String question = resolvePendingQuestion(sessionKey, slots);
         if (!StringUtils.hasText(question)) {
             throw new BizException("没有待确认的问数问题，请先在对话中提问");
-        }
-        if (etlRunSucceeded(sessionKey)) {
-            sessionService.mergeSlots(sessionKey, Map.of("plannerSkipReadinessOnce", true));
         }
         Map<String, Object> constraints = new HashMap<>();
         constraints.put("confirmExecuteAsk", true);
@@ -97,10 +99,15 @@ public class OrchestratorService {
                 .constraints(constraints)
                 .build();
         log.info("Orchestrator confirm-ask session={} questionLen={}", sessionKey, question.length());
-        AgentResponse response = pipeline.dispatch(request);
-        pipeline.persistTurn(request, response, objectMapper);
-        conversationSummaryService.maybeRefreshSummary(sessionKey);
-        return response;
+        return agentRunGate.call(sessionKey, () -> {
+            if (etlRunSucceeded(sessionKey)) {
+                sessionService.mergeSlots(sessionKey, Map.of("plannerSkipReadinessOnce", true));
+            }
+            AgentResponse response = pipeline.dispatch(request);
+            pipeline.persistTurn(request, response, objectMapper);
+            conversationSummaryService.maybeRefreshSummary(sessionKey);
+            return response;
+        });
     }
 
     /**
@@ -114,29 +121,33 @@ public class OrchestratorService {
                 .triggerBy("planner-resume")
                 .constraints(Map.of("plannerResume", true))
                 .build();
-        AgentResponse response = pipeline.dispatch(request);
-        var events = new java.util.ArrayList<ConversationEvent>();
-        events.add(ConversationEvent.builder()
-                .type("analytics_resumed")
-                .payload(Map.of(
-                        "flowId", flowId,
-                        "etlJobRunId", etlJobRunId,
-                        "originalQuestion", userMessage))
-                .build());
-        if (response.getEvents() != null) {
-            events.addAll(response.getEvents());
-        }
-        response.setEvents(events);
-        pipeline.persistTurn(request, response, objectMapper);
-        conversationSummaryService.maybeRefreshSummary(sessionKey);
-        return response;
+        return agentRunGate.call(sessionKey, () -> {
+            AgentResponse response = pipeline.dispatch(request);
+            var events = new java.util.ArrayList<ConversationEvent>();
+            events.add(ConversationEvent.builder()
+                    .type("analytics_resumed")
+                    .payload(Map.of(
+                            "flowId", flowId,
+                            "etlJobRunId", etlJobRunId,
+                            "originalQuestion", userMessage))
+                    .build());
+            if (response.getEvents() != null) {
+                events.addAll(response.getEvents());
+            }
+            response.setEvents(events);
+            pipeline.persistTurn(request, response, objectMapper);
+            conversationSummaryService.maybeRefreshSummary(sessionKey);
+            return response;
+        });
     }
 
     public AgentResponse dispatchLoopWake(AgentRequest request, ObjectMapper mapper) {
-        AgentResponse response = pipeline.dispatch(request);
-        pipeline.persistTurn(request, response, mapper);
-        conversationSummaryService.maybeRefreshSummary(request.getSessionId());
-        return response;
+        return agentRunGate.call(request.getSessionId(), () -> {
+            AgentResponse response = pipeline.dispatch(request);
+            pipeline.persistTurn(request, response, mapper);
+            conversationSummaryService.maybeRefreshSummary(request.getSessionId());
+            return response;
+        });
     }
 
     @EventListener

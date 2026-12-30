@@ -20,6 +20,8 @@ class AskPlanReflectionServiceTest {
     AiModelRegistry aiModelRegistry;
     @Mock
     FlywheelEventRecorder flywheelEventRecorder;
+    @Mock
+    AskLlmCallSupport askLlmCallSupport;
 
     AnalyticsProperties properties;
     AskPlanReflectionService service;
@@ -29,7 +31,7 @@ class AskPlanReflectionServiceTest {
         properties = new AnalyticsProperties();
         properties.setAskPlanReflectionEnabled(true);
         properties.setAskPlanReflectionLlm(false);
-        service = new AskPlanReflectionService(properties, aiModelRegistry, flywheelEventRecorder);
+        service = new AskPlanReflectionService(properties, aiModelRegistry, flywheelEventRecorder, askLlmCallSupport);
     }
 
     @Test

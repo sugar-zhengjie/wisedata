@@ -39,6 +39,7 @@ public class AskIntentService {
     private final AnalyticsProperties analyticsProperties;
     private final AiModelRegistry aiModelRegistry;
     private final ObjectMapper objectMapper;
+    private final AskLlmCallSupport askLlmCallSupport;
 
     public AskIntent recognize(AskCompileContext ctx) {
         String question = ctx.getQuestion();
@@ -57,10 +58,10 @@ public class AskIntentService {
                 + (slots.isEmpty() ? "" : "\n会话上下文摘要：" + slots.keySet());
         int timeoutSec = Math.max(5, analyticsProperties.getAskIntentTimeoutSeconds());
         try {
-            String raw = CompletableFuture.supplyAsync(() -> aiModelRegistry.getChatModel()
+            String raw = askLlmCallSupport.call(() -> aiModelRegistry.getChatModel()
                             .call(new Prompt(List.of(new SystemMessage(SYSTEM), new UserMessage(user))))
-                            .getResult().getOutput().getText())
-                    .get(timeoutSec, TimeUnit.SECONDS);
+                            .getResult().getOutput().getText(),
+                    timeoutSec);
             AskIntent parsed = parseJson(raw, question);
             AskExploreTraceLog.pipeline("intent", parsed.getKind().name() + " conf=" + parsed.getConfidence());
             return parsed;

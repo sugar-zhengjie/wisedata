@@ -39,20 +39,21 @@ export default function BiChartView({
   if (type === 'table') {
     const columns = Object.keys(rows[0] ?? {}).map((key) => ({ title: key, dataIndex: key, ellipsis: true }))
     return (
-      <Table
-        size="small"
-        pagination={{ pageSize: 8, hideOnSinglePage: true }}
-        scroll={{ x: true }}
-        rowKey={(_, i) => String(i)}
-        columns={columns}
-        dataSource={rows}
-        style={{ marginTop: 12 }}
-        onRow={(row) => ({
-          onClick: () => {
-            if (onDrill && row[x] != null) onDrill(x, String(row[x]))
-          },
-        })}
-      />
+      <div className="workbench-chart" style={{ marginTop: 12 }}>
+        <Table
+          size="small"
+          pagination={{ pageSize: 8, hideOnSinglePage: true }}
+          scroll={{ x: true }}
+          rowKey={(_, i) => String(i)}
+          columns={columns}
+          dataSource={rows}
+          onRow={(row) => ({
+            onClick: () => {
+              if (onDrill && row[x] != null) onDrill(x, String(row[x]))
+            },
+          })}
+        />
+      </div>
     )
   }
 
@@ -97,11 +98,12 @@ export default function BiChartView({
 
   if (type === 'dual_axis' && y2) {
     return (
-      <div style={{ marginTop: 12, minHeight: height }}>
+      <div className="workbench-chart" style={{ marginTop: 12, minHeight: height }}>
         <DualAxes
           data={plotRows}
           xField={x}
           height={height}
+          autoFit
           legend={{ color: { position: 'top' } }}
           children={[
             { type: 'interval', yField: y },
@@ -127,7 +129,7 @@ export default function BiChartView({
 
   if (type === 'line') {
     return (
-      <div style={{ marginTop: 12, minHeight: height }}>
+      <div className="workbench-chart" style={{ marginTop: 12, minHeight: height }}>
         <Line {...common} />
       </div>
     )
@@ -135,7 +137,7 @@ export default function BiChartView({
 
   if (type === 'area') {
     return (
-      <div style={{ marginTop: 12, minHeight: height }}>
+      <div className="workbench-chart" style={{ marginTop: 12, minHeight: height }}>
         <Area {...common} />
       </div>
     )
@@ -143,7 +145,7 @@ export default function BiChartView({
 
   if (type === 'bar_horizontal') {
     return (
-      <div style={{ marginTop: 12, minHeight: height }}>
+      <div className="workbench-chart" style={{ marginTop: 12, minHeight: height }}>
         <Bar {...common} />
       </div>
     )
@@ -151,7 +153,7 @@ export default function BiChartView({
 
   if (type === 'pie') {
     return (
-      <div style={{ marginTop: 12, minHeight: height }}>
+      <div className="workbench-chart" style={{ marginTop: 12, minHeight: height }}>
         <Pie
           data={plotRows}
           angleField={y}
@@ -168,7 +170,7 @@ export default function BiChartView({
 
   if (type === 'rose') {
     return (
-      <div style={{ marginTop: 12, minHeight: height }}>
+      <div className="workbench-chart" style={{ marginTop: 12, minHeight: height }}>
         <Rose {...common} />
       </div>
     )
@@ -176,7 +178,7 @@ export default function BiChartView({
 
   if (type === 'funnel') {
     return (
-      <div style={{ marginTop: 12, minHeight: height }}>
+      <div className="workbench-chart" style={{ marginTop: 12, minHeight: height }}>
         <Funnel {...common} />
       </div>
     )
@@ -184,14 +186,14 @@ export default function BiChartView({
 
   if (type === 'radar') {
     return (
-      <div style={{ marginTop: 12, minHeight: height }}>
+      <div className="workbench-chart" style={{ marginTop: 12, minHeight: height }}>
         <Radar {...common} />
       </div>
     )
   }
 
   return (
-    <div style={{ marginTop: 12, minHeight: height }}>
+    <div className="workbench-chart" style={{ marginTop: 12, minHeight: height }}>
       <Column {...common} stack={type === 'stacked_bar'} />
     </div>
   )

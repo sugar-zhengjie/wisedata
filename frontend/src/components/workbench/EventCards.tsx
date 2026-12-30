@@ -79,22 +79,23 @@ function ChartSpecCard({ chart }: { chart?: ChartSpec }) {
     <Card
       size="small"
       title={chart.title ?? '查询结果'}
-      style={{ marginTop: 8 }}
+      style={{ marginTop: 8, maxWidth: '100%' }}
       extra={<Button size="small" onClick={() => downloadChart(chart)}>导出</Button>}
     >
       <Typography.Text type="secondary">
         {chart.chartType ?? 'chart'} · 预览 {chart.data.length} 行
       </Typography.Text>
       <BiChartView chart={chart} />
-      <Table
-        size="small"
-        pagination={{ pageSize: 5, hideOnSinglePage: true }}
-        scroll={{ x: true }}
-        rowKey={(_, i) => String(i)}
-        columns={columns}
-        dataSource={chart.data}
-        style={{ marginTop: 8 }}
-      />
+      <div className="workbench-chart" style={{ marginTop: 8 }}>
+        <Table
+          size="small"
+          pagination={{ pageSize: 5, hideOnSinglePage: true }}
+          scroll={{ x: true }}
+          rowKey={(_, i) => String(i)}
+          columns={columns}
+          dataSource={chart.data}
+        />
+      </div>
     </Card>
   )
 }

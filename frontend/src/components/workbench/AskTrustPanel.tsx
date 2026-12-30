@@ -93,12 +93,12 @@ export default function AskTrustPanel({
                   复制 SQL
                 </Button>
                 <pre
+                  className="workbench-sql"
                   style={{
                     marginTop: 8,
                     padding: 8,
                     background: '#f5f5f5',
                     borderRadius: 4,
-                    overflow: 'auto',
                     fontSize: 12,
                   }}
                 >
@@ -108,12 +108,12 @@ export default function AskTrustPanel({
                   <>
                     <Typography.Text type="secondary">对比 SQL</Typography.Text>
                     <pre
+                      className="workbench-sql"
                       style={{
                         marginTop: 4,
                         padding: 8,
                         background: '#f5f5f5',
                         borderRadius: 4,
-                        overflow: 'auto',
                         fontSize: 12,
                       }}
                     >

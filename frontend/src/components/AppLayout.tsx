@@ -361,6 +361,7 @@ export default function AppLayout() {
                   display: isWorkbench ? 'flex' : 'none',
                   flex: isWorkbench ? 1 : undefined,
                   minHeight: 0,
+                  minWidth: 0,
                   flexDirection: 'column',
                 }}
               >

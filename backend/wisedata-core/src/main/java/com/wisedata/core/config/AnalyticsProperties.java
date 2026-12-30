@@ -53,6 +53,10 @@ public class AnalyticsProperties {
     private int askIntentTimeoutSeconds = 15;
     /** Plan LLM 超时（秒） */
     private int askPlanTimeoutSeconds = 25;
+    /** 问数 LLM 专用线程池大小，避免占满 ForkJoinPool.commonPool */
+    private int askLlmPoolSize = 8;
+    /** 问数 LLM 等待队列长度，满则快速失败 */
+    private int askLlmQueueCapacity = 32;
     /** 是否启用 LLM 意图节点（关闭则用启发式 ANALYTICS_QUERY） */
     private boolean askIntentLlm = true;
     /** 是否启用 LLM Plan 节点（关闭则仅 clarify，用于 A–B 灰度） */

@@ -20,6 +20,7 @@ public class HarnessProperties {
     private int loopMaxDepth = 8;
     /** 连续相同 loop 步指纹达到该次数时判定无进展并停止（1 = 连续 2 步相同即停） */
     private int loopMaxSameStepStreak = 1;
+    private Concurrency concurrency = new Concurrency();
 
     @Data
     public static class Security {
@@ -39,5 +40,19 @@ public class HarnessProperties {
     public static class Eval {
         private boolean enabled = true;
         private boolean recordTokenEstimate = true;
+    }
+
+    @Data
+    public static class Concurrency {
+        /** 全集群单实例内同时运行的 Agent 轮次 */
+        private int maxConcurrentRuns = 8;
+        /** 单项目同时运行的 Agent 轮次 */
+        private int maxConcurrentRunsPerProject = 4;
+        /** 同一会话已有运行时，最多等待多久再拒绝 */
+        private long sessionLockWaitMs = 15_000;
+        /** 全局/项目配额满时最多等待多久再拒绝 */
+        private long admissionWaitMs = 3_000;
+        private int ssePoolSize = 8;
+        private int sseQueueCapacity = 32;
     }
 }

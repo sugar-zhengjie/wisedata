@@ -24,6 +24,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 @Service
 @RequiredArgsConstructor
@@ -33,6 +34,7 @@ public class HarnessSessionService {
     private final ConversationMessageMapper messageMapper;
     private final BiReportMapper biReportMapper;
     private final ObjectMapper objectMapper;
+    private final ConcurrentHashMap<String, Object> slotLocks = new ConcurrentHashMap<>();
 
     public ConversationSession createSession(String triggerBy) {
         ConversationSession session = new ConversationSession();
@@ -271,21 +273,24 @@ public class HarnessSessionService {
     }
 
     public void mergeSlots(String sessionKey, Map<String, Object> patch) {
-        Map<String, Object> slots = getSlots(sessionKey);
-        for (Map.Entry<String, Object> entry : patch.entrySet()) {
-            if (entry.getValue() == null) {
-                slots.remove(entry.getKey());
-            } else {
-                slots.put(entry.getKey(), entry.getValue());
+        Object lock = slotLocks.computeIfAbsent(sessionKey, key -> new Object());
+        synchronized (lock) {
+            Map<String, Object> slots = getSlots(sessionKey);
+            for (Map.Entry<String, Object> entry : patch.entrySet()) {
+                if (entry.getValue() == null) {
+                    slots.remove(entry.getKey());
+                } else {
+                    slots.put(entry.getKey(), entry.getValue());
+                }
             }
-        }
-        ConversationSession session = requireByKey(sessionKey);
-        try {
-            session.setSlotsJson(objectMapper.writeValueAsString(slots));
-            session.setUpdatedAt(LocalDateTime.now());
-            sessionMapper.updateById(session);
-        } catch (Exception e) {
-            throw new com.wisedata.common.exception.BizException("failed to update slots");
+            ConversationSession session = requireByKey(sessionKey);
+            try {
+                session.setSlotsJson(objectMapper.writeValueAsString(slots));
+                session.setUpdatedAt(LocalDateTime.now());
+                sessionMapper.updateById(session);
+            } catch (Exception e) {
+                throw new com.wisedata.common.exception.BizException("failed to update slots");
+            }
         }
     }
 

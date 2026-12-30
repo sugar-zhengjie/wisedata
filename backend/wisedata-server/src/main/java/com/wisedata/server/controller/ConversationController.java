@@ -1,5 +1,11 @@
 package com.wisedata.server.controller;
 
+import com.wisedata.common.context.ProjectAuthContext;
+import com.wisedata.common.context.ProjectAuthContextHolder;
+import com.wisedata.common.context.ProjectContext;
+import com.wisedata.common.context.ProjectContextHolder;
+import com.wisedata.common.context.UserContext;
+import com.wisedata.common.context.UserContextHolder;
 import com.wisedata.common.web.PageQuery;
 import com.wisedata.common.web.PageResult;
 import com.wisedata.common.web.R;
@@ -23,6 +29,7 @@ import com.wisedata.server.warehouse.WorkflowStepSyncService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.http.MediaType;
 import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.*;
@@ -32,8 +39,8 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.Executor;
+import java.util.concurrent.RejectedExecutionException;
 
 @Slf4j
 @RestController
@@ -44,7 +51,8 @@ public class ConversationController {
     private final HarnessSessionService sessionService;
     private final OrchestratorService orchestratorService;
     private final ObjectMapper objectMapper;
-    private final ExecutorService sseExecutor = Executors.newCachedThreadPool();
+    @Qualifier("conversationSseExecutor")
+    private final Executor conversationSseExecutor;
     private final WorkflowTimelineService workflowTimelineService;
     private final WorkflowPlanRegenerateService workflowPlanRegenerateService;
     private final WorkflowTraceService workflowTraceService;
@@ -256,48 +264,74 @@ public class ConversationController {
                              @RequestParam String message,
                              @RequestParam(defaultValue = "ui") String triggerBy,
                              @RequestParam(defaultValue = "false") boolean autoCreateWarehouse) {
-        SseEmitter emitter = new SseEmitter(120_000L);
-        sseExecutor.execute(() -> {
-            try {
-                sessionService.mergeSlots(sessionKey, autonomyPatchForAutoWarehouse(autoCreateWarehouse));
-                AgentRequest request = AgentRequest.builder()
-                        .sessionId(sessionKey)
-                        .userMessage(message)
-                        .triggerBy(triggerBy)
-                        .build();
-                boolean graphStream = analyticsProperties.isAskWorkflowGraphEnabled()
-                        && analyticsProperties.isAskWorkflowGraphStream();
-                AgentResponse response;
-                if (graphStream) {
-                    response = AskWorkflowGraphProgressHolder.run(
-                            node -> {
-                                try {
-                                    sendGraphNode(emitter, node);
-                                } catch (IOException e) {
-                                    throw new UncheckedIOException(e);
-                                }
-                            },
-                            () -> orchestratorService.dispatch(request));
-                } else {
-                    response = orchestratorService.dispatch(request);
-                }
-                emitter.send(SseEmitter.event().name("message").data(response.getReplyText()));
-                if (response.getEvents() != null) {
-                    for (var ev : response.getEvents()) {
-                        if (graphStream && "graph_node".equals(ev.getType())) {
-                            continue;
-                        }
-                        emitter.send(SseEmitter.event().name(ev.getType()).data(objectMapper.writeValueAsString(ev.getPayload())));
+        SseEmitter emitter = new SseEmitter(600_000L);
+        ProjectContext project = ProjectContextHolder.get();
+        UserContext user = UserContextHolder.get();
+        ProjectAuthContext auth = ProjectAuthContextHolder.get();
+        try {
+            conversationSseExecutor.execute(() -> {
+                restoreStreamContext(project, user, auth);
+                try {
+                    sessionService.mergeSlots(sessionKey, autonomyPatchForAutoWarehouse(autoCreateWarehouse));
+                    AgentRequest request = AgentRequest.builder()
+                            .sessionId(sessionKey)
+                            .userMessage(message)
+                            .triggerBy(triggerBy)
+                            .build();
+                    boolean graphStream = analyticsProperties.isAskWorkflowGraphEnabled()
+                            && analyticsProperties.isAskWorkflowGraphStream();
+                    AgentResponse response;
+                    if (graphStream) {
+                        response = AskWorkflowGraphProgressHolder.run(
+                                node -> {
+                                    try {
+                                        sendGraphNode(emitter, node);
+                                    } catch (IOException e) {
+                                        throw new UncheckedIOException(e);
+                                    }
+                                },
+                                () -> orchestratorService.dispatch(request));
+                    } else {
+                        response = orchestratorService.dispatch(request);
                     }
+                    emitter.send(SseEmitter.event().name("message").data(response.getReplyText()));
+                    if (response.getEvents() != null) {
+                        for (var ev : response.getEvents()) {
+                            if (graphStream && "graph_node".equals(ev.getType())) {
+                                continue;
+                            }
+                            emitter.send(SseEmitter.event().name(ev.getType()).data(objectMapper.writeValueAsString(ev.getPayload())));
+                        }
+                    }
+                    emitter.complete();
+                } catch (IOException e) {
+                    emitter.completeWithError(e);
+                } catch (UncheckedIOException e) {
+                    emitter.completeWithError(e.getCause() != null ? e.getCause() : e);
+                } catch (RuntimeException e) {
+                    emitter.completeWithError(e);
+                } finally {
+                    UserContextHolder.clear();
+                    ProjectAuthContextHolder.clear();
+                    ProjectContextHolder.clear();
                 }
-                emitter.complete();
-            } catch (IOException e) {
-                emitter.completeWithError(e);
-            } catch (UncheckedIOException e) {
-                emitter.completeWithError(e.getCause() != null ? e.getCause() : e);
-            }
-        });
+            });
+        } catch (RejectedExecutionException ex) {
+            emitter.completeWithError(ex);
+        }
         return emitter;
+    }
+
+    private static void restoreStreamContext(ProjectContext project, UserContext user, ProjectAuthContext auth) {
+        if (project != null) {
+            ProjectContextHolder.set(project);
+        }
+        if (user != null) {
+            UserContextHolder.set(user);
+        }
+        if (auth != null) {
+            ProjectAuthContextHolder.set(auth);
+        }
     }
 
     private void sendGraphNode(SseEmitter emitter, AskGraphStreamEvent node) throws IOException {

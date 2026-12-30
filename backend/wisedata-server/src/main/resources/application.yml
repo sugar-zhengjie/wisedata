@@ -91,6 +91,8 @@ wisedata:
     ask-intent-llm: true
     ask-plan-llm: true
     ask-plan-timeout-seconds: 45
+    ask-llm-pool-size: 8
+    ask-llm-queue-capacity: 32
     explore-llm-timeout-seconds: 45
     ask-workflow-graph-enabled: true
     ask-workflow-graph-shadow: false
@@ -124,6 +126,13 @@ wisedata:
     enabled: true
     ingest-pool-size: 4
     analytics-row-limit: 500
+    concurrency:
+      max-concurrent-runs: 8
+      max-concurrent-runs-per-project: 4
+      session-lock-wait-ms: 15000
+      admission-wait-ms: 3000
+      sse-pool-size: 8
+      sse-queue-capacity: 32
     intent:
       default-to-analytics: true
       substantive-ask:

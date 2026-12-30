@@ -30,6 +30,7 @@ public class AskPlanService {
     private final AiModelRegistry aiModelRegistry;
     private final WarehouseDatasetService warehouseDatasetService;
     private final AskPlanJsonParser askPlanJsonParser;
+    private final AskLlmCallSupport askLlmCallSupport;
 
     public AskPlanAttempt plan(AskIntent intent, AskEvidencePack pack, AnalyticsQuery previous,
                                String validationFeedback) {
@@ -65,12 +66,12 @@ public class AskPlanService {
                 question == null ? 0 : question.length());
         String raw;
         try {
-            raw = CompletableFuture.supplyAsync(() -> aiModelRegistry.getChatModel()
+            raw = askLlmCallSupport.call(() -> aiModelRegistry.getChatModel()
                             .call(new Prompt(List.of(
                                     new SystemMessage(AskPlanPrompts.PLAN_SYSTEM),
                                     new UserMessage(user.toString()))))
-                            .getResult().getOutput().getText())
-                    .get(timeoutSec, TimeUnit.SECONDS);
+                            .getResult().getOutput().getText(),
+                    timeoutSec);
         } catch (TimeoutException e) {
             AskExploreTraceLog.llmFailed("plan-timeout", "exceeded " + timeoutSec + "s");
             return AskPlanAttempt.fail(AskPlanAttempt.Status.TIMEOUT, "exceeded " + timeoutSec + "s");

@@ -46,6 +46,7 @@ public class LlmExplorePlanner {
     private final WarehouseCatalogFormatter warehouseCatalogFormatter;
     private final AiModelRegistry aiModelRegistry;
     private final ObjectMapper objectMapper;
+    private final AskLlmCallSupport askLlmCallSupport;
 
     public Optional<ExplorePlan> tryPlan(String question, AnalyticsQuery previous) {
         if (!analyticsProperties.isExploreWithoutPublishedMetric()) {
@@ -72,10 +73,10 @@ public class LlmExplorePlanner {
         String user = "数仓方言：" + (dialect == null ? "MYSQL" : dialect) + "\n\n数仓 catalog：\n"
                 + catalog + "\n\n用户问题：\n" + question.trim();
         try {
-            raw = CompletableFuture.supplyAsync(() -> aiModelRegistry.getChatModel()
+            raw = askLlmCallSupport.call(() -> aiModelRegistry.getChatModel()
                             .call(new Prompt(List.of(new SystemMessage(SYSTEM), new UserMessage(user))))
-                            .getResult().getOutput().getText())
-                    .get(timeoutSec, TimeUnit.SECONDS);
+                            .getResult().getOutput().getText(),
+                    timeoutSec);
         } catch (TimeoutException e) {
             AskExploreTraceLog.llmFailed("timeout", "exceeded " + timeoutSec + "s");
             log.warn("llm explore planner timeout after {}s", timeoutSec);

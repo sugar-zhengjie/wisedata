@@ -30,6 +30,7 @@ public class AskJoinPlanService {
     private final AiModelRegistry aiModelRegistry;
     private final WarehouseDatasetService warehouseDatasetService;
     private final AskPlanJsonParser askPlanJsonParser;
+    private final AskLlmCallSupport askLlmCallSupport;
 
     public AskPlanAttempt planJoin(AskIntent intent, AskEvidencePack pack, AnalyticsQuery previous,
                                    String validationFeedback) {
@@ -60,12 +61,12 @@ public class AskJoinPlanService {
         AskExploreTraceLog.pipeline("join-plan", "start tables=" + pack.getTables().size());
         String raw;
         try {
-            raw = CompletableFuture.supplyAsync(() -> aiModelRegistry.getChatModel()
+            raw = askLlmCallSupport.call(() -> aiModelRegistry.getChatModel()
                             .call(new Prompt(List.of(
                                     new SystemMessage(AskJoinPlanPrompts.JOIN_SYSTEM),
                                     new UserMessage(user.toString()))))
-                            .getResult().getOutput().getText())
-                    .get(timeoutSec, TimeUnit.SECONDS);
+                            .getResult().getOutput().getText(),
+                    timeoutSec);
         } catch (TimeoutException e) {
             AskExploreTraceLog.pipeline("join-plan", "timeout");
             return AskPlanAttempt.fail(AskPlanAttempt.Status.TIMEOUT, "join-plan exceeded " + timeoutSec + "s");

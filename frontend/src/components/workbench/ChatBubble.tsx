@@ -93,7 +93,7 @@ export default function ChatBubble({
             return null
           }
           return (
-            <Typography.Paragraph style={{ marginBottom: 0, whiteSpace: 'pre-wrap' }}>
+            <Typography.Paragraph style={{ marginBottom: 0, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
               {main || (turn.streaming ? ' ' : isUser ? turn.content || ' ' : ' ')}
             </Typography.Paragraph>
           )

@@ -34,16 +34,21 @@ export function turnOffersAskActions(turn: ChatTurn): boolean {
   return /直接问数|再检查问数/.test(text)
 }
 
+/** 事件卡片自己已经画出「再检查 / 直接问数」时，底部不要再补一排同样的按钮 */
 export function eventOffersAskButtons(events?: ConversationEvent[]): boolean {
   if (!events?.length) {
     return false
   }
-  return events.some(
-    (e) =>
+  return events.some((e) => {
+    if (
       e.type === 'ask_follow_up'
       || e.type === 'prerequisites_required'
-      || (e.type === 'clarification_required' && e.payload?.reason === 'metric_not_matched')
       || e.type === 'ask_confirmation_required'
-      || e.type === 'ask_workflow_error',
-  )
+      || e.type === 'ask_recheck_ok'
+      || e.type === 'ask_workflow_error'
+    ) {
+      return true
+    }
+    return e.type === 'clarification_required' && e.payload?.reason !== 'prerequisites'
+  })
 }

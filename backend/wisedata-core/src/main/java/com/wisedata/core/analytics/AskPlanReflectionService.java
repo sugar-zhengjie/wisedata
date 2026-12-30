@@ -36,6 +36,7 @@ public class AskPlanReflectionService {
     private final AnalyticsProperties analyticsProperties;
     private final AiModelRegistry aiModelRegistry;
     private final FlywheelEventRecorder flywheelEventRecorder;
+    private final AskLlmCallSupport askLlmCallSupport;
 
     public void reflectBeforeReplan(AskWorkflowGraphState state) {
         if (!analyticsProperties.isAskPlanReflectionEnabled()) {
@@ -167,10 +168,10 @@ public class AskPlanReflectionService {
         String sys = "你是问数 DSL 复盘助手。根据错误写 1～2 句中文修正要点，不要重复全文错误，不要输出 JSON。";
         String user = "阶段：" + kind + "\n问题：" + (question == null ? "" : question) + "\n错误：\n" + trim(error);
         try {
-            String text = CompletableFuture.supplyAsync(() -> aiModelRegistry.getChatModel()
+            String text = askLlmCallSupport.call(() -> aiModelRegistry.getChatModel()
                             .call(new Prompt(List.of(new SystemMessage(sys), new UserMessage(user))))
-                            .getResult().getOutput().getText())
-                    .get(timeout, TimeUnit.SECONDS);
+                            .getResult().getOutput().getText(),
+                    timeout);
             return text == null ? "" : text.trim();
         } catch (TimeoutException ex) {
             log.debug("reflect llm timeout");
