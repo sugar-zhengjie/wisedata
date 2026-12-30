@@ -193,20 +193,44 @@ public class ConversationController {
 
     private void applyAskWarehousePreferenceParam(String sessionKey, Boolean autoCreateWarehouse) {
         boolean on = Boolean.TRUE.equals(autoCreateWarehouse);
-        sessionService.mergeSlots(sessionKey, Map.of(
-                AskWarehousePreferences.SLOT_AUTO_CREATE_WAREHOUSE,
-                AskWarehousePreferences.slotValue(on)));
+        sessionService.mergeSlots(sessionKey, autonomyPatchForAutoWarehouse(on));
     }
 
-    private void applyAskWarehousePreference(String sessionKey, Map<String, Object> body) {
-        boolean on = false;
-        if (body != null && body.containsKey("autoCreateWarehouse")) {
-            Object raw = body.get("autoCreateWarehouse");
-            on = raw instanceof Boolean b ? b : !"false".equalsIgnoreCase(String.valueOf(raw).trim());
-        }
-        sessionService.mergeSlots(sessionKey, Map.of(
+    private static Map<String, Object> autonomyPatchForAutoWarehouse(boolean on) {
+        return Map.of(
                 AskWarehousePreferences.SLOT_AUTO_CREATE_WAREHOUSE,
-                AskWarehousePreferences.slotValue(on)));
+                AskWarehousePreferences.slotValue(on),
+                com.wisedata.harness.autonomy.HarnessAutonomyPolicy.SLOT_AUTONOMY_LEVEL,
+                on ? com.wisedata.harness.autonomy.AgentAutonomyLevel.L2_AUTO_ETL_DRAFT.name()
+                        : com.wisedata.harness.autonomy.AgentAutonomyLevel.L1_READ_ONLY_ASK.name());
+    }
+
+    private void applyAskPreferences(String sessionKey, Map<String, Object> body) {
+        if (body == null) {
+            return;
+        }
+        java.util.Map<String, Object> patch = new java.util.LinkedHashMap<>();
+        if (body.containsKey("agentAutonomyLevel")) {
+            Object raw = body.get("agentAutonomyLevel");
+            com.wisedata.harness.autonomy.AgentAutonomyLevel level =
+                    com.wisedata.harness.autonomy.AgentAutonomyLevel.from(raw);
+            patch.put(com.wisedata.harness.autonomy.HarnessAutonomyPolicy.SLOT_AUTONOMY_LEVEL, level.name());
+            patch.put(AskWarehousePreferences.SLOT_AUTO_CREATE_WAREHOUSE,
+                    AskWarehousePreferences.slotValue(level.allowsEtlMaterialize()));
+        }
+        if (body.containsKey("autoCreateWarehouse") && !body.containsKey("agentAutonomyLevel")) {
+            Object raw = body.get("autoCreateWarehouse");
+            boolean on = raw instanceof Boolean b ? b : !"false".equalsIgnoreCase(String.valueOf(raw).trim());
+            patch.putAll(autonomyPatchForAutoWarehouse(on));
+        }
+        if (body.containsKey("askExploreReactMode")) {
+            Object raw = body.get("askExploreReactMode");
+            boolean explore = raw instanceof Boolean b ? b : !"false".equalsIgnoreCase(String.valueOf(raw).trim());
+            patch.put(com.wisedata.analytics.explore.AskExploreReactOrchestrator.SLOT_EXPLORE_REACT, explore);
+        }
+        if (!patch.isEmpty()) {
+            sessionService.mergeSlots(sessionKey, patch);
+        }
     }
 
     @PostMapping("/sessions/{sessionKey}/messages")
@@ -214,7 +238,7 @@ public class ConversationController {
                                  @RequestBody Map<String, Object> body,
                                  @RequestParam(defaultValue = "ui") String triggerBy) {
         String message = body == null || body.get("message") == null ? null : body.get("message").toString();
-        applyAskWarehousePreference(sessionKey, body);
+        applyAskPreferences(sessionKey, body);
         log.info("conversation message session={} triggerBy={} msgLen={}",
                 sessionKey, triggerBy, message != null ? message.length() : 0);
         AgentRequest request = AgentRequest.builder()
@@ -235,9 +259,7 @@ public class ConversationController {
         SseEmitter emitter = new SseEmitter(120_000L);
         sseExecutor.execute(() -> {
             try {
-                sessionService.mergeSlots(sessionKey, Map.of(
-                        AskWarehousePreferences.SLOT_AUTO_CREATE_WAREHOUSE,
-                        AskWarehousePreferences.slotValue(autoCreateWarehouse)));
+                sessionService.mergeSlots(sessionKey, autonomyPatchForAutoWarehouse(autoCreateWarehouse));
                 AgentRequest request = AgentRequest.builder()
                         .sessionId(sessionKey)
                         .userMessage(message)

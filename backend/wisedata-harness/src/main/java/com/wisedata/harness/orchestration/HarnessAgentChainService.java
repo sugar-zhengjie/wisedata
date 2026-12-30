@@ -7,6 +7,7 @@ import com.wisedata.core.analytics.FlywheelEventRecorder;
 import com.wisedata.core.config.HarnessProperties;
 import com.wisedata.core.project.PlatformProjectService;
 import com.wisedata.harness.ask.AskWarehousePreferences;
+import com.wisedata.harness.autonomy.HarnessAutonomyPolicy;
 import com.wisedata.harness.facade.AgentFacade;
 import com.wisedata.harness.facade.AgentRequest;
 import com.wisedata.harness.facade.AgentResponse;
@@ -36,6 +37,7 @@ public class HarnessAgentChainService {
     private final HarnessSessionService sessionService;
     private final PlatformProjectService platformProjectService;
     private final FlywheelEventRecorder flywheelEventRecorder;
+    private final HarnessAutonomyPolicy harnessAutonomyPolicy;
 
     /**
      * 在问数（或其它 Agent）返回后，执行响应中的下游 Agent 命令链。
@@ -68,7 +70,7 @@ public class HarnessAgentChainService {
         }
         Map<String, Object> slots = sessionId != null ? sessionService.getSlots(sessionId) : Map.of();
         if (!AskWarehousePreferences.autoCreateWarehouse(slots)) {
-            log.info("agent chain skipped ETL (auto-create warehouse off) session={}", sessionId);
+            log.info("agent chain skipped ETL (autonomy L0/L1) session={}", sessionId);
             return merged;
         }
         AgentFacade etl = facadeMap().get(AgentType.ETL);
@@ -132,7 +134,8 @@ public class HarnessAgentChainService {
                             .build());
                     workflowCoordinator.onEtlAgentResponse(sessionId, etlResp);
                     merged = mergeResponses(merged, etlResp);
-                    if (autoApprove) {
+                    boolean mayRunFull = harnessAutonomyPolicy.allowsEtlJobRun(slots);
+                    if (autoApprove && mayRunFull) {
                         AgentCommand run = AgentCommand.builder()
                                 .targetAgent(AgentType.ETL)
                                 .commandType(AgentCommandTypes.ETL_RUN_FULL)
@@ -146,6 +149,8 @@ public class HarnessAgentChainService {
                                 .build());
                         workflowCoordinator.onEtlAgentResponse(sessionId, etlResp);
                         merged = mergeResponses(merged, etlResp);
+                    } else if (autoApprove && !mayRunFull) {
+                        log.info("agent chain skipped ETL_RUN_FULL (autonomy L2, need L3) session={}", sessionId);
                     }
                     break;
                 }

@@ -84,6 +84,7 @@ public class HarnessDispatchPipeline {
                 request.getPrincipalId() != null ? request.getPrincipalId() : request.getTriggerBy());
         request.setPrincipalId(principal);
 
+        String correlationId = HarnessDispatchCorrelation.ensure(sessionService, request.getSessionId());
         Map<String, Object> slots = contextManager.buildFullContext(request.getSessionId(), principal);
         RoutedIntent routed = intentRouter.route(request, slots);
         if (routed.getAgentType() != AgentType.ANALYTICS
@@ -136,7 +137,7 @@ public class HarnessDispatchPipeline {
                 workflowRunCoordinator.bindAnalyticsTurn(request, routed);
             }
             orchestratorSpan = workflowTraceService.openSpan(request.getSessionId(), "orchestrator", "编排调度",
-                    null, Map.of("agent", routed.getAgentType().name()));
+                    null, Map.of("agent", routed.getAgentType().name(), "correlationId", correlationId));
             if (routed.isMixed()) {
                 response = mixedPlanExecutor.execute(request, slots, routed);
             } else {

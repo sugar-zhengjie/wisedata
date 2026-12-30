@@ -55,6 +55,9 @@ public class HarnessAgentLoopRunner {
         int depth = readDepth(sessionId);
         AgentRequest rollingRequest = originalRequest;
         AgentResponse current = merged;
+        String lastStepSignature = null;
+        int sameStepStreak = 0;
+        int maxSameStepStreak = Math.max(0, harnessProperties.getLoopMaxSameStepStreak());
         while (depth < maxDepth) {
             AgentLoopDirective directive = resolveDirective(current);
             if (directive == null || directive.getMode() == LoopMode.DONE) {
@@ -75,6 +78,23 @@ public class HarnessAgentLoopRunner {
             if (directive.getMode() != LoopMode.CONTINUE || directive.getNextAgent() == null) {
                 break;
             }
+            if (maxSameStepStreak > 0) {
+                String stepSig = HarnessAgentLoopSignature.stepSignature(directive, current);
+                if (!stepSig.isEmpty() && stepSig.equals(lastStepSignature)) {
+                    sameStepStreak++;
+                } else {
+                    sameStepStreak = 0;
+                    lastStepSignature = stepSig;
+                }
+                if (sameStepStreak >= maxSameStepStreak) {
+                    current = appendLoopEvent(current, "loop_stuck", Map.of(
+                            "userHint", "检测到编排步骤连续重复、无进展，已自动停止。请拆分问题或调整自动入仓/摄取选项后重试。",
+                            "stepSignature", stepSig));
+                    flywheelEventRecorder.recordLoop(sessionId, "stuck", null, "signature=" + stepSig);
+                    log.warn("agent loop stuck session={} signature={}", sessionId, stepSig);
+                    break;
+                }
+            }
             String loopSpan = workflowTraceService.openSpan(sessionId, "agent_loop_step",
                     "Loop → " + directive.getNextAgent().name(), null,
                     Map.of("depth", depth + 1, "agent", directive.getNextAgent().name()));
@@ -93,7 +113,9 @@ public class HarnessAgentLoopRunner {
                     Map.of("agent", directive.getNextAgent().name()));
         }
         if (depth >= maxDepth) {
-            current = appendLoopEvent(current, "loop_exhausted", Map.of("maxDepth", maxDepth));
+            current = appendLoopEvent(current, "loop_exhausted", Map.of(
+                    "maxDepth", maxDepth,
+                    "userHint", "智能体循环已达上限（" + maxDepth + " 步）。请拆分问题、关闭自动入仓后重试，或联系管理员。"));
             flywheelEventRecorder.recordLoop(sessionId, "exhausted", null, "maxDepth=" + maxDepth);
             log.warn("agent loop exhausted session={} depth={}", sessionId, depth);
         }

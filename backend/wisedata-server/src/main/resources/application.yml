@@ -14,6 +14,11 @@ spring:
       # 知识文档 / 数据集 CSV 等上传（默认 10MB 不足）
       max-file-size: ${WISEDATA_MAX_UPLOAD_SIZE:64MB}
       max-request-size: ${WISEDATA_MAX_UPLOAD_SIZE:64MB}
+  data:
+    redis:
+      # deploy/docker-compose.local.yml 或 docker run -p 63793:6379
+      host: ${WISEDATA_REDIS_HOST:localhost}
+      port: ${WISEDATA_REDIS_PORT:63793}
   datasource:
     url: jdbc:mysql://localhost:3306/wise_data?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
     username: root
@@ -54,6 +59,8 @@ wisedata:
     require-approval-for-full: true
     reapproval-on-graph-change: true
     allow-preview-without-approval: true
+    clean-agent-max-steps: 8
+    clean-agent-checkpoint-enabled: false
   rag:
     hybrid:
       enabled: true
@@ -88,8 +95,15 @@ wisedata:
     ask-workflow-graph-enabled: true
     ask-workflow-graph-shadow: false
     ask-workflow-graph-stream: true
-    # 仅澄清多轮续答需要 true；开启后每个 Graph 节点落 MemorySaver，耗时可成倍增加
-    ask-workflow-graph-checkpoint: false
+    ask-graph-checkpoint-saver: redis
+    ask-graph-checkpoint-redis-fallback: memory
+    ask-workflow-graph-checkpoint: true
+    ask-execute-retry-max: 2
+    ask-plan-reflection-enabled: true
+    ask-plan-reflection-llm: false
+    ask-result-suspicious-clarify: false
+    ask-explore-react-enabled: false
+    ask-explore-react-max-steps: 6
   governance:
     metric-publish-approval: true
   flywheel:
@@ -101,6 +115,7 @@ wisedata:
     verified-promote-hit-threshold: 5
     golden-after-etl: true
     golden-pass-rate-threshold: 1.0
+    auto-apply-execute-retry-insights: false
   semantic:
     ods-auto-discover: true
     ods-auto-discover-metrics: false

@@ -49,13 +49,10 @@ public class AskWorkflowGraphOrchestrator {
         }
         Map<String, Object> inputs = AskWorkflowGraphFactory.initialState(effective, initial);
         boolean resume = checkpointService.shouldResume(effective);
-        String threadId = checkpointService.resolveGraphThreadId(effective, resume);
-        RunnableConfig config = RunnableConfig.builder().threadId(threadId).build();
-        Optional<OverAllState> terminal = progress == null
-                ? askWorkflowCompiledGraph.invoke(inputs, config)
-                : invokeStreaming(inputs, config, progress);
+        RunnableConfig config = checkpointService.buildRunnableConfig(effective, resume);
+        Optional<OverAllState> terminal = invokeGraph(effective, inputs, config, resume, progress);
         Optional<InterruptionMetadata> interrupted = askWorkflowCompiledGraph.getPendingInterruption(config);
-        if (interrupted.isPresent() && analyticsProperties.isAskWorkflowGraphCheckpoint()) {
+        if (interrupted.isPresent() && analyticsProperties.isAskGraphClarifyCheckpointEnabled()) {
             terminal = finishInterruptedGraph(config, interrupted.get());
         }
         AskWorkflowHarnessContext harness = terminal
@@ -75,7 +72,7 @@ public class AskWorkflowGraphOrchestrator {
                             + ", success="
                             + (workflow.getExecution() != null && workflow.getExecution().isSuccess()));
         }
-        if (isClarifyResponse(response) && analyticsProperties.isAskWorkflowGraphCheckpoint()) {
+        if (isClarifyResponse(response) && analyticsProperties.isAskGraphClarifyCheckpointEnabled()) {
             StateSnapshot snap = askWorkflowCompiledGraph.getState(config);
             RunnableConfig snapConfig = snap != null ? snap.config() : config;
             String interruptNode = interrupted.map(InterruptionMetadata::node).orElse("map_terminal");
@@ -116,6 +113,35 @@ public class AskWorkflowGraphOrchestrator {
                 request.getConstraints() == null ? Map.of() : request.getConstraints());
         constraints.put(AskGraphCheckpointKeys.CONSTRAINT_RESUME_ASK_GRAPH, true);
         return request.toBuilder().constraints(constraints).build();
+    }
+
+    private Optional<OverAllState> invokeGraph(AgentRequest effective, Map<String, Object> inputs,
+                                                RunnableConfig config, boolean resume,
+                                                Consumer<AskGraphStreamEvent> progress) {
+        if (checkpointService.hasSaverCheckpointResume(effective, resume)) {
+            try {
+                Map<String, Object> resumeInputs = Map.of();
+                Optional<OverAllState> fromSaver = progress == null
+                        ? askWorkflowCompiledGraph.invoke(resumeInputs, config)
+                        : invokeStreaming(resumeInputs, config, progress);
+                if (fromSaver.isPresent()) {
+                    log.info("ask graph resumed from saver threadId={}", config.threadId().orElse(""));
+                    return fromSaver;
+                }
+            } catch (Exception ex) {
+                log.warn("ask graph saver resume failed session={}, fallback slot seed: {}",
+                        effective.getSessionId(), ex.getMessage());
+                RunnableConfig fallback = RunnableConfig.builder()
+                        .threadId(config.threadId().orElse(checkpointService.resolveGraphThreadId(effective, true)))
+                        .build();
+                return progress == null
+                        ? askWorkflowCompiledGraph.invoke(inputs, fallback)
+                        : invokeStreaming(inputs, fallback, progress);
+            }
+        }
+        return progress == null
+                ? askWorkflowCompiledGraph.invoke(inputs, config)
+                : invokeStreaming(inputs, config, progress);
     }
 
     private Optional<OverAllState> invokeStreaming(Map<String, Object> inputs, RunnableConfig config,

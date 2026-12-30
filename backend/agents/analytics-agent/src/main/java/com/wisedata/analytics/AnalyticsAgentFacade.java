@@ -12,6 +12,7 @@ import com.wisedata.core.warehouse.dto.WarehouseBuildPlan;
 import com.wisedata.harness.conversation.ConversationContextService;
 import com.wisedata.harness.orchestration.WarehouseEtlCommandFactory;
 import com.wisedata.core.analytics.AnalyticsExecutionService;
+import com.wisedata.analytics.explore.AskExploreReactOrchestrator;
 import com.wisedata.analytics.graph.AskWorkflowGraphFailureResponse;
 import com.wisedata.analytics.graph.AskWorkflowGraphOrchestrator;
 import com.wisedata.core.analytics.graph.AskWorkflowGraphProgressHolder;
@@ -64,6 +65,7 @@ public class AnalyticsAgentFacade implements AgentFacade {
     private final AnalyticsProperties analyticsProperties;
     private final AskWorkflowGraphOrchestrator askWorkflowGraphOrchestrator;
     private final DatasetService datasetService;
+    private final AskExploreReactOrchestrator askExploreReactOrchestrator;
 
     @Override
     public AgentType agentType() {
@@ -82,6 +84,10 @@ public class AnalyticsAgentFacade implements AgentFacade {
                 && !AskWarehousePreferences.autoCreateWarehouse(slots);
         AskRunOptions runOpts = (ephemeral ? AskRunOptions.ephemeral() : AskRunOptions.none())
                 .withSession(sessionId, slots);
+        if (askExploreReactOrchestrator.isExploreMode(sessionId)) {
+            log.info("analytics agent path=explore-react session={}", sessionId);
+            return askExploreReactOrchestrator.invoke(request);
+        }
         if (analyticsProperties.isAskWorkflowGraphEnabled()) {
             log.info("analytics agent path=graph session={}", sessionId);
             try {

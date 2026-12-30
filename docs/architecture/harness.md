@@ -54,7 +54,7 @@ Harness **控制面不变**（上表 1–5、7–9）；`wisedata.analytics.ask-
 
 ### 节点拓扑（成功路径）
 
-`resume_gate` → `boundary` →（v2）`intent` → `evidence` → `plan` → `join` → `legacy` → `feasibility` → `execute` → `catalog` → `map_slots` → `events` → `report` → `narrative` → `warehouse` → `finalize` → END  
+`resume_gate` → `boundary` →（v2）`intent` → `evidence` → `plan` → `join` → `legacy` → `feasibility` → `execute` →（失败可重规划）`reflect` → `plan` → … → `catalog` → `map_slots` → `events` → `report` → `narrative` → `warehouse` → `finalize` → END  
 
 （非 v2：`legacy_plan` → `execute`；澄清 / 校验结束走 `map_terminal` → END。）
 
@@ -66,7 +66,7 @@ Harness **控制面不变**（上表 1–5、7–9）；`wisedata.analytics.ask-
 |------|------|
 | `interruptBefore(map_terminal)` | 澄清路径在 `map_terminal` 前中断，槽位 `askGraphCheckpoint` 保存续答上下文 |
 | `AskGraphCheckpointService.resolveGraphThreadId` | 新问按 `workflowRunId` 隔离 MemorySaver；澄清续答复用 `graphThreadId` |
-| 性能 | `ask-workflow-graph-checkpoint=false`（默认）时不逐节点写 MemorySaver；仅多轮澄清续答建议开 `true` |
+| Saver 模式 | `ask-graph-checkpoint-saver`：`off` / `slot_only` / `memory` / `redis`（见 [agent-roadmap.md](agent-roadmap.md)） |
 
 ### 配置项（`wisedata.analytics`）
 
@@ -75,9 +75,42 @@ Harness **控制面不变**（上表 1–5、7–9）；`wisedata.analytics.ask-
 | `ask-workflow-graph-enabled` | `true` | 主路径走 Graph；`false` 时回退 Facade `ask()` |
 | `ask-workflow-graph-shadow` | `false` | `true` 时 Graph 返回后后台再跑 legacy `ask()` 打对比日志 |
 | `ask-workflow-graph-stream` | `true` | `GET .../stream` 推送 SSE `graph_node`（`ConversationController`） |
-| `ask-workflow-graph-checkpoint` | `false` | 澄清续答 + MemorySaver；开启会显著增加耗时 |
+| `ask-graph-checkpoint-saver` | `memory` | 澄清续答；`slot_only` 无 Saver；`redis` 需 Redisson |
+| `ask-execute-retry-max` | `2` | SQL 执行失败可回 `plan` 次数 |
+| `ask-plan-reflection-enabled` | `true` | 重规划前写入反思要点（`reflect` 节点 + plan 校验重试） |
+| `ask-plan-reflection-llm` | `false` | 反思是否额外调用短 LLM |
+| `ask-explore-react-enabled` | `false` | 探索 bounded ReAct（slot `askExploreReactMode`） |
 
-问数相关事件（工作台）：`graph_node`、`ask_workflow_error`（编排失败，中文文案）、`warehouse_etl_failed` / `etl_draft_created`（建仓链；同轮草案成功时前端不展示失败卡）。
+### 自主性分级
+
+产品向 **副作用阶梯**（与 RBAC/OBO 正交）：槽位 `agentAutonomyLevel`；未写级别时「自动入仓」开 → 视为 **L2**。
+
+| 级别 | 问数 | 建仓草案 `materialize` | 链上 `etl.run_full`（项目 auto-approve 时） |
+|------|------|------------------------|---------------------------------------------|
+| **L0** `L0_SUGGEST` | 可问数、偏澄清/建议 | 否 | 否 |
+| **L1** `L1_READ_ONLY_ASK`（默认） | 只读问数 | 否 | 否 |
+| **L2** `L2_AUTO_ETL_DRAFT` | 可问数 | 是（`askAutoCreateWarehouse` 或显式 L2） | 否 |
+| **L3** `L3_AUTO_ETL_RUN` | 可问数 | 是 | 是（仍受治理、triple-factor、项目 ETL 审批配置） |
+
+解析：`HarnessAutonomyPolicy.resolveFromSlots`；门面：`AskWarehousePreferences.autoCreateWarehouse` / `autoRunEtlJob`。  
+API：`POST .../messages` body 可传 `agentAutonomyLevel`（`L0`…`L3` 或枚举名）或 `autoCreateWarehouse`（映射 L2/L1）。
+
+策略类：`HarnessAutonomyPolicy`（`wisedata-harness`）；枚举能力：`AgentAutonomyLevel#allowsEtlMaterialize` / `allowsEtlJobRun`。
+
+问数相关事件（工作台）：`graph_node`（含 `correlationId`）、`ask_workflow_error`、`result_suspicious`、`warehouse_etl_failed` / `etl_draft_created`、`loop_exhausted`、`loop_stuck`。
+
+### 循环终止与防护
+
+| 层次 | 正常终止 | 超限 / 无进展 |
+|------|----------|----------------|
+| **Harness Loop**（`HarnessAgentLoopRunner`） | `LoopMode.DONE`、无 handoff | `loop-max-depth`（默认 8）→ `loop_exhausted` |
+| | `WAIT_USER` / `WAIT_EVENT` / `WAIT_JOB` 跳出同步 while | 等用户/摄取/审批事件后续跑 |
+| | | 连续相同步指纹（`HarnessAgentLoopSignature`）→ `loop-max-same-step-streak`（默认 1，即连续 2 步相同）→ `loop_stuck` |
+| **Agent 链** | 单轮内执行完命令 | Graph 路径 `commands` 与 `warehouse_etl_command` **去重**，避免 materialize 双跑 |
+| **问数 StateGraph** | `finalize` → END；澄清 `interruptBefore(map_terminal)` | Plan↔Validate ≤3 次（带规则/可选 LLM **反思要点**）；execute 失败 → **`reflect`** → `plan`；`ask-execute-retry-max` |
+| **ReAct**（ETL 清洗、探索） | 单次 `call` 结束 | `WiseDataReactAgentLimits`：`ModelCallLimitHook` + `ToolCallLimitHook` + `toolCallLimits(2, N)` + `CompileConfig.recursionLimit`；配置见 `clean-agent-max-steps`、`ask-explore-react-max-steps` |
+
+`loop-enabled: false` 时只做 `HarnessAgentChainService.maybeChainAfter` 一轮，不做 handoff 多跳。
 
 Golden DSL 评测仍调用 `AnalyticsExecutionService.plan`（与 Graph `plan` 节点同源）。
 

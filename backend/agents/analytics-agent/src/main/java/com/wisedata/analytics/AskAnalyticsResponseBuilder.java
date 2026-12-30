@@ -4,7 +4,11 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.wisedata.common.agent.AgentCommand;
 import com.wisedata.common.enums.AgentType;
 import com.wisedata.common.enums.AnalyticsDegradeCode;
+import com.wisedata.core.analytics.AskResultSanityChecker;
 import com.wisedata.core.analytics.BiReportStore;
+import com.wisedata.core.analytics.FlywheelPlanStage;
+import com.wisedata.core.analytics.FlywheelEventRecorder;
+import com.wisedata.core.config.AnalyticsProperties;
 import com.wisedata.core.analytics.VerifiedQueryService;
 import com.wisedata.core.analytics.dto.AnalyticsExecution;
 import com.wisedata.analytics.graph.AskWorkflowHarnessContext;
@@ -22,6 +26,7 @@ import com.wisedata.harness.facade.AgentRequest;
 import com.wisedata.harness.facade.AgentResponse;
 import com.wisedata.harness.facade.ConversationEvent;
 import com.wisedata.harness.llm.AgentLlmSupport;
+import com.wisedata.harness.orchestration.HarnessDispatchCorrelation;
 import com.wisedata.harness.orchestration.WarehouseEtlCommandFactory;
 import com.wisedata.harness.session.FlowAnalyticsQuerySlots;
 import com.wisedata.harness.session.HarnessSessionService;
@@ -53,6 +58,9 @@ public class AskAnalyticsResponseBuilder {
     private final AskReadyProperties askReadyProperties;
     private final ConversationContextService conversationContextService;
     private final DatasetService datasetService;
+    private final AskResultSanityChecker askResultSanityChecker;
+    private final FlywheelEventRecorder flywheelEventRecorder;
+    private final AnalyticsProperties analyticsProperties;
 
     public AgentResponse fromExecution(AgentRequest request, AnalyticsExecution execution,
                                        List<AskGraphStreamEvent> graphNodes) {
@@ -178,13 +186,19 @@ public class AskAnalyticsResponseBuilder {
                                 List<AgentCommand> commands, List<AskGraphStreamEvent> graphNodes) {
         List<ConversationEvent> all = new ArrayList<>(events == null ? List.of() : events);
         if (graphNodes != null) {
+            Object correlation = sessionId != null
+                    ? sessionService.getSlots(sessionId).get(HarnessDispatchCorrelation.SLOT_DISPATCH_CORRELATION_ID)
+                    : null;
             for (AskGraphStreamEvent node : graphNodes) {
-                all.add(ConversationEvent.builder().type("graph_node").payload(Map.of(
-                        "nodeId", node.nodeId(),
-                        "phase", node.phase(),
-                        "clarify", node.clarify(),
-                        "durationMs", node.durationMs()
-                )).build());
+                Map<String, Object> payload = new LinkedHashMap<>();
+                payload.put("nodeId", node.nodeId());
+                payload.put("phase", node.phase());
+                payload.put("clarify", node.clarify());
+                payload.put("durationMs", node.durationMs());
+                if (correlation != null) {
+                    payload.put("correlationId", correlation);
+                }
+                all.add(ConversationEvent.builder().type("graph_node").payload(payload).build());
             }
         }
         return AgentResponse.builder()
@@ -362,6 +376,16 @@ public class AskAnalyticsResponseBuilder {
         chartPayload.put("query", execution.getQuery());
         events.add(ConversationEvent.builder().type("insight").payload(execution.getInsight()).build());
         appendDegradeEvent(events, execution);
+        askResultSanityChecker.check(execution).ifPresent(finding -> {
+            events.add(ConversationEvent.builder()
+                    .type("result_suspicious")
+                    .payload(finding.toPayload())
+                    .build());
+            flywheelEventRecorder.recordPlanStage(
+                    execution.getQuery() != null ? execution.getQuery().getQuestion() : request.getUserMessage(),
+                    FlywheelPlanStage.RESULT_SUSPICIOUS,
+                    execution);
+        });
         if (execution.getChart() != null) {
             workflowTraceService.record(sessionId, "chart_build", "生成图表", "success",
                     execution.getChart().getChartType() + " · " + execution.getRowCount() + " 点",

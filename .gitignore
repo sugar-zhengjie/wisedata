@@ -7,6 +7,8 @@ target/
 .project
 .settings/
 data/
+deploy/redis/data/*
+!deploy/redis/data/.gitkeep
 *.log
 .env
 data-agent-front/

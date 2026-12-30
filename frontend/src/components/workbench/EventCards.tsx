@@ -495,6 +495,32 @@ export function RenderConversationEvents({
             </div>
           )
         }
+        if (ev.type === 'result_suspicious') {
+          const hint = typeof ev.payload?.userHint === 'string' ? ev.payload.userHint : '结果可能不符合预期，请核对条件。'
+          return (
+            <Alert
+              key={i}
+              type="warning"
+              showIcon
+              style={{ marginTop: 8 }}
+              message="结果提示"
+              description={hint}
+            />
+          )
+        }
+        if (ev.type === 'loop_exhausted' || ev.type === 'loop_stuck') {
+          const hint = typeof ev.payload?.userHint === 'string' ? ev.payload.userHint : '智能体步骤已达上限，请拆分问题后重试。'
+          return (
+            <Alert
+              key={i}
+              type="warning"
+              showIcon
+              style={{ marginTop: 8 }}
+              message={ev.type === 'loop_stuck' ? '编排无进展已停止' : '流程未完整结束'}
+              description={hint}
+            />
+          )
+        }
         if (ev.type === 'ask_workflow_error') {
           const hint = typeof ev.payload?.message === 'string' ? ev.payload.message : '问数编排失败，请稍后重试。'
           const requestId = typeof ev.payload?.requestId === 'string' ? ev.payload.requestId : undefined

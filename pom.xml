@@ -42,6 +42,8 @@
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <spring-ai.version>2.1.0</spring-ai.version>
         <spring-ai-alibaba.version>2.1.0.1</spring-ai-alibaba.version>
+        <redisson.version>3.43.0</redisson.version>
+        <!-- 不用 redisson-spring-boot-starter：Boot 4 无 RedisProperties，见 WiseDataRedissonClientConfiguration -->
         <mybatis-plus.version>3.5.19</mybatis-plus.version>
         <springdoc.version>3.3.1</springdoc.version>
         <poi.version>5.3.0</poi.version>
@@ -167,6 +169,11 @@
                 <groupId>io.swagger</groupId>
                 <artifactId>swagger-annotations</artifactId>
                 <version>${swagger-annotations.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.redisson</groupId>
+                <artifactId>redisson</artifactId>
+                <version>${redisson.version}</version>
             </dependency>
         </dependencies>
     </dependencyManagement>

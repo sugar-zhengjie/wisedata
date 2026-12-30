@@ -26,9 +26,22 @@ wisedata:
     agent-chain-enabled: true
     loop-enabled: true
     loop-max-depth: 8
+    loop-max-same-step-streak: 1   # 连续 2 次相同步指纹则 loop_stuck
 ```
 
 会话 slot：`loopCorrelationId`、`loopPhase`、`loopWaitEventType`、`loopPendingQuestion`、`loopResumeAgent`。
+
+## 防死循环（Harness + ReAct + Graph）
+
+| 层级 | 机制 | 配置 / 事件 |
+|------|------|-------------|
+| Harness 多跳 | `loopMaxDepth`，`WAIT_*` 挂起 | `loop-max-depth`；`loop_exhausted` |
+| Harness 无进展 | 连续相同步指纹 | `loop-max-same-step-streak`；`loop_stuck` |
+| Agent 链 | materialize 命令去重 | `HarnessAgentChainService` |
+| 问数 Graph | 有限拓扑、`END` / `map_terminal` 澄清中断 | `ask-execute-retry-max`、plan 校验 ≤3 轮 |
+| ETL / 探索 ReAct | 模型轮次 + 工具总次数 + 单工具最多 2 次 | `wisedata.etl.clean-agent-max-steps`；`ask-explore-react-max-steps`；`WiseDataReactAgentLimits` |
+
+详见 [harness.md](harness.md) 中「循环终止与防护」小节。
 
 ## 验收（pharma ODS）
 

@@ -28,6 +28,8 @@ public class FlywheelProperties {
     private boolean projectOverrideEnabled = true;
     /** 全局关闭时仍可全自动的项目 ID 列表（逗号分隔） */
     private String autoApplyProjectIds = "";
+    /** 仅记录 execute_replan / result_suspicious 类 insight，不自动改 DSL（默认关） */
+    private boolean autoApplyExecuteRetryInsights = false;
 
     public boolean isInsightTypeAllowed(String insightType) {
         if (insightType == null || allowedInsightTypes == null || allowedInsightTypes.isBlank()) {

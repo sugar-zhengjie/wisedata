@@ -25,4 +25,8 @@ public class EtlProperties {
      * 运行期是否允许加工节点走 QueryClarify + EtlCleanAgent（每节点多轮 LLM）。默认关闭：仅按 node_config_json 本地直算。
      */
     private boolean allowRuntimeAgentTransform = false;
+    /** EtlCleanAgent ReAct 最大步数 */
+    private int cleanAgentMaxSteps = 8;
+    /** 同节点多轮清洗是否启用 MemorySaver */
+    private boolean cleanAgentCheckpointEnabled = false;
 }

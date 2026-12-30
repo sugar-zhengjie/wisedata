@@ -6,10 +6,13 @@ import com.wisedata.core.context.ContextSlotProvider;
 import com.wisedata.core.knowledge.BusinessKnowledgeService;
 import com.wisedata.core.knowledge.DocumentKnowledgeService;
 import com.wisedata.core.knowledge.SchemaVectorService;
+import com.wisedata.core.config.EtlProperties;
 import com.wisedata.core.model.AiModelRegistry;
 import com.wisedata.etl.tools.EtlTransformTools;
+import com.alibaba.cloud.ai.graph.RunnableConfig;
 import com.alibaba.cloud.ai.graph.agent.ReactAgent;
 import com.alibaba.cloud.ai.graph.exception.GraphRunnerException;
+import com.wisedata.core.agent.WiseDataReactAgentLimits;
 import lombok.RequiredArgsConstructor;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.UserMessage;
@@ -32,6 +35,7 @@ public class EtlCleanAgent {
     private final SchemaVectorService schemaVectorService;
     private final ContextSlotProvider contextSlotProvider;
     private final ApplicationContext applicationContext;
+    private final EtlProperties etlProperties;
 
     /**
      * 执行 ETL 清洗节点，调用 ReAct Agent 完成数据清洗任务。
@@ -86,19 +90,27 @@ public class EtlCleanAgent {
                 StTemplateEscape.escape(evidenceText),
                 StTemplateEscape.escape(String.valueOf(contextSlots)));
 
-        ReactAgent agent = ReactAgent.builder()
+        var agentBuilder = ReactAgent.builder()
                 .name(AGENT_NAME)
                 .description("ETL data cleaning agent with ReAct reasoning and tool execution")
                 .model(modelRegistry.getChatModel())
                 .instruction(instruction)
-                .methodTools(tools)
-                .build();
+                .methodTools(tools);
+        WiseDataReactAgentLimits.apply(
+                agentBuilder,
+                etlProperties.getCleanAgentMaxSteps(),
+                etlProperties.isCleanAgentCheckpointEnabled());
+        ReactAgent agent = agentBuilder.build();
+        String threadId = (sessionId == null ? "etl" : sessionId)
+                + ":etl:" + (flowId == null ? 0 : flowId)
+                + ":" + (nodeId == null ? 0 : nodeId);
+        RunnableConfig config = RunnableConfig.builder().threadId(threadId).build();
 
         try {
-            AssistantMessage response = agent.call(new UserMessage(StTemplateEscape.escape(userPrompt)));
+            AssistantMessage response = agent.call(new UserMessage(StTemplateEscape.escape(userPrompt)), config);
             return response.getText();
         } catch (GraphRunnerException e) {
-            throw new BizException("ETL agent execution failed: " + e.getMessage());
+            throw new BizException(WiseDataReactAgentLimits.userFacingLimitMessage("ETL 清洗 Agent", e));
         }
     }
 

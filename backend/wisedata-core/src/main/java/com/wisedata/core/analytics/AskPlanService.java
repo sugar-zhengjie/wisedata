@@ -58,7 +58,7 @@ public class AskPlanService {
         user.append("数仓 catalog：\n").append(pack.getCatalogText()).append("\n\n");
         user.append("用户问题：\n").append(question);
         if (StringUtils.hasText(validationFeedback)) {
-            user.append("\n\n上次 DSL 校验失败，请修正：\n").append(validationFeedback);
+            user.append("\n\n修正指引（错误与反思）：\n").append(validationFeedback);
         }
         int timeoutSec = Math.max(5, analyticsProperties.getAskPlanTimeoutSeconds());
         AskExploreTraceLog.llmRequest(pack.getCatalogText() == null ? 0 : pack.getCatalogText().length(),

@@ -1,6 +1,10 @@
 # WiseData 数据库（v1.0 封板）
 
-业务库 **MySQL `wise_data`**、数仓 **`wise_data_dw`**、向量库 **PostgreSQL `wise_data_vector`**。脚本目录：
+业务库 **MySQL `wise_data`**、数仓 **`wise_data_dw`**、向量库 **PostgreSQL `wise_data_vector`**。
+
+**Docker Desktop 本地安装 MySQL / PostgreSQL / Redis**：见 **[DOCKER-DATABASES.md](./DOCKER-DATABASES.md)**。
+
+脚本目录：
 
 `backend/wisedata-server/src/main/resources/db/`
 

@@ -2,6 +2,8 @@ package com.wisedata.core.analytics.graph;
 
 import com.wisedata.core.analytics.AnalyticsBoundaryGuard;
 import com.wisedata.core.analytics.AnalyticsExecutionService;
+import com.wisedata.core.analytics.AskExecuteRetrySupport;
+import com.wisedata.core.analytics.AskPlanReflectionService;
 import com.wisedata.core.analytics.FlywheelPlanStage;
 import com.wisedata.core.analytics.dto.AnalyticsExecution;
 import com.wisedata.core.analytics.dto.AskIntentKind;
@@ -24,6 +26,7 @@ public class AskWorkflowCoreNodes {
     private final AnalyticsExecutionService analyticsExecutionService;
     private final AskCompileGraphSteps compileSteps;
     private final FlywheelEventRecorder flywheelEventRecorder;
+    private final AskPlanReflectionService askPlanReflectionService;
 
     public void resumeGate(AskWorkflowGraphState state) {
         long start = System.nanoTime();
@@ -94,6 +97,12 @@ public class AskWorkflowCoreNodes {
             state.setRoute("continue");
         }
         state.pushNode("evidence", "evidence_pack", "clarify_diagnostic".equals(state.getRoute()), elapsedMs(start));
+    }
+
+    public void reflectPlan(AskWorkflowGraphState state) {
+        long start = System.nanoTime();
+        askPlanReflectionService.reflectBeforeReplan(state);
+        state.pushNode("reflect", "plan_reflect", false, elapsedMs(start));
     }
 
     public void planValidate(AskWorkflowGraphState state) {
@@ -173,7 +182,20 @@ public class AskWorkflowCoreNodes {
             flywheelEventRecorder.recordAsk(state.getQuestion(), executed, durationMs, ranSql);
         }
         if (executed == null || executed.isClarify() || !executed.isSuccess()) {
-            state.setRoute("clarify");
+            if (AskExecuteRetrySupport.isRetriable(executed)
+                    && state.getExecuteRetryCount() < analyticsProperties.getAskExecuteRetryMax()) {
+                state.setExecuteRetryCount(state.getExecuteRetryCount() + 1);
+                state.setLastExecuteError(executed != null && executed.getMessage() != null
+                        ? executed.getMessage()
+                        : "SQL 执行失败");
+                state.setPlannedQuery(null);
+                state.setRoute("replan_execute");
+                flywheelEventRecorder.recordPlanStage(state.getQuestion(),
+                        com.wisedata.core.analytics.FlywheelPlanStage.EXECUTE_REPLAN,
+                        executed != null ? executed : new AnalyticsExecution());
+            } else {
+                state.setRoute("clarify");
+            }
         } else {
             state.setRoute("continue");
         }

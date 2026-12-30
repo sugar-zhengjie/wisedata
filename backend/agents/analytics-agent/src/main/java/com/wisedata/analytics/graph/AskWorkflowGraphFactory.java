@@ -38,6 +38,7 @@ public class AskWorkflowGraphFactory {
                 .addNode("legacy_plan", node_async(this::legacyPlan))
                 .addNode("intent", node_async(this::intent))
                 .addNode("evidence", node_async(this::evidence))
+                .addNode("reflect", node_async(this::reflect))
                 .addNode("plan", node_async(this::plan))
                 .addNode("join", node_async(this::join))
                 .addNode("legacy", node_async(this::legacy))
@@ -73,7 +74,8 @@ public class AskWorkflowGraphFactory {
                 .addConditionalEdges("feasibility", edge_async(s -> route(s, "feasibility")),
                         Map.of("execute", "execute", "map_terminal", "map_terminal"))
                 .addConditionalEdges("execute", edge_async(s -> route(s, "execute")),
-                        Map.of("catalog", "catalog", "map_terminal", "map_terminal"))
+                        Map.of("catalog", "catalog", "reflect", "reflect", "map_terminal", "map_terminal"))
+                .addEdge("reflect", "plan")
                 .addEdge("catalog", "map_slots")
                 .addEdge("map_slots", "events")
                 .addEdge("events", "report")
@@ -111,7 +113,11 @@ public class AskWorkflowGraphFactory {
             case "join" -> "feasibility".equals(r) ? "feasibility" : "legacy";
             case "legacy" -> "feasibility".equals(r) ? "feasibility" : "clarify_diagnostic";
             case "feasibility" -> "execute".equals(r) ? "execute" : "map_terminal";
-            case "execute" -> "continue".equals(r) ? "catalog" : "map_terminal";
+            case "execute" -> switch (r) {
+                case "continue" -> "catalog";
+                case "replan_execute" -> "reflect";
+                default -> "map_terminal";
+            };
             default -> "map_terminal";
         };
     }
@@ -141,6 +147,11 @@ public class AskWorkflowGraphFactory {
 
     private Map<String, Object> evidence(OverAllState state) {
         coreNodes.evidence(workflow(state));
+        return patch(workflow(state), state);
+    }
+
+    private Map<String, Object> reflect(OverAllState state) {
+        coreNodes.reflectPlan(workflow(state));
         return patch(workflow(state), state);
     }
 

@@ -18,6 +18,8 @@ public class HarnessProperties {
     /** Harness 多 Agent 循环（handoff / 命令 / 事件续跑） */
     private boolean loopEnabled = true;
     private int loopMaxDepth = 8;
+    /** 连续相同 loop 步指纹达到该次数时判定无进展并停止（1 = 连续 2 步相同即停） */
+    private int loopMaxSameStepStreak = 1;
 
     @Data
     public static class Security {

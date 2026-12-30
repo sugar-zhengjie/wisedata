@@ -2,6 +2,7 @@ package com.wisedata.analytics.graph;
 
 import com.wisedata.common.agent.AgentCommand;
 import com.wisedata.harness.facade.AgentRequest;
+import com.wisedata.harness.facade.AgentRequestSnapshot;
 import com.wisedata.harness.facade.AgentResponse;
 import com.wisedata.harness.facade.ConversationEvent;
 import lombok.Data;
@@ -13,7 +14,7 @@ import java.util.Map;
 @Data
 public class AskWorkflowHarnessContext {
 
-    private final AgentRequest agentRequest;
+    private final AgentRequestSnapshot requestSnapshot;
     private AgentResponse agentResponse;
     private String replyText;
     @Data
@@ -27,6 +28,14 @@ public class AskWorkflowHarnessContext {
     private boolean ephemeralAsk;
 
     public AskWorkflowHarnessContext(AgentRequest agentRequest) {
-        this.agentRequest = agentRequest;
+        this.requestSnapshot = AgentRequestSnapshot.from(agentRequest);
+    }
+
+    public AskWorkflowHarnessContext(AgentRequestSnapshot requestSnapshot) {
+        this.requestSnapshot = requestSnapshot;
+    }
+
+    public AgentRequest getAgentRequest() {
+        return requestSnapshot == null ? AgentRequest.builder().build() : requestSnapshot.toAgentRequest();
     }
 }

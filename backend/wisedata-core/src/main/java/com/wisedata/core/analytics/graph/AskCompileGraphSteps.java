@@ -33,6 +33,7 @@ public class AskCompileGraphSteps {
     private final LegacyExplorePlannerChain legacyExplorePlannerChain;
     private final MetricFirstPlanner metricFirstPlanner;
     private final AskJoinPlanService askJoinPlanService;
+    private final AskPlanReflectionService askPlanReflectionService;
 
     public AskIntent recognizeIntent(AskCompileContext ctx) {
         return askIntentService.recognize(ctx);
@@ -51,7 +52,7 @@ public class AskCompileGraphSteps {
         AskEvidencePack pack = state.getEvidencePack();
         String workQuestion = state.getWorkQuestion();
         AnalyticsQuery previous = state.getPrevious();
-        String validationFeedback = null;
+        String validationFeedback = initialPlanFeedback(state);
         String lastValidationError = null;
         AskPlanAttempt.Status lastPlanStatus = AskPlanAttempt.Status.JSON_EMPTY;
         String planDetail = null;
@@ -69,15 +70,48 @@ public class AskCompileGraphSteps {
                 planned = Optional.of(adjusted);
                 break;
             }
-            validationFeedback = vr.getErrorMessage();
-            lastValidationError = validationFeedback;
-            AskExploreTraceLog.pipeline("plan-retry", trim(validationFeedback));
+            lastValidationError = vr.getErrorMessage();
+            state.setLastValidationError(lastValidationError);
+            if (analyticsProperties.isAskPlanReflectionEnabled()) {
+                validationFeedback = askPlanReflectionService.enrichValidationRetry(
+                        state, lastValidationError, attempt);
+            } else {
+                validationFeedback = mergePlanFeedback(state.getLastExecuteError(), lastValidationError);
+            }
+            AskExploreTraceLog.pipeline("plan-retry", trim(lastValidationError));
         }
         state.setLastPlanStatus(lastPlanStatus);
         state.setPlanDetail(planDetail);
         state.setLastValidationError(lastValidationError);
         state.setValidationFeedback(validationFeedback);
         state.setPlannedQuery(planned.orElse(null));
+        if (planned.isPresent()) {
+            state.setLastExecuteError(null);
+            if (state.getPlanReflectionNotes() != null) {
+                state.getPlanReflectionNotes().clear();
+            }
+        }
+    }
+
+    private String initialPlanFeedback(AskWorkflowGraphState state) {
+        if (analyticsProperties.isAskPlanReflectionEnabled()) {
+            return askPlanReflectionService.buildFeedbackForPlan(state);
+        }
+        return mergePlanFeedback(state.getLastExecuteError(), state.getValidationFeedback());
+    }
+
+    private static String mergePlanFeedback(String executeError, String validationError) {
+        StringBuilder sb = new StringBuilder();
+        if (org.springframework.util.StringUtils.hasText(executeError)) {
+            sb.append("上次 SQL 执行失败，请修正 DSL：\n").append(executeError);
+        }
+        if (org.springframework.util.StringUtils.hasText(validationError)) {
+            if (!sb.isEmpty()) {
+                sb.append("\n\n");
+            }
+            sb.append("上次 DSL 校验失败，请修正：\n").append(validationError);
+        }
+        return sb.isEmpty() ? null : sb.toString();
     }
 
     public void runJoinPlan(AskWorkflowGraphState state) {

@@ -8,10 +8,14 @@ import com.wisedata.harness.persistence.HarnessSop;
 import com.wisedata.core.knowledge.HybridKnowledgeRetriever;
 import com.wisedata.harness.eval.GoldenEvalRunner;
 import com.wisedata.harness.security.SupplyChainReporter;
+import com.wisedata.harness.orchestration.HarnessDispatchCorrelation;
+import com.wisedata.harness.session.HarnessSessionService;
 import com.wisedata.harness.skill.SkillRegistry;
+import com.wisedata.harness.workflow.WorkflowTraceService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 @RestController
@@ -26,6 +30,17 @@ public class HarnessCapabilitiesController {
     private final GoldenEvalRunner goldenEvalRunner;
     private final SupplyChainReporter supplyChainReporter;
     private final HybridKnowledgeRetriever hybridKnowledgeRetriever;
+    private final WorkflowTraceService workflowTraceService;
+    private final HarnessSessionService harnessSessionService;
+
+    @GetMapping("/sessions/{sessionKey}/trace")
+    public R<Map<String, Object>> sessionTrace(@PathVariable String sessionKey) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("trace", workflowTraceService.trace(sessionKey));
+        out.put("correlationId", harnessSessionService.getSlots(sessionKey)
+                .get(HarnessDispatchCorrelation.SLOT_DISPATCH_CORRELATION_ID));
+        return R.ok(out);
+    }
 
     @GetMapping("/knowledge/sops")
     public R<?> listSops() {

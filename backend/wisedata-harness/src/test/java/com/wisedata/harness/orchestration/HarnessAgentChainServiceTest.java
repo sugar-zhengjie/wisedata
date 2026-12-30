@@ -12,6 +12,7 @@ import com.wisedata.harness.facade.AgentFacade;
 import com.wisedata.harness.facade.AgentRequest;
 import com.wisedata.harness.facade.AgentResponse;
 import com.wisedata.harness.facade.ConversationEvent;
+import com.wisedata.harness.autonomy.HarnessAutonomyPolicy;
 import com.wisedata.harness.session.HarnessSessionService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -42,14 +43,18 @@ class HarnessAgentChainServiceTest {
     PlatformProjectService platformProjectService;
     @Mock
     FlywheelEventRecorder flywheelEventRecorder;
+    @Mock
+    HarnessAutonomyPolicy harnessAutonomyPolicy;
 
     @Test
     void chainsEtlWhenAutoCreateWarehouseAndCommandPresent() {
         when(harnessProperties.isAgentChainEnabled()).thenReturn(true);
         when(etlFacade.agentType()).thenReturn(AgentType.ETL);
+        when(harnessAutonomyPolicy.allowsEtlJobRun(org.mockito.ArgumentMatchers.<Map<String, Object>>any()))
+                .thenReturn(false);
         HarnessAgentChainService wired = new HarnessAgentChainService(
                 List.of(etlFacade), harnessProperties, workflowCoordinator, sessionService, platformProjectService,
-                flywheelEventRecorder);
+                flywheelEventRecorder, harnessAutonomyPolicy);
         when(sessionService.getSlots("s1")).thenReturn(Map.of("askAutoCreateWarehouse", true));
         AgentCommand cmd = AgentCommand.builder()
                 .targetAgent(AgentType.ETL)
@@ -93,7 +98,7 @@ class HarnessAgentChainServiceTest {
         when(harnessProperties.isAgentChainEnabled()).thenReturn(false);
         HarnessAgentChainService wired = new HarnessAgentChainService(
                 List.of(etlFacade), harnessProperties, workflowCoordinator, sessionService, platformProjectService,
-                flywheelEventRecorder);
+                flywheelEventRecorder, harnessAutonomyPolicy);
         AgentResponse primary = AgentResponse.builder().commands(List.of()).build();
         AgentResponse out = wired.maybeChainAfter(AgentRequest.builder().sessionId("s1").build(), primary);
         assertThat(out).isSameAs(primary);

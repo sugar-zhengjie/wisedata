@@ -66,9 +66,37 @@ public class AnalyticsProperties {
     private boolean askWorkflowGraphShadow = false;
     /** 会话 SSE 推送 graph_node 进度（需 askWorkflowGraphEnabled） */
     private boolean askWorkflowGraphStream = true;
-    /** Graph 澄清 interrupt + 会话槽 checkpoint 恢复 */
-    /** 澄清续答才需要；每节点写 checkpoint 会显著拉长问数耗时。 */
-    private boolean askWorkflowGraphCheckpoint = false;
+    /**
+     * Graph 澄清续答：off | slot_only | memory | redis。
+     * 优先于 {@link #askWorkflowGraphCheckpoint}。
+     */
+    private String askGraphCheckpointSaver = "memory";
+    /** @deprecated 使用 ask-graph-checkpoint-saver；true→memory，false→off */
+    private boolean askWorkflowGraphCheckpoint = true;
+    /** saver=redis 且 Redis 不可用时：memory | off */
+    private String askGraphCheckpointRedisFallback = "memory";
+    /** Execute 失败后可回 plan 重试次数（不含首次） */
+    private int askExecuteRetryMax = 2;
+    /** Plan 重试前写入结构化反思要点（规则；可选 LLM 增强） */
+    private boolean askPlanReflectionEnabled = true;
+    /** 校验/执行反思是否调用短 LLM（额外配额） */
+    private boolean askPlanReflectionLlm = false;
+    /** 结果质检 result_suspicious 是否转为软澄清 */
+    private boolean askResultSuspiciousClarify = false;
+    /** 探索 bounded ReAct（与主 StateGraph 互斥入口） */
+    private boolean askExploreReactEnabled = false;
+    private int askExploreReactMaxSteps = 6;
+
+    public AskGraphCheckpointSaver resolvedCheckpointSaver() {
+        if (askGraphCheckpointSaver != null && !askGraphCheckpointSaver.isBlank()) {
+            return AskGraphCheckpointSaver.fromYaml(askGraphCheckpointSaver);
+        }
+        return askWorkflowGraphCheckpoint ? AskGraphCheckpointSaver.MEMORY : AskGraphCheckpointSaver.OFF;
+    }
+
+    public boolean isAskGraphClarifyCheckpointEnabled() {
+        return resolvedCheckpointSaver().clarifyingInterruptEnabled();
+    }
 
     public int getAskEvidenceMaxTables() {
         return askEvidenceMaxTables > 0 ? askEvidenceMaxTables : exploreLlmMaxTables;

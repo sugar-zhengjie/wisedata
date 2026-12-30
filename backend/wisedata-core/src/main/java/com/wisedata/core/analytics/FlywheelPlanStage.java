@@ -10,6 +10,9 @@ public final class FlywheelPlanStage {
     public static final String FEASIBILITY_CLARIFY = "feasibility_clarify";
     public static final String PLAN_OK = "plan_ok";
     public static final String LEGACY_SLOT = "legacy_slot_filler";
+    public static final String EXECUTE_REPLAN = "execute_replan";
+    public static final String PLAN_REFLECT = "plan_reflect";
+    public static final String RESULT_SUSPICIOUS = "result_suspicious";
 
     private FlywheelPlanStage() {
     }

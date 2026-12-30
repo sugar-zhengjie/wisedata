@@ -42,6 +42,15 @@ Actuator：`/actuator/health`、`/actuator/metrics`、`/actuator/prometheus`（�
 
 医药 ODS 复杂问数包：**[fixtures/pharma-demo-ods/README.md](./fixtures/pharma-demo-ods/README.md)**（含 `QUESTIONS.md` 验收清单）。
 
-## Docker
+## Docker（本地数据库）
 
-`docker-compose.example.yml` 为示例，未内置镜像构建；生产镜像需自行 Dockerfile 多阶段打包。
+Windows 上已装 **Docker Desktop** 时，推荐：
+
+```powershell
+cd deploy
+docker compose -f docker-compose.local.yml up -d
+```
+
+MySQL（`wise_data` + `wise_data_dw`）、PostgreSQL/pgvector（`5433`）、Redis（`6379`）安装、初始化 SQL、DBeaver 连接与排错见 **[docs/DOCKER-DATABASES.md](../docs/DOCKER-DATABASES.md)**。
+
+`docker-compose.example.yml` 为旧版拓扑示例；本地开发请以 **`docker-compose.local.yml`** 为准。生产应用镜像需自行 Dockerfile 多阶段打包。

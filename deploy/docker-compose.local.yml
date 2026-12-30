@@ -1,0 +1,68 @@
+# WiseData 本地依赖：MySQL + PostgreSQL(pgvector) + Redis
+# 用法见 docs/DOCKER-DATABASES.md
+#
+#   cd deploy
+#   docker compose -f docker-compose.local.yml up -d
+#
+# 默认账号与 backend/wisedata-server/src/main/resources/application.yml 对齐
+
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: wisedata-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: root
+      MYSQL_DATABASE: wise_data
+      TZ: Asia/Shanghai
+    ports:
+      - "3306:3306"
+    volumes:
+      - wisedata_mysql_data:/var/lib/mysql
+    command: >
+      --character-set-server=utf8mb4
+      --collation-server=utf8mb4_unicode_ci
+      --default-time-zone=+08:00
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-proot"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 40s
+
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: wisedata-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: wise_data_vector
+      TZ: Asia/Shanghai
+    ports:
+      # 宿主机 5433 → 容器 5432（与 application.yml wisedata.pgvector.url 一致）
+      - "5433:5432"
+    volumes:
+      - wisedata_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d wise_data_vector"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  redis:
+    image: redis:7.4
+    container_name: redis-63793
+    restart: always
+    privileged: true
+    ports:
+      - "63793:6379"
+    volumes:
+      - ./redis/conf:/etc/redis
+      - ./redis/data:/data
+    command: ["redis-server", "/etc/redis/redis.conf"]
+
+volumes:
+  wisedata_mysql_data:
+  wisedata_pg_data:

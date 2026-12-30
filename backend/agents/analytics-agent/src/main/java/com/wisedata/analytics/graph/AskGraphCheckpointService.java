@@ -28,7 +28,7 @@ public class AskGraphCheckpointService {
     private final AnalyticsProperties analyticsProperties;
 
     public boolean shouldResume(AgentRequest request) {
-        if (!analyticsProperties.isAskWorkflowGraphCheckpoint()) {
+        if (!analyticsProperties.isAskGraphClarifyCheckpointEnabled()) {
             return false;
         }
         String sessionId = request.getSessionId();
@@ -59,7 +59,8 @@ public class AskGraphCheckpointService {
         seed.setIntent(record.getIntent());
         seed.setOptions(record.getOptions() != null ? record.getOptions() : seed.getOptions());
         seed.setGraphResume(true);
-        seed.setResumeFromNode("evidence");
+        String from = StringUtils.hasText(record.getResumeFromNode()) ? record.getResumeFromNode() : "evidence";
+        seed.setResumeFromNode(from);
         seed.setPlannedQuery(null);
         seed.setExecution(null);
         seed.setRoute("continue");
@@ -70,7 +71,7 @@ public class AskGraphCheckpointService {
 
     public void saveAfterClarify(String sessionId, AskWorkflowGraphState workflow, RunnableConfig config,
                                  String interruptedBeforeNode) {
-        if (!analyticsProperties.isAskWorkflowGraphCheckpoint() || !StringUtils.hasText(sessionId)) {
+        if (!analyticsProperties.isAskGraphClarifyCheckpointEnabled() || !StringUtils.hasText(sessionId)) {
             return;
         }
         String base = StringUtils.hasText(workflow.getBaseQuestion())
@@ -122,6 +123,26 @@ public class AskGraphCheckpointService {
             return sessionId + ":" + runId;
         }
         return sessionId + ":" + System.nanoTime();
+    }
+
+    public RunnableConfig buildRunnableConfig(AgentRequest request, boolean resume) {
+        String threadId = resolveGraphThreadId(request, resume);
+        RunnableConfig.Builder builder = RunnableConfig.builder().threadId(threadId);
+        if (resume && analyticsProperties.resolvedCheckpointSaver().registersGraphSaver()) {
+            AskGraphCheckpointRecord record = load(request.getSessionId());
+            if (record != null && StringUtils.hasText(record.getGraphCheckpointId())) {
+                builder.checkPointId(record.getGraphCheckpointId());
+            }
+        }
+        return builder.build();
+    }
+
+    public boolean hasSaverCheckpointResume(AgentRequest request, boolean resume) {
+        if (!resume || !analyticsProperties.resolvedCheckpointSaver().registersGraphSaver()) {
+            return false;
+        }
+        AskGraphCheckpointRecord record = load(request.getSessionId());
+        return record != null && StringUtils.hasText(record.getGraphCheckpointId());
     }
 
     private AskGraphCheckpointRecord load(String sessionId) {

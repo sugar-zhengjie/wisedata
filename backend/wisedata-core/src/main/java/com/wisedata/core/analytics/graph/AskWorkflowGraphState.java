@@ -54,6 +54,14 @@ public class AskWorkflowGraphState {
     /** 澄清前的原始问句（与 {@link #question} 补充句合并） */
     private String baseQuestion;
 
+    /** execute 失败后回 plan 的次数 */
+    private int executeRetryCount;
+    /** 最近一次 SQL 执行错误（供 plan 修正） */
+    private String lastExecuteError;
+    /** 本轮回规划内的 Reflexion 要点（有界列表） */
+    @Builder.Default
+    private List<String> planReflectionNotes = new ArrayList<>();
+
     public void pushNode(String nodeId, String phase, boolean clarify, long durationMs) {
         if (streamEvents == null) {
             streamEvents = new ArrayList<>();
